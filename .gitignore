@@ -1,0 +1,11 @@
+# Local extracts from the proprietary game installation
+# Keep the note describing this folder, ignore the extracted files themselves.
+artifacts/local-only/*
+!artifacts/local-only/README.md
+
+# Python / editor scratch
+__pycache__/
+*.pyc
+*.tmp
+.DS_Store
+Thumbs.db

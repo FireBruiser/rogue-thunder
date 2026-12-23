@@ -1,0 +1,26 @@
+wt-unpack v0.5.1 (windows-x86_64)
+
+This archive holds the wt-unpack program, the README and the two license files. It contains no
+game data: wt-unpack reads the files of a copy of War Thunder that you already have installed.
+The README explains what it can do and how to point it at your install.
+
+Run it
+------
+Open PowerShell in this folder and run:
+
+    .\wt-unpack.exe --help
+
+To use it from anywhere, copy wt-unpack.exe into a folder that is on your PATH.
+
+SmartScreen
+-----------
+The program is not code-signed (that needs a paid certificate). Windows may show
+"Windows protected your PC" the first time. Choose "More info", then "Run anyway". To avoid
+the warning, right-click the downloaded .zip, open Properties, tick "Unblock" and press OK
+before you extract it.
+
+Check the download
+------------------
+Compare the output of this with the line for the archive in SHA256SUMS:
+
+    Get-FileHash -Algorithm SHA256 wt-unpack-v0.5.1-windows-x86_64.zip
