@@ -544,9 +544,10 @@ fn spawn_combat_encounter(
             } else {
                 slot.callsign_ascii.clone()
             };
-            let mut ai = FighterAi::with_params(callsign, ai_seed, false, params);
-            ai.order = crate::ai::FlightOrder::Regroup(slot.rank);
-            commands.entity(enemy_entity).insert((AiControlled, ai));
+            commands.entity(enemy_entity).insert((
+                AiControlled,
+                FighterAi::with_params(callsign, ai_seed, false, params),
+            ));
             if idx == 0 { state.bot_entity = Some(enemy_entity); }
         }
     }

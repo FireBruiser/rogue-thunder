@@ -1500,7 +1500,6 @@ fn simulate_roguelike_room(
             &slot.callsign_ascii,
         );
         ef.dmg = DamageModel::new(e_spec.max_health);
-        ef.ai.order = crate::ai::FlightOrder::Regroup(slot.rank);
         enemies.push(ef);
     }
 
@@ -1669,7 +1668,6 @@ fn simulate_roguelike_room(
             let e_inc = bullets.iter().any(|b| {
                 b.owner == 0 && b.pos.distance_squared(e.tf.translation) < 65.0 * 65.0
             });
-            e.ai.observe_target(player.dmg.overall_integrity());
             step_fighter_ai(
                 &mut e.ai,
                 &e.tf,

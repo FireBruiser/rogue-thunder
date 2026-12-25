@@ -95,7 +95,6 @@ pub struct LeadSolution {
 #[derive(Clone, Debug)]
 pub struct TacticalSituation {
     pub target_plane: String,
-    pub target_extending: bool,
     pub action: AiAction,
     pub range_m: f32,
     pub closure_mps: f32,
@@ -713,7 +712,7 @@ fn step_player_assist(
     let priority = run.as_ref()
         .filter(|r| r.active && r.objective == crate::roguelike::Objective::Intercept)
         .and_then(|_| state.as_ref()?.bot_entity);
-    let Some((target_e, target_tf, target_ac, _target_dmg, target_ai)) =
+    let Some((target_e, target_tf, target_ac, _target_dmg, _target_ai)) =
         select_priority_target(player_pos, player_fwd, assist.target_entity, priority, &bot_list)
     else {
         assist.target_entity = None;
@@ -981,7 +980,6 @@ fn step_player_assist(
     });
     assist.situation = Some(TacticalSituation {
         target_plane: target_ac.spec.name.clone(),
-        target_extending: target_ai.current == AiAction::Disengage,
         action: brain.current,
         range_m,
         closure_mps,
@@ -1618,11 +1616,6 @@ fn update_horizon_and_coach_ui(
                 format!("LOW SPEED! Rebuild to {:.0} km/h", sit.corner_ias_kmh)
             },
             ACCENT_ORANGE,
-        )
-    } else if sit.target_extending && !sit.incoming_fire && !sit.action.is_defensive() {
-        (
-            if cjk { "敌机正在拉开，切入内圈咬尾".into() } else { "Enemy extending - cut inside".into() },
-            ACCENT_CYAN,
         )
     } else if sit.target_plane.contains("Zero") && sit.player_ias_kmh < 335.0 && sit.range_m < 900.0 {
         (
