@@ -198,7 +198,20 @@ impl DeathReplayState {
     }
 
     pub fn can_interrupt(&self) -> bool {
-        self.stage == ReplayStage::GodEyeRewind
+        self.stage != ReplayStage::Idle
+    }
+
+    pub fn next_angle(&mut self) {
+        if !self.can_interrupt() { return; }
+        self.pick_new_random_angle();
+        if self.stage == ReplayStage::KillerCam {
+            // Let the normal stage transition clean up live aircraft first.
+            self.stage_timer = KILLER_CAM_SECS;
+        } else {
+            self.playback_t = self.t_start;
+            self.death_vfx_fired = false;
+            self.loop_count += 1;
+        }
     }
 
     pub fn progress_frac(&self) -> f32 {
@@ -387,7 +400,7 @@ fn step_death_replay(
     >,
 ) {
     if !run.is_death_replay() {
-        if replay.ghosts_spawned {
+        if replay.ghosts_spawned || !ghosts.is_empty() {
             for e in &ghosts {
                 commands.entity(e).despawn();
             }

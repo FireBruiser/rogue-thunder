@@ -1445,11 +1445,12 @@ fn simulate_roguelike_room(
         .clone();
     run.apply_upgrades_to_spec(&mut player_spec);
 
-    let sep = 1950.0;
-    let base_alt = 1400.0;
-    let p_pos = Vec3::new(0.0, base_alt + run.buffs.next_room_alt_bonus_m, sep * 0.5);
-    let p_rot = Quat::IDENTITY;
-    let p_spd = (player_spec.cruise_speed * 0.95).clamp(88.0, 165.0);
+    let enc = run.active_encounter.as_ref().expect("combat requires an encounter");
+    let env = run.briefing.evaluate_encounter(
+        &player_spec, run.buffs.next_room_alt_bonus_m, &enc.enemies,
+        |name| registry.get(name).cloned(),
+    );
+    let (p_pos, p_rot, p_spd) = (env.player_pos, env.player_rot, env.entry_speed_mps);
     let mut p_params = AiPolicyParams::for_plane(&player_spec.name);
     p_params.gun_fire_err_deg = (p_params.gun_fire_err_deg + 1.2).min(4.4);
     p_params.def_threat_range = p_params.def_threat_range.min(420.0);
@@ -1469,20 +1470,6 @@ fn simulate_roguelike_room(
     player.dmg = DamageModel::new(player_spec.max_health);
     run.apply_carryover_to_player(&mut player.ac, &mut player.dmg);
 
-    let Some(ref enc) = run.active_encounter else {
-        return RoomSimOutcome {
-            won: true,
-            reason: "WIN",
-            ac: player.ac,
-            dmg: player.dmg,
-            dur_s: 0.0,
-            kills: 0,
-            pilot_snipes: 0,
-            bailouts: 0,
-            airframe_kills: 0,
-        };
-    };
-
     let mut enemies: Vec<SimFighter> = Vec::new();
     for (idx, slot) in enc.enemies.iter().enumerate() {
         let Some(mut e_spec) = registry.get(slot.plane_name).cloned() else {
@@ -1498,18 +1485,8 @@ fn simulate_roguelike_room(
             g.damage *= eff_dmg_m;
             g.spread *= spread_m;
         }
-        let e_pos = Vec3::new(
-            slot.lateral_m,
-            base_alt + slot.alt_offset_m,
-            -(sep * 0.5 + slot.stagger_m),
-        );
-        // Slightly oblique patrol heading (~38 deg) encourages sweeping 3D dogfights
-        // over instant 0-degree face-trades!
-        let e_rot = Transform::from_translation(e_pos)
-            .looking_at(p_pos + Vec3::X * (35.0 * (idx as f32 + 1.0)), Vec3::Y)
-            .rotation
-            * Quat::from_rotation_y(if idx % 2 == 0 { 0.62 } else { -0.62 });
-        let e_spd = (e_spec.cruise_speed * 0.94).clamp(84.0, 156.0);
+        let est = &env.enemies[idx];
+        let (e_pos, e_rot, e_spd) = (est.pos, est.rot, est.speed_mps);
         let e_params = slot.ai_params(&e_spec.name);
         let mut ef = SimFighter::new(
             e_spec.clone(),
@@ -1550,6 +1527,15 @@ fn simulate_roguelike_room(
     let mut t = 0.0_f32;
     let max_room_secs = 280.0;
     let mut locked_idx: Option<usize> = None;
+    let completed = |enemies: &[SimFighter], pos: Vec3| {
+        let down = |e: &SimFighter| e.is_roguelike_enemy_dead() || e.ai.downed;
+        let mut nearest = f32::INFINITY;
+        let mut kills = 0;
+        for e in enemies {
+            if down(e) { kills += 1; } else { nearest = nearest.min(pos.distance(e.tf.translation)); }
+        }
+        run.objective.complete(kills, enemies.len(), enemies.first().is_some_and(down), nearest)
+    };
 
     while t < max_room_secs {
         if player.is_dead() {
@@ -1581,10 +1567,7 @@ fn simulate_roguelike_room(
                 airframe_kills: airf,
             };
         }
-        if enemies
-            .iter()
-            .all(|e| e.is_roguelike_enemy_dead() || e.ai.downed)
-        {
+        if completed(&enemies, player.tf.translation) {
             let (kills, snipes, bails, airf) = tally_kills(&enemies);
             return RoomSimOutcome {
                 won: true,
@@ -1613,7 +1596,8 @@ fn simulate_roguelike_room(
                     let b_fwd = f.tf.rotation * Vec3::NEG_Z;
                     let aiming = b_fwd.angle_between(-dir);
                     let behind = p_fwd_cur.dot(dir) < -0.20;
-                    let mut s = dist;
+                    let priority = idx == 0 && run.objective == crate::roguelike::Objective::Intercept;
+                    let mut s = if priority { dist * 0.55 } else { dist };
                     if locked_idx == Some(idx) {
                         s *= 0.70;
                     }
@@ -1770,7 +1754,7 @@ fn simulate_roguelike_room(
     }
 
     let (kills, snipes, bails, airf) = tally_kills(&enemies);
-    let cleared = enemies.iter().all(|e| e.is_roguelike_enemy_dead());
+    let cleared = completed(&enemies, player.tf.translation);
     let no_ammo = player.ac.ammo.iter().sum::<u32>() == 0;
     let reason = if cleared {
         "WIN"
@@ -1899,8 +1883,10 @@ fn simulate_full_campaign(
                                 "Stop {col:02} [{region}] Repair Hangar -> Full Mod Tier ({name} -> {t_lbl})"
                             ));
                         } else {
-                            run.hangar_repair_aircraft(uid);
-                            trace.push(format!("Stop {col:02} [{region}] Repair Hangar -> Overhaul ({name})"));
+                            if !run.hangar_repair_aircraft(uid) {
+                                run.leave_repair_hangar();
+                            }
+                            trace.push(format!("Stop {col:02} [{region}] Repair Hangar -> Inspect ({name})"));
                         }
                     } else {
                         run.leave_repair_hangar();
@@ -2020,6 +2006,9 @@ fn simulate_full_campaign(
                     run.squadron.len(),
                     run.gold
                 ));
+            } else if let Some(kit) = run.field_offer.filter(|_| (seed + step_idx) % 3 == 0) {
+                run.claim_kit();
+                trace.push(format!("   -> Field kit: {kit:?}"));
             } else if let Some((best_i, offer)) = run
                 .reward_choices
                 .iter()

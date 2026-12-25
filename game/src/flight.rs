@@ -1117,6 +1117,7 @@ pub(crate) fn respawn_on_runway(
 
 /// Put the aircraft back in the air at the start position and re-centre mouse aim.
 fn reset_aircraft(
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     bindings: Res<Bindings>,
@@ -1125,7 +1126,7 @@ fn reset_aircraft(
     mut free_look: ResMut<FreeLook>,
     mut query: Query<(&mut Transform, &mut Aircraft, &mut DamageModel), With<PlayerControlled>>,
 ) {
-    if menu.open || !bindings.just_pressed(&keys, &mouse, RESET) {
+    if menu.open || run.is_some_and(|r| r.active) || !bindings.just_pressed(&keys, &mouse, RESET) {
         return;
     }
     let Ok((mut transform, mut aircraft, mut damage)) = query.single_mut() else {

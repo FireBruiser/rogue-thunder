@@ -22,7 +22,7 @@ use crate::damage::{AircraftPart, DamageModel};
 use crate::net::{ConnectionStatus, NetClient};
 use crate::p0_probe::AiControlled;
 use crate::pilot::CrewSkills;
-use crate::roguelike::{RoguelikeRun, RoomTier};
+use crate::roguelike::{Objective, RoguelikeRun, RoomTier};
 use crate::ui_theme::*;
 
 const MAX_RADAR_BLIPS: usize = 6;
@@ -90,7 +90,7 @@ impl Plugin for HudPlugin {
     }
 }
 
-fn spawn_hud(mut commands: Commands) {
+fn spawn_hud(mut commands: Commands, run: Option<Res<RoguelikeRun>>) {
     commands
         .spawn((
             Node {
@@ -269,6 +269,8 @@ fn spawn_hud(mut commands: Commands) {
                     },
                     TextLayout::justify(Justify::Center),
                     TextColor(ACCENT_GOLD),
+                    Node { padding: UiRect::axes(px(10), px(4)), ..default() },
+                    BackgroundColor(HUD_PANEL_BG),
                     ObjectiveText,
                 ));
             });
@@ -560,7 +562,8 @@ fn spawn_hud(mut commands: Commands) {
                 MatchText,
             ));
 
-            // === 7. BOTTOM-RIGHT COMPACT CONTROL SURFACE BAR ===
+            // Surface input telemetry is only useful for the flight sandbox.
+            if run.as_deref().is_some_and(|r| r.active) { return; }
             root.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -652,7 +655,6 @@ fn update_telemetry_hud(
     crew: Res<CrewSkills>,
     feedback: Res<CombatFeedback>,
     run: Option<Res<RoguelikeRun>>,
-    assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
     aircraft: Query<(&Aircraft, &Transform), With<PlayerControlled>>,
     mut header: Query<
         (&mut Text, &mut TextFont),
@@ -875,14 +877,15 @@ fn update_telemetry_hud(
         } else {
             "Gear:UP"
         };
-        let ai_tag = assist
-            .as_deref()
-            .map(|a| format!(" | Tab:{}", a.mode.short_tag(cjk)))
-            .unwrap_or_default();
         **t = if cjk {
-            format!("襟翼:{} | {gear} | {pilot}{ai_tag}", ac.flaps.label())
+            use crate::aircraft::FlapSetting;
+            let flap = match ac.flaps {
+                FlapSetting::Up => "收", FlapSetting::Combat => "战斗",
+                FlapSetting::Takeoff => "起飞", FlapSetting::Landing => "着陆",
+            };
+            format!("襟翼 {flap}  |  {gear}  |  {pilot}")
         } else {
-            format!("Flaps:{} | {gear} | {pilot}{ai_tag}", ac.flaps.label())
+            format!("Flaps {} | {gear} | {pilot}", ac.flaps.label())
         };
     }
 
@@ -953,10 +956,12 @@ fn update_telemetry_hud(
 
 #[allow(clippy::type_complexity)]
 fn update_radar_and_compass(
+    state: Option<Res<crate::p0_probe::P0State>>,
+    assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
     font: Option<Res<NameplateFont>>,
     run: Option<Res<RoguelikeRun>>,
     player_q: Query<&Transform, (With<PlayerControlled>, Without<AiControlled>)>,
-    bots: Query<(&Transform, &FighterAi, &Aircraft, &DamageModel), With<AiControlled>>,
+    bots: Query<(Entity, &Transform, &FighterAi, &Aircraft, &DamageModel), With<AiControlled>>,
     mut compass: Query<
         (&mut Text, &mut TextFont),
         (With<CompassText>, Without<ObjectiveText>, Without<RadarTargetInfo>),
@@ -1004,16 +1009,27 @@ fn update_radar_and_compass(
 
     // Active Encounter Objective Header
     let total_bots = bots.iter().count();
-    let live_bots = bots.iter().filter(|(_, ai, _, _)| !ai.downed).count();
+    let live_bots = bots.iter().filter(|(_, _, ai, _, _)| !ai.downed).count();
     if let Ok((mut t, mut tf_node, mut col)) = objective.single_mut() {
         set_font(&mut tf_node);
         if let Some(r) = run.as_deref().filter(|r| r.active) {
             if let Some(enc) = r.active_encounter.as_ref() {
-                let title = if cjk { &enc.title_zh } else { &enc.title_ascii };
-                **t = if cjk {
-                    format!("{title}   |   剩余敌机 {live_bots}/{total_bots}   |   金币 {}G", r.gold)
+                let hold = state.as_ref().map_or(0.0, |s| s.bailout_hold);
+                let goal = r.objective;
+                **t = if hold > 0.0 {
+                    let pct = (hold * 100.).min(100.);
+                    if cjk { format!("跳伞  {pct:.0}%    松开 J 取消") }
+                    else { format!("BAILING OUT  {pct:.0}%   Release J to cancel") }
+                } else if goal == Objective::Breakaway && live_bots > 0 && live_bots < total_bots {
+                    let nearest = bots.iter().filter(|(_, _, ai, _, _)| !ai.downed)
+                        .map(|(_, tf, _, _, _)| tf.translation.distance(p_tf.translation))
+                        .fold(f32::INFINITY, f32::min);
+                    let tip = if cjk { "脱离敌机或全歼" } else { "Break away or clear the sky" };
+                    format!("{tip}    {nearest:.0} / {:.0} m", Objective::EXIT_DISTANCE)
                 } else {
-                    format!("{title}   |   Bandits {live_bots}/{total_bots}   |   {}G", r.gold)
+                    let left = if cjk { "剩余" } else { "Left" };
+                    let keys = if cjk { "H 操作" } else { "H Controls" };
+                    format!("{}    /    {left} {live_bots}    /    {keys}", goal.orders(cjk))
                 };
                 *col = TextColor(match enc.tier {
                     RoomTier::Skirmish => ACCENT_CYAN,
@@ -1045,23 +1061,26 @@ fn update_radar_and_compass(
     };
     let horiz_right = horiz_fwd.cross(Vec3::Y).normalize_or_zero();
 
-    let mut live_list: Vec<(f32, Vec2, &FighterAi, &Aircraft, &DamageModel)> = bots
+    let focus = assist.as_deref().and_then(|a| a.target_entity)
+        .or_else(|| run.as_ref().filter(|r| r.active && r.objective == Objective::Intercept)
+            .and_then(|_| state.as_ref()?.bot_entity));
+    let mut live_list: Vec<_> = bots
         .iter()
-        .filter(|(_, ai, _, _)| !ai.downed)
-        .map(|(btf, ai, ac, dmg)| {
+        .filter(|(_, _, ai, _, _)| !ai.downed)
+        .map(|(id, btf, ai, ac, dmg)| {
             let delta = btf.translation - p_tf.translation;
             let dist = delta.length();
             let rx = delta.dot(horiz_right);
             let rz = delta.dot(horiz_fwd); // +rz = ahead = radar UP (-Y)
-            (dist, Vec2::new(rx, -rz), ai, ac, dmg)
+            (dist, Vec2::new(rx, -rz), ai, ac, dmg, Some(id) == focus)
         })
         .collect();
-    live_list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    live_list.sort_by(|a, b| b.5.cmp(&a.5).then_with(|| a.0.total_cmp(&b.0)));
 
     let half = RADAR_SIZE * 0.5;
     let max_px = half - 8.0;
     for (blip, mut node, mut bg) in &mut blips {
-        if let Some((_, rel, ai, _, _)) = live_list.get(blip.0) {
+        if let Some((_, rel, ai, _, _, focused)) = live_list.get(blip.0) {
             let mut offset = (*rel / RADAR_RANGE_M) * max_px;
             if offset.length() > max_px {
                 offset = offset.normalize_or_zero() * max_px;
@@ -1071,7 +1090,7 @@ fn update_radar_and_compass(
             node.display = Display::Flex;
             let is_big = ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS");
             let is_mini = ai.callsign.contains('★') || ai.callsign.contains("ACE");
-            *bg = BackgroundColor(if is_big {
+            *bg = BackgroundColor(if *focused { ACCENT_GOLD } else if is_big {
                 ACCENT_CRIMSON
             } else if is_mini {
                 ACCENT_GOLD
@@ -1083,10 +1102,10 @@ fn update_radar_and_compass(
         }
     }
 
-    // Compact Nearest Bandit Intent Card right beneath the Radar
+    // Compact Priority Target Intent Card right beneath the Radar
     if let Ok((mut t, mut tf_node)) = target_info.single_mut() {
         set_font(&mut tf_node);
-        if let Some((dist, _, ai, ac, dmg)) = live_list.first() {
+        if let Some((dist, _, ai, ac, dmg, _)) = live_list.first() {
             let hp_pct = (dmg.overall_integrity() * 100.0).round() as i32;
             let cur = if cjk { ai.current.label_zh() } else { ai.current.label_ascii() };
             let next = match ai.planned {
@@ -1098,7 +1117,7 @@ fn update_radar_and_compass(
             };
             **t = if cjk {
                 format!(
-                    "最近目标: {}\n距 {:.0}m | HP {hp_pct}% | {:.0}km/h\n机动: {cur}\n下步: {next}",
+                    "目标  {}\n距 {:.0}m | HP {hp_pct}% | {:.0}km/h\n机动: {cur}\n下步: {next}",
                     ai.callsign,
                     dist,
                     ac.ias * 3.6
@@ -1148,7 +1167,7 @@ fn update_damage_paperdoll(
             ""
         };
         let bail_line = if bail_warn {
-            if cjk { "\n!! 无法拉起 · 按[J]跳伞 !!" } else { "\n!! UNRECOVERABLE - [J] BAIL !!" }
+            if cjk { "\n!! 无法拉起 · 长按 J 跳伞 !!" } else { "\n!! UNRECOVERABLE - HOLD J !!" }
         } else {
             ""
         };

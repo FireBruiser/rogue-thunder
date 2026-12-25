@@ -1055,9 +1055,11 @@ struct AiNameplateRoot;
 struct AiNameplateTitle;
 #[derive(Component)]
 struct AiNameplateIntent;
+#[derive(Component)]
+struct AiNameplateLink;
 
 #[derive(Resource, Default)]
-struct AiNameplates(HashMap<Entity, (Entity, Entity, Entity)>);
+struct AiNameplates(HashMap<Entity, (Entity, Entity, Entity, Entity)>);
 
 pub struct FighterAiPlugin;
 
@@ -2159,6 +2161,7 @@ fn sync_ai_nameplates(
 
     for entity in &live {
         if !plates.0.contains_key(entity) {
+            let mut link_id = Entity::PLACEHOLDER;
             let mut title_id = Entity::PLACEHOLDER;
             let mut intent_id = Entity::PLACEHOLDER;
             let root = commands
@@ -2172,7 +2175,7 @@ fn sync_ai_nameplates(
                         row_gap: px(1),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.55)),
+                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.76)),
                     GlobalZIndex(7),
                     AiNameplateRoot,
                 ))
@@ -2189,6 +2192,10 @@ fn sync_ai_nameplates(
                             AiNameplateTitle,
                         ))
                         .id();
+                    link_id = col.spawn((
+                        Node { position_type: PositionType::Absolute, height: px(1.5), ..default() },
+                        BackgroundColor(Color::WHITE), AiNameplateLink,
+                    )).id();
                     intent_id = col
                         .spawn((
                             Text::new(""),
@@ -2203,11 +2210,11 @@ fn sync_ai_nameplates(
                         .id();
                 })
                 .id();
-            plates.0.insert(*entity, (root, title_id, intent_id));
+            plates.0.insert(*entity, (root, title_id, intent_id, link_id));
         }
     }
 
-    plates.0.retain(|entity, (root, _, _)| {
+    plates.0.retain(|entity, (root, _, _, _)| {
         if live.contains(entity) {
             true
         } else {
@@ -2215,6 +2222,38 @@ fn sync_ai_nameplates(
             false
         }
     });
+}
+
+/// Place labels close to their target without covering the sight, telemetry or
+/// another label. Try the nearest free row, then a neighbouring column.
+fn place_nameplate(anchor: Vec2, size: Vec2, used: &mut Vec<Rect>) -> Vec2 {
+    let bounds = Vec2::new(258., 48.);
+    let max = (size - bounds - Vec2::splat(8.)).max(Vec2::splat(8.));
+    let sight = Rect::from_center_size(size * 0.5, Vec2::new(140., 110.));
+    let base = (anchor - Vec2::new(96., 56.)).clamp(Vec2::splat(8.), max);
+    let mut pos = base;
+    let mut cost = f32::INFINITY;
+    for dx in [0., -210., 210.] {
+        for dy in [0., -52., 52., -104., 104., -156., 156., -208., 208., -260., 260.] {
+            let p = (base + Vec2::new(dx,dy)).clamp(Vec2::splat(8.), max);
+            let r = Rect::from_corners(p, p + bounds);
+            if r.intersect(sight).is_empty()
+                && !(r.min.x < 320. && r.min.y < 201.)
+                && !(r.max.x > size.x - 242. && r.min.y < 240.)
+                && !(r.min.x < size.x * 0.5 + 240. && r.max.x > size.x * 0.5 - 240. && r.min.y < 175.)
+                && !(r.max.y > size.y - 112. && r.min.x < size.x * 0.5 + 285.)
+                && used.iter().all(|prev| prev.intersect(r).is_empty())
+                && p.distance_squared(base) < cost
+            {
+                pos = p;
+                cost = pos.distance_squared(base);
+                if cost == 0. { break; }
+            }
+        }
+        if cost == 0. { break; }
+    }
+    used.push(Rect::from_corners(pos, pos + bounds));
+    pos
 }
 
 /// Project each enemy AI fighter's nameplate directly above the aircraft using
@@ -2229,6 +2268,10 @@ fn update_ai_nameplates(
     camera_q: Query<(&Camera, Option<&Transform>, &GlobalTransform), With<ChaseCamera>>,
     bots: Query<(Entity, &Transform, &DamageModel, &FighterAi)>,
     mut roots: Query<&mut Node, With<AiNameplateRoot>>,
+    mut links: Query<
+        (&mut Node, &mut UiTransform, &mut BackgroundColor),
+        (With<AiNameplateLink>, Without<AiNameplateRoot>, Without<AiNameplateIntent>),
+    >,
     mut titles: Query<(&mut Text, &mut TextColor), (With<AiNameplateTitle>, Without<AiNameplateIntent>)>,
     mut intents: Query<
         (&mut Text, &mut TextColor, &mut Node),
@@ -2256,8 +2299,9 @@ fn update_ai_nameplates(
     let player_pos = player_q.single().map(|t| t.translation).unwrap_or(cam_pos);
     let cjk = font.supports_cjk;
 
+    let mut occupied = Vec::with_capacity(3);
     for (entity, bot_tf, damage, ai) in &bots {
-        let Some(&(root_e, title_e, intent_e)) = plates.0.get(&entity) else {
+        let Some(&(root_e, title_e, intent_e, link_e)) = plates.0.get(&entity) else {
             continue;
         };
         let Ok(mut root_node) = roots.get_mut(root_e) else {
@@ -2296,9 +2340,34 @@ fn update_ai_nameplates(
             None
         };
 
+        if let Ok((mut link, _, _)) = links.get_mut(link_e) {
+            link.display = Display::None;
+        }
         if let Some(screen) = on_screen {
-            root_node.left = px((screen.x - 75.0).clamp(8.0, (size.x - 190.0).max(8.0)));
-            root_node.top = px((screen.y - 46.0).clamp(8.0, (size.y - 54.0).max(8.0)));
+            let label = place_nameplate(screen, size, &mut occupied);
+            // Use a short leader line when the label is displaced. Stop short
+            // of the aircraft so the nose and the lead pip remain visible.
+            if !ai.downed && let Ok((mut link, mut rotation, mut bg)) = links.get_mut(link_e) {
+                let target = screen - label;
+                let start = Vec2::new(target.x.clamp(8., 120.), if target.y < 0. { 0. } else { 40. });
+                let delta = target - start;
+                let len = delta.length() - 18.;
+                if len > 8. {
+                    let mid = start + delta.normalize() * len * 0.5;
+                    link.display = Display::Flex;
+                    link.width = px(len);
+                    link.left = px(mid.x - len * 0.5);
+                    link.top = px(mid.y);
+                    *rotation = UiTransform::from_rotation(Rot2::radians(delta.to_angle()));
+                    bg.0 = if ai.callsign.starts_with('★') || ai.callsign.starts_with("* LEAD") {
+                        Color::srgba(1., 0.8, 0.26, 0.85)
+                    } else {
+                        Color::srgba(1., 0.58, 0.52, 0.70)
+                    };
+                }
+            }
+            root_node.left = px(label.x);
+            root_node.top = px(label.y);
             root_node.display = Display::Flex;
 
             if ai.downed {
@@ -2334,7 +2403,7 @@ fn update_ai_nameplates(
                 let is_big_boss = ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS");
                 let is_mini_boss = ai.callsign.contains('★') || ai.callsign.contains("ACE");
                 **title_text = if cjk {
-                    format!("◆ {}  {dist_str}{hp_suffix}", ai.callsign)
+                    format!("{}  {dist_str}{hp_suffix}", ai.callsign)
                 } else {
                     format!("* {}  {dist_str}{hp_suffix}", ai.callsign)
                 };
@@ -2385,8 +2454,9 @@ fn update_ai_nameplates(
             } else {
                 "^"
             };
-            root_node.left = px((pos.x - 85.0).clamp(8.0, (size.x - 190.0).max(8.0)));
-            root_node.top = px((pos.y - 22.0).clamp(8.0, (size.y - 54.0).max(8.0)));
+            let label = place_nameplate(pos, size, &mut occupied);
+            root_node.left = px(label.x);
+            root_node.top = px(label.y);
             root_node.display = Display::Flex;
 
             **title_text = format!("{arrow} {}  {dist_str}", ai.callsign);
@@ -2410,6 +2480,18 @@ mod tests {
     use super::*;
     use crate::aircraft::AircraftSpec;
     use bevy::camera::{CameraProjection, PerspectiveProjection, RenderTargetInfo};
+
+    #[test]
+    fn contact_labels_do_not_overlap_sight_or_each_other() {
+        for size in [Vec2::new(1280.,720.), Vec2::new(1920.,1080.)] {
+            let mut used = Vec::new();
+            for _ in 0..3 { place_nameplate(size * 0.5, size, &mut used); }
+            for (i, r) in used.iter().enumerate() {
+                assert!(r.intersect(Rect::from_center_size(size * 0.5, Vec2::new(140.,110.))).is_empty());
+                assert!(used[..i].iter().all(|other| other.intersect(*r).is_empty()));
+            }
+        }
+    }
 
     fn p40e_spec() -> AircraftSpec {
         AircraftSpec::from_config(
@@ -2591,7 +2673,7 @@ mod tests {
 
         app.update();
 
-        let (root_e, title_e, intent_e) = app.world().resource::<AiNameplates>().0[&bot];
+        let (root_e, title_e, intent_e, _) = app.world().resource::<AiNameplates>().0[&bot];
         assert_eq!(app.world().get::<Node>(root_e).unwrap().display, Display::Flex);
         let title = &app.world().get::<Text>(title_e).unwrap().0;
         let intent = &app.world().get::<Text>(intent_e).unwrap().0;

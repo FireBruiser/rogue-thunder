@@ -72,27 +72,105 @@ pub enum RoomTier {
     BigBoss,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Objective {
+    Intercept,
+    Breakaway,
+    Sweep,
+}
+
+impl Objective {
+    pub const EXIT_DISTANCE: f32 = 1200.0;
+
+    pub fn complete(self, kills: usize, total: usize, leader_down: bool, nearest: f32) -> bool {
+        total > 0 && (kills == total || match self {
+            Self::Intercept => leader_down,
+            Self::Breakaway => kills > 0 && nearest >= Self::EXIT_DISTANCE,
+            Self::Sweep => false,
+        })
+    }
+
+    pub fn label(self, cjk: bool) -> &'static str {
+        match (self, cjk) {
+            (Self::Intercept, true) => "截击长机",
+            (Self::Breakaway, true) => "突围脱离",
+            (Self::Sweep, true) => "夺取制空权",
+            (Self::Intercept, false) => "Intercept",
+            (Self::Breakaway, false) => "Break away",
+            (Self::Sweep, false) => "Air superiority",
+        }
+    }
+
+    pub fn orders(self, cjk: bool) -> &'static str {
+        match (self, cjk) {
+            (Self::Intercept, true) => "击落标记的长机即可返航",
+            (Self::Breakaway, true) => "击落一架后与其余敌机拉开 1.2 km，或全歼",
+            (Self::Sweep, true) => "击落所有敌机",
+            (Self::Intercept, false) => "Destroy the marked leader",
+            (Self::Breakaway, false) => "Score one kill and open 1.2 km, or clear the sky",
+            (Self::Sweep, false) => "Eliminate all enemy aircraft",
+        }
+    }
+}
+
+/// A squadron kit can be acquired once per run instead of an aircraft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKit {
+    Boost, Streamline, Belts, Cooling, Roll, Armour,
+}
+impl FieldKit {
+    const ALL: [Self; 6] = [Self::Boost, Self::Streamline, Self::Belts, Self::Cooling, Self::Roll, Self::Armour];
+
+    pub fn card(self, cjk: bool) -> (&'static str, &'static str) {
+        match (self, cjk) {
+            (Self::Boost, true) => ("超压供油", "抢高更快，滚转稍重。引擎出力 +12%  /  滚转率 -5%"),
+            (Self::Streamline, true) => ("低阻整流罩", "利于高速脱离。阻力 -10%  /  备弹 -12%"),
+            (Self::Belts, true) => ("重型弹链", "短点射更致命。火力 +20%  /  备弹 -18%"),
+            (Self::Cooling, true) => ("风冷枪套", "持续射击更久。散热 +45%  /  阻力 +3%"),
+            (Self::Roll, true) => ("轻量副翼", "左右换向更快。滚转率 +18%  /  机体耐久 -6%"),
+            (Self::Armour, true) => ("座舱背甲", "保护飞行员。飞行员受伤 -30%  /  阻力 +3%"),
+            (Self::Boost, false) => ("Overboost", "Power +12% / roll -5%"),
+            (Self::Streamline, false) => ("Fairings", "Drag -10% / ammo -12%"),
+            (Self::Belts, false) => ("Heavy belts", "Damage +20% / ammo -18%"),
+            (Self::Cooling, false) => ("Cooling jacket", "Cooling +45% / drag +3%"),
+            (Self::Roll, false) => ("Light ailerons", "Roll +18% / HP -6%"),
+            (Self::Armour, false) => ("Cockpit plate", "Pilot damage -30% / drag +3%"),
+        }
+    }
+
+    fn install(self, b: &mut CampaignBuffs) {
+        match self {
+            Self::Boost => { b.power_mult *= 1.12; b.roll_mult *= 0.95; }
+            Self::Streamline => { b.drag_mult *= 0.90; b.ammo_mult *= 0.88; }
+            Self::Belts => { b.damage_mult *= 1.20; b.ammo_mult *= 0.82; }
+            Self::Cooling => { b.cooling_mult *= 1.45; b.drag_mult *= 1.03; }
+            Self::Roll => { b.roll_mult *= 1.18; b.hp_mult *= 0.94; }
+            Self::Armour => { b.pilot_damage_mult *= 0.70; b.drag_mult *= 1.03; }
+        }
+    }
+}
+
 impl RoomTier {
     pub fn label(self, cjk: bool) -> &'static str {
         match (self, cjk) {
-            (RoomTier::Skirmish, true) => "小怪 · 常规空战",
+            (RoomTier::Skirmish, true) => "巡逻编队",
             (RoomTier::Skirmish, false) => "SKIRMISH",
             (RoomTier::Event, true) => "随机事件 · 未知空域",
             (RoomTier::Event, false) => "MYSTERY EVENT",
-            (RoomTier::MiniBoss, true) => "小Boss · 王牌截击",
+            (RoomTier::MiniBoss, true) => "王牌截击",
             (RoomTier::MiniBoss, false) => "MINI-BOSS",
             (RoomTier::RepairHangar, true) => "维修机库 · 整备升级",
             (RoomTier::RepairHangar, false) => "REPAIR HANGAR",
             (RoomTier::BlackMarket, true) => "黑市商店 · 军火交易",
             (RoomTier::BlackMarket, false) => "BLACK MARKET",
-            (RoomTier::BigBoss, true) => "大Boss · 柏林决战",
+            (RoomTier::BigBoss, true) => "柏林决战",
             (RoomTier::BigBoss, false) => "BERLIN FINAL BOSS",
         }
     }
 
     pub fn short_badge(self, cjk: bool) -> &'static str {
         match (self, cjk) {
-            (RoomTier::Skirmish, true) => "小怪",
+            (RoomTier::Skirmish, true) => "空战",
             (RoomTier::Skirmish, false) => "MOB",
             (RoomTier::Event, true) => "事件",
             (RoomTier::Event, false) => "EVT",
@@ -231,8 +309,8 @@ impl OwnedAircraft {
         self.part_integrity = None;
     }
 
-    pub fn is_damaged(&self, buffs: &CampaignBuffs) -> bool {
-        self.hull_percent(buffs) < 100 || self.pilot_percent(buffs) < 100
+    pub fn is_damaged(&self, _buffs: &CampaignBuffs) -> bool {
+        self.part_integrity.is_some_and(|parts| parts.iter().any(|&hp| hp < 1.0))
     }
 
     /// Unified HP multiplier: base `1.00` — IDENTICAL to AI aircraft's `spec.max_health`!
@@ -269,7 +347,7 @@ impl OwnedAircraft {
 
     pub fn tier_label(&self, cjk: bool) -> &'static str {
         match (self.mod_tier, cjk) {
-            (0, true) => "白板机 (0/4级)",
+            (0, true) => "原装 (0/4级)",
             (1, true) => "I级全满 (1/4级)",
             (2, true) => "II级全满 (2/4级)",
             (3, true) => "III级全满 (3/4级)",
@@ -594,7 +672,7 @@ pub struct BriefingPlan {
 impl Default for BriefingPlan {
     fn default() -> Self {
         Self {
-            alt_frac: 0.45,
+            alt_frac: 0.50,
             azimuth_deg: 0.0,
             base_alt_m: AIRFIELD_CLIMB_BASE_ALT_M,
             arena_yaw_rad: 0.0,
@@ -1033,6 +1111,22 @@ impl SectorMap {
                 }
             }
 
+            // Guarantee real alternatives before both ace fights and on the final approach.
+            // Preserve each direct route. The extra branch is always a different kind of stop.
+            if matches!(col, 0 | 1 | 4 | 7) {
+                for (lane, &src) in cur.iter().enumerate() {
+                    let primary = nodes[nxt[lane]].tier;
+                    if !nodes[src].next.iter().any(|&id| nodes[id].tier != primary) {
+                        let other = (0..3)
+                            .filter(|&i| nodes[nxt[i]].tier != primary)
+                            .min_by_key(|&i| i.abs_diff(lane));
+                        if let Some(i) = other {
+                            nodes[src].next.push(nxt[i]);
+                        }
+                    }
+                }
+            }
+
             // Enforce Slay-the-Spire rule: never connect two RepairHangars or two BlackMarkets back-to-back!
             for &src_id in cur {
                 let src_tier = nodes[src_id].tier;
@@ -1138,6 +1232,7 @@ pub enum EventEffect {
     FlakDamageOnly { dmg_frac: f32 },
     NextRoomPenalty { power_mult: f32, ammo_mult: f32, alt_bonus_m: f32, hull_delta: f32 },
     RiskRaidLoot { dmg_frac: f32, bonus_dmg: f32, bonus_gold: u32 },
+    ScoutRadio,
     TriggerAmbushFight { bonus_dmg_on_win: f32, bonus_gold_on_win: u32 },
 }
 
@@ -1263,19 +1358,19 @@ impl WtMod {
 
     pub fn tier_summary_zh(tier: u8) -> &'static str {
         match tier {
-            1 => "I级全满：机身修复 + 散热器 + 对空弹链（阻力-5% 耐久+14% 散热+28% 火力+20%）",
+            1 => "I级全满：机身修复 + 散热器 + 对空弹链（阻力-5% 耐久+8% 散热+28% 火力+18%）",
             2 => "II级全满：增压器 + 机翼修复 + 新型炮管（出力+8% 滚转+10% 散布-35% 散热+28%）",
-            3 => "III级全满：新发动机 + 气动蒙皮 + 抗荷座舱（出力+11% 阻力-8% 耐久+16% 飞行员减伤30%）",
-            _ => "IV级完全体：加力喷射 + 骨架强化 + 精校炮组（加力+14% 出力+9% 耐久+28% 火力+26% + 完全体光环!）",
+            3 => "III级全满：新发动机 + 气动蒙皮 + 抗荷座舱（出力+11% 阻力-8% 耐久+8% 飞行员减伤28%）",
+            _ => "IV级完全体：加力喷射 + 骨架强化 + 精校炮组（加力+14% 出力+9% 耐久+12% 火力+22% + 完全体光环!）",
         }
     }
 
     pub fn tier_summary_ascii(tier: u8) -> &'static str {
         match tier {
-            1 => "Tier I Full: Fuselage + Radiator + Air Belts (-5% drag, +14% HP, +28% cool, +20% dmg)",
+            1 => "Tier I Full: Fuselage + Radiator + Air Belts (-5% drag, +8% HP, +28% cool, +18% dmg)",
             2 => "Tier II Full: Compressor + Wings + New Guns (+8% pwr, +10% roll, -35% spread)",
-            3 => "Tier III Full: Engine + Cover + G-Suit (+11% pwr, -8% drag, +16% HP, -30% pilot dmg)",
-            _ => "Tier IV SPADED: Injection + Airframe + Ace Guns (+14% WEP, +28% HP, +26% dmg, Spaded bonus!)",
+            3 => "Tier III Full: Engine + Cover + G-Suit (+11% pwr, -8% drag, +8% HP, -28% pilot dmg)",
+            _ => "Tier IV SPADED: Injection + Airframe + Ace Guns (+14% WEP, +12% HP, +22% dmg, Spaded bonus!)",
         }
     }
 
@@ -1363,6 +1458,10 @@ pub struct RoguelikeRun {
     pub squadron: Vec<OwnedAircraft>,
     pub active_aircraft_idx: usize,
     pub next_aircraft_uid: u64,
+    pub preferred_uid: Option<u64>,
+    /// A decoded radio signal blocks one escort at the next ace encounter.
+    pub jammed_escort: bool,
+    pub last_skirmish: Option<Objective>,
     /// Always synced with `squadron[active_aircraft_idx].plane_name`.
     pub player_plane: String,
     /// Unlocked War Thunder Tech Tree Rank (`1` = Rank I start, `2` after Mini-Boss 1, `3` after Mini-Boss 2).
@@ -1382,6 +1481,9 @@ pub struct RoguelikeRun {
     pub active_event: Option<ActiveEvent>,
     pub selected_event_idx: usize,
     pub seen_variants: Vec<u32>,
+    pub objective: Objective,
+    pub field_offer: Option<FieldKit>,
+    pub field_kits: Vec<FieldKit>,
     pub seen_events: Vec<u32>,
     pub rooms_cleared: u32,
     pub events_visited: u32,
@@ -1439,6 +1541,9 @@ impl RoguelikeRun {
             squadron: vec![starter],
             active_aircraft_idx: 0,
             next_aircraft_uid: 2,
+            preferred_uid: None,
+            jammed_escort: false,
+            last_skirmish: None,
             player_plane: start_plane,
             unlocked_tech_rank: 1,
             gold: 30,
@@ -1452,6 +1557,9 @@ impl RoguelikeRun {
             active_event: None,
             selected_event_idx: 0,
             seen_variants: Vec::new(),
+            objective: Objective::Sweep,
+            field_offer: None,
+            field_kits: Vec::new(),
             seen_events: Vec::new(),
             rooms_cleared: 0,
             events_visited: 0,
@@ -1515,6 +1623,7 @@ impl RoguelikeRun {
 
     pub fn select_squadron_idx(&mut self, idx: usize) {
         if idx < self.squadron.len() {
+            self.preferred_uid = Some(self.squadron[idx].uid);
             self.active_aircraft_idx = idx;
             self.player_plane = self.squadron[idx].plane_name.clone();
             self.pending_hangar_refresh = true;
@@ -1701,6 +1810,8 @@ impl RoguelikeRun {
         };
         let tier = node.tier;
         let col = node.col;
+        self.objective = Objective::Sweep;
+        self.field_offer = None;
         node.visited = true;
 
         self.current_node = Some(node_id);
@@ -1732,7 +1843,13 @@ impl RoguelikeRun {
                 true
             }
             RoomTier::Skirmish | RoomTier::MiniBoss | RoomTier::BigBoss => {
-                let encounter = self.roll_encounter_for_tier(tier, col);
+                let (goal, encounter) = self.preview_sortie(node_id).expect("combat node");
+                self.objective = goal;
+                if tier == RoomTier::Skirmish {
+                    self.last_skirmish = Some(goal);
+                } else {
+                    self.jammed_escort = false;
+                }
                 self.seen_variants.push(encounter.variant_id);
                 self.enter_briefing_with_encounter(encounter);
                 true
@@ -1754,12 +1871,15 @@ impl RoguelikeRun {
                 + b.hull_percent(&self.buffs) as f32 * 2.4;
             sa.total_cmp(&sb)
         }) {
+            let best_i = self.squadron.iter()
+                .position(|a| Some(a.uid) == self.preferred_uid)
+                .unwrap_or(best_i);
             self.active_aircraft_idx = best_i;
             self.player_plane = self.squadron[best_i].plane_name.clone();
         }
         let yaw = self.rand_f32() * std::f32::consts::TAU;
         self.briefing = BriefingPlan {
-            alt_frac: 0.45,
+            alt_frac: 0.50,
             azimuth_deg: 0.0,
             base_alt_m: AIRFIELD_CLIMB_BASE_ALT_M,
             arena_yaw_rad: yaw,
@@ -1775,6 +1895,7 @@ impl RoguelikeRun {
         }
         self.active_aircraft_mut().sorties += 1;
         self.phase = RunPhase::InCombat;
+        self.pending_hangar_refresh = false;
         self.pending_launch_encounter = true;
     }
 
@@ -1977,6 +2098,13 @@ impl RoguelikeRun {
         }
     }
 
+    /// Preview the exact promotion for the aircraft selected in the briefing.
+    pub fn ace_reward(&self) -> Option<MiniBossDirectGrant> {
+        let mut preview = self.clone();
+        preview.grant_miniboss_tech_line_plane();
+        preview.pending_miniboss_grant
+    }
+
     /// Acknowledge the direct Mini-Boss Tech-Tree promotion and return to the Europe Route Map!
     pub fn acknowledge_miniboss_grant(&mut self) {
         let banner = if let Some(grant) = self.pending_miniboss_grant.take() {
@@ -2045,6 +2173,9 @@ impl RoguelikeRun {
         let Some(plane) = self.squadron.iter_mut().find(|a| a.uid == uid) else {
             return false;
         };
+        if !plane.is_damaged(&self.buffs) {
+            return false;
+        }
         plane.repair_full();
         let name = plane.plane_name.clone();
         self.mark_current_node_cleared();
@@ -2232,6 +2363,8 @@ impl RoguelikeRun {
         self.removals_purchased += 1;
         self.shop.removal_used_here = true;
         let removed = self.squadron.remove(idx);
+        if self.preferred_uid == Some(uid) { self.preferred_uid = None; }
+        if idx < self.active_aircraft_idx { self.active_aircraft_idx -= 1; }
         if self.active_aircraft_idx >= self.squadron.len() {
             self.active_aircraft_idx = self.squadron.len() - 1;
         }
@@ -2266,8 +2399,32 @@ impl RoguelikeRun {
     // Random Events Resolution
     // ------------------------------------------------------------------------
 
+    /// One marked radio opportunity in the first act. Other events keep their
+    /// own draw pool so this cannot be offered again once the route is chosen.
+    pub fn radio_stop(&self, n: &MapNode) -> bool {
+        let mut rng = Lcg::new(self.seed ^ 0x5A17_3011);
+        n.tier == RoomTier::Event && n.col == 1 + rng.usize_below(3)
+    }
+
     fn roll_random_event(&mut self, col: usize) -> ActiveEvent {
-        let total = 12usize;
+        if self.current_node.is_some_and(|id| self.radio_stop(&self.map.nodes[id])) {
+            let mut evt = build_random_event(11, col, self.nation);
+            if let Some(scout) = self.squadron.iter().find(|a| a.uid != self.active_aircraft().uid)
+                .filter(|_| self.gold >= 30)
+            {
+                evt.choices.push(EventChoice {
+                    title_zh: "派备用机定位电台".into(),
+                    title_ascii: "Send reserve scout".into(),
+                    effect_zh: format!("花费 30 G，派 {} 出动。避开伏击，下一场王牌战少一架护航机。", scout.plane_name),
+                    effect_ascii: format!("-30 G. Send {} to skip the ambush and remove one ace escort.", scout.plane_name),
+                    flavor_zh: "侦察机将在下一站前归队。".into(),
+                    is_risky: false,
+                    effect: EventEffect::ScoutRadio,
+                });
+            }
+            return evt;
+        }
+        let total = 11usize;
         let unseen: Vec<usize> = (0..total)
             .filter(|&i| !self.seen_events.contains(&(500 + i as u32)))
             .collect();
@@ -2287,6 +2444,9 @@ impl RoguelikeRun {
         let Some(choice) = evt.choices.get(idx).cloned() else {
             return;
         };
+        if matches!(choice.effect, EventEffect::ScoutRadio) && (self.gold < 30 || self.squadron.len() < 2) {
+            return;
+        }
         let is_opening = self.phase == RunPhase::OpeningEvent;
         self.active_event = None;
 
@@ -2413,12 +2573,22 @@ impl RoguelikeRun {
                     bonus_dmg * 100.0
                 )
             }
+            EventEffect::ScoutRadio => {
+                self.gold -= 30;
+                self.jammed_escort = true;
+                "侦察机已归队，电台已定位。下一场王牌战少一架护航机。".into()
+            }
             EventEffect::TriggerAmbushFight { bonus_dmg_on_win, bonus_gold_on_win } => {
                 let col = self.current_col();
-                let mut enc = build_skirmish_encounter(self.rand_usize(4), col);
+                let base = if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 };
+                let mut enc = build_skirmish_encounter(self.pick_unseen_variant(base, 4), col);
+                self.seen_variants.push(enc.variant_id);
+                self.objective = Objective::Sweep;
+                self.last_skirmish = Some(self.objective);
                 enc.title_zh = format!("▲ 突发伏击战 · {}", enc.title_zh);
                 enc.title_ascii = format!("AMBUSH: {}", enc.title_ascii);
-                enc.subtitle_zh = "敌军无线电诱饵伏击！反杀可得双倍赏金与本国战机掉落！".into();
+                enc.subtitle_zh = "击破电台守军，下一场王牌战将少一架护航机。".into();
+                enc.subtitle_ascii = "Win to cut one escort from the next ace flight.".into();
                 enc.bonus_dmg_on_win = bonus_dmg_on_win;
                 enc.bonus_gold_on_win = bonus_gold_on_win;
                 self.enter_briefing_with_encounter(enc);
@@ -2433,23 +2603,88 @@ impl RoguelikeRun {
     // Combat Victory Resolution (NO Free Repair! Gold + 3 Nation Plane Drops!)
     // ------------------------------------------------------------------------
 
-    fn roll_encounter_for_tier(&mut self, tier: RoomTier, col: usize) -> ActiveEncounter {
-        match tier {
+    /// Each flight has a stable preview. Looking at an alternative never consumes RNG.
+    pub fn preview_sortie(&self, id: usize) -> Option<(Objective, ActiveEncounter)> {
+        let node = self.map.nodes.get(id)?;
+        let col = node.col;
+        let mut rng = Lcg::new(self.seed ^ (col as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
+        let lane = self.map.columns[col].iter().position(|&i| i == id)?;
+        let (base, objective) = match node.tier {
             RoomTier::Skirmish => {
-                let base = if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 };
-                let variant = self.pick_unseen_variant(base, 4);
-                build_skirmish_encounter(variant, col)
+                let shift = if col == 0 { 0 } else { rng.usize_below(3) };
+                let goals = [Objective::Intercept, Objective::Breakaway, Objective::Sweep];
+                let mut goal = goals[(lane + shift) % goals.len()];
+                if self.last_skirmish == Some(goal) {
+                    // Prefer a fresh objective without duplicating another patrol in this layer.
+                    let used = |g| self.map.columns[col].iter().enumerate().any(|(i, &other)|
+                        i != lane && self.map.nodes[other].tier == RoomTier::Skirmish
+                        && goals[(i + shift) % goals.len()] == g);
+                    goal = goals.into_iter().find(|&g| g != goal && !used(g)).unwrap_or(goal);
+                }
+                (if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 }, goal)
             }
-            RoomTier::MiniBoss => {
-                let base = if col <= 4 { 200 } else { 220 };
-                let variant = self.pick_unseen_variant(base, 4);
-                build_miniboss_encounter(variant, col)
+            RoomTier::MiniBoss => (if col <= 4 { 200 } else { 220 }, Objective::Sweep),
+            RoomTier::BigBoss => (300, Objective::Sweep),
+            _ => return None,
+        };
+        let available: Vec<usize> = (0..4).filter(|i| !self.seen_variants.contains(&(base + *i as u32))).collect();
+        let variant = if available.is_empty() {
+            (rng.usize_below(4) + lane) % 4
+        } else {
+            available[(rng.usize_below(available.len()) + lane) % available.len()]
+        };
+        let mut encounter = match node.tier {
+            RoomTier::Skirmish => build_skirmish_encounter(variant, col),
+            RoomTier::MiniBoss => build_miniboss_encounter(variant, col),
+            _ => build_bigboss_encounter(variant),
+        };
+        if node.tier == RoomTier::Skirmish {
+            let side = if rng.usize_below(2) == 0 { 1.0 } else { -1.0 };
+            let spread = 250.0 + rng.next_f32() * 380.0;
+            match objective {
+                Objective::Intercept => {
+                    encounter.enemies[0].lateral_m = side * spread;
+                    encounter.enemies[1].lateral_m = -side * spread;
+                    encounter.enemies[1].stagger_m *= 0.65;
+                }
+                Objective::Breakaway => {
+                    encounter.enemies[0].alt_offset_m -= 380.0;
+                    encounter.enemies[1].lateral_m = side * (spread + 480.0);
+                    encounter.enemies[1].stagger_m = 650.0;
+                    encounter.bonus_gold_on_win += 15;
+                }
+                Objective::Sweep => {
+                    encounter.enemies[1].alt_offset_m += 430.0;
+                    encounter.enemies[1].lateral_m = -side * spread;
+                    encounter.bonus_gold_on_win += 35;
+                }
             }
-            RoomTier::BigBoss => {
-                let variant = self.pick_unseen_variant(300, 4);
-                build_bigboss_encounter(variant)
-            }
-            _ => build_skirmish_encounter(0, col),
+        }
+        if self.jammed_escort && node.tier == RoomTier::MiniBoss && encounter.enemies.len() > 1 {
+            encounter.enemies.pop();
+            encounter.subtitle_zh = "电台已被压制，敌方护航机未能起飞。".into();
+            encounter.subtitle_ascii = "Radio jammed. The escort is grounded.".into();
+        }
+        Some((objective, encounter))
+    }
+
+    /// A one-press, normal campaign start. Keep custom planning available.
+    pub fn quick_sortie(&mut self, plane: String, seed: u64) {
+        self.start_fresh_run(plane, seed, RunPhase::OpeningEvent);
+        self.apply_event_choice(0);
+        self.enter_map_node(self.map.columns[0][0]);
+        self.launch_from_briefing();
+    }
+
+    pub fn claim_kit(&mut self) {
+        if self.phase != RunPhase::PostCombatReward || self.pending_miniboss_grant.is_some() {
+            return;
+        }
+        if let Some(kit) = self.field_offer.take() {
+            kit.install(&mut self.buffs);
+            self.field_kits.push(kit);
+            self.reward_choices.clear();
+            self.return_to_route_map(format!("全中队已装备 {}", kit.card(true).0));
         }
     }
 
@@ -2501,6 +2736,9 @@ impl RoguelikeRun {
             .map(|e| (e.tier, e.bonus_dmg_on_win, e.bonus_gold_on_win))
             .unwrap_or((RoomTier::Skirmish, 0.0, 0));
 
+        if self.current_node.is_some_and(|id| self.radio_stop(&self.map.nodes[id])) {
+            self.jammed_escort = true;
+        }
         if bonus_dmg > 0.0 {
             self.buffs.damage_mult *= 1.0 + bonus_dmg;
             self.buffs.badges.push(format!("伏击赏金+{:.0}%", bonus_dmg * 100.0));
@@ -2529,6 +2767,12 @@ impl RoguelikeRun {
             self.grant_miniboss_tech_line_plane();
         } else {
             self.roll_skirmish_tech_drops();
+            let choices: Vec<_> = FieldKit::ALL.into_iter()
+                .filter(|k| !self.field_kits.contains(k))
+                .collect();
+            if !choices.is_empty() {
+                self.field_offer = Some(choices[self.rand_usize(choices.len())]);
+            }
         }
         self.phase = RunPhase::PostCombatReward;
     }
@@ -2568,6 +2812,7 @@ impl RoguelikeRun {
     }
 
     fn return_to_route_map(&mut self, banner: String) {
+        self.field_offer = None;
         self.status_banner = banner;
         let next = self.reachable_nodes();
         self.selected_node = next.first().copied();
@@ -2974,27 +3219,27 @@ fn build_random_event(variant: usize, col: usize, nation: &str) -> ActiveEvent {
         },
         _ => ActiveEvent {
             event_id: 511,
-            tone: EventTone::Negative,
-            title_zh: format!("▲ 敌军无线电诱饵伏击！(第 {} 战区)", col + 1),
+            tone: EventTone::Mixed,
+            title_zh: format!("无线电诱饵  /  第 {} 站", col + 1),
             title_ascii: "! HOSTILE RADIO DECOY AMBUSH !".into(),
-            narrative_zh: "截获的求救电波是敌军设下的陷阱！伏击截击机群正从太阳方向扑来！".into(),
-            narrative_ascii: "The distress call was a trap! Hostile interceptors are diving out of the sun!".into(),
+            narrative_zh: "求救电波来自一座敌军电台。打掉它或派备用机侦察，都能阻断王牌的护航请求。".into(),
+            narrative_ascii: "Destroy the transmitter or send a reserve scout to stop the ace from calling an escort.".into(),
             choices: vec![
                 EventChoice {
-                    title_zh: "迎难而上反杀伏击编队！".into(),
+                    title_zh: "强攻电台".into(),
                     title_ascii: "Turn Into Ambush & Fight!".into(),
-                    effect_zh: "进入简报与伏击战！胜利可得双倍金币 (+45G) + 永久火力 +10% + 新机掉落！".into(),
+                    effect_zh: "全歼守军可额外获得 45 G、全队火力 +10%，下一场王牌战少一架护航机。".into(),
                     effect_ascii: "Fight ambush! Win for +45 bonus Gold + 10% dmg + aircraft drop!".into(),
-                    flavor_zh: "谁是猎人谁是猎物，打过才知道！".into(),
+                    flavor_zh: "这场空战也能获得常规战利品。".into(),
                     is_risky: true,
                     effect: EventEffect::TriggerAmbushFight { bonus_dmg_on_win: 0.10, bonus_gold_on_win: 45 },
                 },
                 EventChoice {
-                    title_zh: "加力俯冲强行摆脱伏击".into(),
+                    title_zh: "避开伏击".into(),
                     title_ascii: "Over-Rev Engine & Escape".into(),
                     effect_zh: "避开战斗直接脱身，当前主机承受 20% 战损".into(),
                     effect_ascii: "Avoid fight | Cost: -20% active plane HP".into(),
-                    flavor_zh: "先保命奔柏林！".into(),
+                    flavor_zh: "敌方电台将继续工作。".into(),
                     is_risky: false,
                     effect: EventEffect::FlakDamageOnly { dmg_frac: 0.20 },
                 },
@@ -4189,6 +4434,146 @@ mod tests {
                 .find(|c| c.name == name)
                 .unwrap(),
         )
+    }
+
+    #[test]
+    fn mission_rules_distinguish_the_leader_and_require_a_real_escape() {
+        assert!(!Objective::Intercept.complete(1, 2, false, 2000.));
+        assert!(Objective::Intercept.complete(1, 2, true, 20.));
+        assert!(!Objective::Breakaway.complete(0, 2, false, 5000.));
+        assert!(!Objective::Breakaway.complete(1, 2, false, 1199.9));
+        assert!(Objective::Breakaway.complete(1, 2, false, 1200.));
+        assert!(!Objective::Sweep.complete(1, 2, true, 8000.));
+        for goal in [Objective::Intercept, Objective::Breakaway, Objective::Sweep] {
+            assert!(!goal.complete(0, 0, false, f32::INFINITY));
+            assert!(goal.complete(2, 2, true, f32::INFINITY));
+        }
+    }
+
+    #[test]
+    fn ten_thousand_routes_have_previewable_starts_and_meaningful_forks() {
+        for seed in (1..20_000u64).step_by(2) {
+            let mut run = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), seed, RunPhase::RouteMap);
+            let mut variants = Vec::new();
+            let original_rng = run.rng_state;
+            for (id, expected) in [Objective::Intercept, Objective::Breakaway, Objective::Sweep].into_iter().enumerate() {
+                let (goal, enemy) = run.preview_sortie(id).unwrap();
+                assert_eq!(goal, expected);
+                assert_eq!(enemy.enemies.len(), 2);
+                assert!(!variants.contains(&enemy.variant_id));
+                variants.push(enemy.variant_id);
+            }
+            assert_eq!(run.map.nodes.iter().filter(|n| run.radio_stop(n)).count(), 1);
+            for col in [0, 1, 4, 7] {
+                for &id in &run.map.columns[col] {
+                    let out = &run.map.nodes[id].next;
+                    let first = run.map.nodes[out[0]].tier;
+                    assert!(out.iter().any(|&j| run.map.nodes[j].tier != first), "seed={seed}, id={id}");
+                }
+            }
+            let id = seed as usize % 3;
+            let (goal, preview) = run.preview_sortie(id).unwrap();
+            assert_eq!(original_rng, run.rng_state);
+            assert!(run.enter_map_node(id));
+            let actual = run.active_encounter.as_ref().unwrap();
+            assert_eq!(run.objective, goal);
+            assert_eq!(actual.variant_id, preview.variant_id);
+            assert_eq!(actual.bonus_gold_on_win, preview.bonus_gold_on_win);
+            for (a, b) in actual.enemies.iter().zip(&preview.enemies) {
+                assert_eq!((a.plane_name, a.lateral_m, a.stagger_m, a.alt_offset_m),
+                           (b.plane_name, b.lateral_m, b.stagger_m, b.alt_offset_m));
+            }
+            for &next in &run.map.nodes[id].next {
+                if let Some((g, e)) = run.preview_sortie(next) {
+                    assert_ne!(g, goal);
+                    assert_ne!(e.variant_id, actual.variant_id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_starters_can_quick_launch_and_find_every_kit() {
+        for name in STARTER_PLANES {
+            let spec = spec_by_name(name);
+            let dmg = DamageModel::new(spec.max_health);
+            let player = Aircraft::new(spec);
+            let mut found = Vec::new();
+            let mut run = RoguelikeRun::new_campaign(true, name.into(), 1, RunPhase::Hangar);
+            for seed in (1..2000u64).step_by(2) {
+                run.quick_sortie(name.into(), seed);
+                assert_eq!(run.phase, RunPhase::InCombat);
+                assert_eq!(run.objective, Objective::Intercept);
+                assert!(run.pending_launch_encounter && !run.pending_hangar_refresh);
+                assert_eq!(run.active_aircraft().sorties, 1);
+                run.on_room_cleared(&player, &dmg, 1);
+                assert_eq!(run.kills, 1);
+                assert!(!run.reward_choices.is_empty(), "{name}, seed={seed}");
+                assert!(run.reward_choices.iter().all(|r| r.tech_rank <= run.unlocked_tech_rank));
+                let kit = run.field_offer.unwrap();
+                if !found.contains(&kit) { found.push(kit); }
+                run.claim_kit();
+                assert_eq!(run.phase, RunPhase::RouteMap);
+                assert!(run.reward_choices.is_empty() && run.field_offer.is_none());
+                assert_eq!(run.squadron.len(), 1);
+                assert_eq!(run.field_kits, vec![kit]);
+            }
+            assert_eq!(found.len(), FieldKit::ALL.len(), "{name}");
+        }
+    }
+
+    #[test]
+    fn installed_kits_are_removed_and_full_repair_is_never_wasted() {
+        let name = STARTER_PLANES[0];
+        let mut run = RoguelikeRun::new_campaign(true, name.into(), 43, RunPhase::RepairHangar);
+        let uid = run.active_aircraft().uid;
+        assert!(!run.hangar_repair_aircraft(uid));
+        assert_eq!(run.phase, RunPhase::RepairHangar);
+        let spec = spec_by_name(name);
+        let dmg = DamageModel::new(spec.max_health);
+        let player = Aircraft::new(spec);
+        for _ in 0..FieldKit::ALL.len() {
+            run.phase = RunPhase::InCombat;
+            run.on_room_cleared(&player, &dmg, 2);
+            assert!(!run.field_kits.contains(&run.field_offer.unwrap()));
+            run.claim_kit();
+        }
+        run.on_room_cleared(&player, &dmg, 2);
+        assert_eq!(run.field_offer, None);
+    }
+
+    #[test]
+    fn radio_scout_is_optional_and_only_removes_one_escort_once() {
+        let mut run = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 111, RunPhase::RouteMap);
+        let signal = run.map.nodes.iter().find(|n|run.radio_stop(n)).unwrap().clone();
+        run.current_node = Some(signal.id);
+        assert_eq!(run.roll_random_event(signal.col).choices.len(), 2);
+        run.add_plane_to_squadron("P-36C Hawk");
+        run.select_squadron_idx(0);
+        run.gold = 29;
+        assert_eq!(run.roll_random_event(signal.col).choices.len(), 2);
+        run.gold = 30;
+        run.phase = RunPhase::RandomEvent;
+        run.active_event = Some(run.roll_random_event(signal.col));
+        let mut raid = run.clone();
+        raid.apply_event_choice(0);
+        let spec = spec_by_name(STARTER_PLANES[0]);
+        let dmg = DamageModel::new(spec.max_health);
+        raid.on_room_cleared(&Aircraft::new(spec), &dmg, 2);
+        assert!(raid.jammed_escort);
+        run.apply_event_choice(2);
+        assert!(run.jammed_escort);
+        assert_eq!(run.gold, 0);
+        run.current_node = Some(run.map.columns[3][0]);
+        let id = run.reachable_nodes()[0];
+        assert_eq!(run.preview_sortie(id).unwrap().1.enemies.len(), 1);
+        assert!(run.enter_map_node(id));
+        assert_eq!(run.active_encounter.as_ref().unwrap().enemies.len(), 1);
+        assert_eq!(run.active_aircraft_idx, 0);
+        let expected = run.ace_reward().unwrap();
+        run.grant_miniboss_tech_line_plane();
+        assert_eq!(run.pending_miniboss_grant.as_ref().unwrap().granted_plane, expected.granted_plane);
+        assert_eq!(run.preview_sortie(run.map.columns[7][0]).unwrap().1.enemies.len(), 2);
     }
 
     #[test]

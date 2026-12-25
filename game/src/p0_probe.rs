@@ -3,10 +3,7 @@
 //! - **Default Roguelike mode (`RoguelikeRun::active == true`)**:
 //!   - In Hangar / Route Map / Upgrade phases, keeps the player's current sculpted
 //!     3D aircraft gracefully flying in the sunlit sky for the live Hangar camera.
-//!   - Upon entering any Route Map node, rolls & spawns the concealed encounter
-//!     (`Skirmish` / `MiniBoss` / `BigBoss`), applies War Thunder Stock-to-Spaded
-//!     modifications & pilot G-suit skills, and shows a brief radar-contact reveal
-//!     banner announcing which hidden enemy squadron was encountered!
+//!   - Combat spawns use the selected briefing, aircraft upgrades and pilot skills.
 //!   - On room clear, triggers `RoguelikeRun::on_room_cleared` -> WT Mod Tree ->
 //!     Post-Mini-Boss Aircraft Requisition -> Route Map.
 //! - **`--p0-probe` mode (`enabled() == true`)**:
@@ -31,7 +28,7 @@ use crate::damage::DamageModel;
 use crate::flight::{Bindings, FlightSet, MouseAim};
 use crate::menu::GameMenu;
 use crate::pilot::CrewSkills;
-use crate::roguelike::{RoguelikeRun, RoomTier, RunPhase};
+use crate::roguelike::{RoguelikeRun, RunPhase};
 use crate::spawn_menu::{PendingPlaneSwitch, SpawnState};
 use crate::ui_theme::*;
 
@@ -164,15 +161,6 @@ fn exit_after_seconds() -> Option<f32> {
 pub struct AiControlled;
 
 #[derive(Component)]
-struct ContactRevealBanner;
-
-#[derive(Component)]
-struct ContactRevealTitle;
-
-#[derive(Component)]
-struct ContactRevealSub;
-
-#[derive(Component)]
 struct OutcomeBanner;
 
 #[derive(Component)]
@@ -195,7 +183,7 @@ pub struct P0State {
     control_logged: bool,
     summary_logged: bool,
     exit_after: Option<f32>,
-    bot_entity: Option<Entity>,
+    pub(crate) bot_entity: Option<Entity>,
     pub round: u64,
     pub wins: u32,
     pub losses: u32,
@@ -203,13 +191,8 @@ pub struct P0State {
     pub player_plane: String,
     pub enemy_plane: String,
     pub hint_timer: f32,
+    pub bailout_hold: f32,
     pub show_hint_override: bool,
-    pub reveal_timer: f32,
-    pub reveal_title_zh: String,
-    pub reveal_title_ascii: String,
-    pub reveal_sub_zh: String,
-    pub reveal_sub_ascii: String,
-    pub reveal_tier: RoomTier,
     rng_state: u64,
 }
 
@@ -234,13 +217,8 @@ impl Default for P0State {
             player_plane: "P-40E Warhawk".to_string(),
             enemy_plane: "P-40E Warhawk".to_string(),
             hint_timer: 10.0,
+            bailout_hold: 0.0,
             show_hint_override: false,
-            reveal_timer: 0.0,
-            reveal_title_zh: String::new(),
-            reveal_title_ascii: String::new(),
-            reveal_sub_zh: String::new(),
-            reveal_sub_ascii: String::new(),
-            reveal_tier: RoomTier::Skirmish,
             rng_state: seed,
         }
     }
@@ -277,7 +255,9 @@ impl Plugin for P0Plugin {
         .add_systems(
             Update,
             (
-                p0_check_outcome,
+                // Resolve the old formation before transitions queue the replacement
+                // entities. Never score a just-restarted run against the old wreck.
+                p0_check_outcome.before(p0_handle_transitions),
                 p0_handle_transitions.after(FlightSet),
                 p0_update_overlay,
             ),
@@ -287,55 +267,6 @@ impl Plugin for P0Plugin {
 }
 
 fn p0_spawn_overlay(mut commands: Commands) {
-    // Dramatic brief radar-contact reveal banner when entering a concealed Roguelike room!
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(168.0),
-                width: percent(100.0),
-                justify_content: JustifyContent::Center,
-                display: Display::None,
-                ..default()
-            },
-            GlobalZIndex(9),
-            ContactRevealBanner,
-        ))
-        .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: px(4),
-                    padding: UiRect::axes(px(28), px(12)),
-                    border: UiRect::all(px(2)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(ACCENT_GOLD),
-            ))
-            .with_children(|box_n| {
-                box_n.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(22.0),
-                        ..default()
-                    },
-                    TextColor(ACCENT_GOLD),
-                    ContactRevealTitle,
-                ));
-                box_n.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_PRIMARY),
-                    ContactRevealSub,
-                ));
-            });
-        });
-
     // Outcome banner (used in P0 1v1 probe mode; Roguelike uses full Debrief UI).
     commands.spawn((
         Node {
@@ -361,7 +292,7 @@ fn p0_spawn_overlay(mut commands: Commands) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(12.0),
+            bottom: px(118.0),
             left: px(14.0),
             padding: UiRect::axes(px(10), px(5)),
             ..default()
@@ -456,6 +387,8 @@ fn spawn_combat_encounter(
     state.outcome = EncounterOutcome::Active;
     state.player_plane = player_spec.name.clone();
     state.hint_timer = 9.0;
+    state.bailout_hold = 0.0;
+    state.bot_entity = None;
 
     if run.active {
         run.player_plane = player_spec.name.clone();
@@ -544,13 +477,6 @@ fn spawn_combat_encounter(
             );
         }
     } else if let Some(enc) = run.active_encounter.clone() {
-        state.reveal_timer = 4.2;
-        state.reveal_title_zh = format!("目视识别敌情 · {}", enc.title_zh);
-        state.reveal_title_ascii = format!("CONTACT: {}", enc.title_ascii);
-        state.reveal_sub_zh = enc.subtitle_zh.clone();
-        state.reveal_sub_ascii = enc.subtitle_ascii.clone();
-        state.reveal_tier = enc.tier;
-
         state.enemy_plane = enc
             .enemies
             .iter()
@@ -608,7 +534,12 @@ fn spawn_combat_encounter(
             );
             let ai_seed = (state.next_rand() ^ ((idx as u64 + 1) * 9973)) | 1;
             let params = slot.ai_params(&enemy_spec.name);
-            let callsign = if supports_cjk {
+            let mark = idx == 0 && run.objective == crate::roguelike::Objective::Intercept;
+            let callsign = if mark && supports_cjk {
+                format!("★ 长机 {}", slot.plane_name)
+            } else if mark {
+                format!("* LEAD {}", slot.plane_name)
+            } else if supports_cjk {
                 slot.callsign_zh.clone()
             } else {
                 slot.callsign_ascii.clone()
@@ -617,7 +548,7 @@ fn spawn_combat_encounter(
                 AiControlled,
                 FighterAi::with_params(callsign, ai_seed, false, params),
             ));
-            state.bot_entity = Some(enemy_entity);
+            if idx == 0 { state.bot_entity = Some(enemy_entity); }
         }
     }
 }
@@ -711,9 +642,6 @@ fn p0_check_outcome(
     if state.hint_timer > 0.0 {
         state.hint_timer = (state.hint_timer - dt).max(0.0);
     }
-    if state.reveal_timer > 0.0 {
-        state.reveal_timer = (state.reveal_timer - dt).max(0.0);
-    }
     if keys.just_pressed(KeyCode::KeyH) && (!run.active || run.phase == RunPhase::InCombat) {
         state.show_hint_override = !state.show_hint_override;
     }
@@ -721,7 +649,7 @@ fn p0_check_outcome(
     if !state.initialized || state.outcome != EncounterOutcome::Active {
         return;
     }
-    if run.active && run.phase != RunPhase::InCombat {
+    if run.active && (run.phase != RunPhase::InCombat || run.pending_launch_encounter) {
         return;
     }
 
@@ -729,9 +657,12 @@ fn p0_check_outcome(
     // Merely clipping a wing or knocking out an engine is NOT an instant win — enemies
     // either get pilot-sniped, structurally destroyed, crash, or actively bail out with a
     // visible 3D parachute when their plane can no longer pull up or sustain flight!
+    let Ok((p_ac, mut p_dmg, p_tf)) = player_q.single_mut() else { return };
     let mut total_enemies = 0usize;
-    let mut all_down = true;
-    for (_e_ent, e_ac, mut e_dmg, e_tf, mut e_ai) in &mut enemy_q {
+    let mut kills = 0;
+    let mut leader_down = false;
+    let mut nearest = f32::INFINITY;
+    for (e_ent, e_ac, mut e_dmg, e_tf, mut e_ai) in &mut enemy_q {
         total_enemies += 1;
         let terrain_y = ground
             .as_deref()
@@ -755,22 +686,26 @@ fn p0_check_outcome(
                 }
             }
         }
-        if !e_ai.downed {
-            all_down = false;
+        if e_ai.downed {
+            kills += 1;
+            leader_down |= state.bot_entity == Some(e_ent);
+        } else {
+            nearest = nearest.min(e_tf.translation.distance(p_tf.translation));
         }
     }
 
     // 2. Step player fire damage, physical unrecoverable-flight bailout (identical to AI!), and [J] manual bailout!
-    let Ok((p_ac, mut p_dmg, p_tf)) = player_q.single_mut() else {
-        return;
-    };
     let p_terrain = ground
         .as_deref()
         .map_or(0.0, |g| g.height_at(p_tf.translation.x, p_tf.translation.z));
     let _autopilot_on = assist.as_deref().is_some_and(|a| a.is_autopilot());
     let player_auto_bailed =
         p_dmg.step_survival_and_bailout(p_tf, p_ac, p_terrain, dt, true);
-    let player_manual_bailed = keys.just_pressed(KeyCode::KeyJ) && p_dmg.trigger_manual_bailout();
+    state.bailout_hold = if keys.pressed(KeyCode::KeyJ) && dt > 0.0 {
+        state.bailout_hold + dt
+    } else { 0.0 };
+    let bailout_requested = if run.active { state.bailout_hold >= 1.0 } else { keys.just_pressed(KeyCode::KeyJ) };
+    let player_manual_bailed = bailout_requested && p_dmg.trigger_manual_bailout();
     if player_auto_bailed || player_manual_bailed {
         if let Some(ref mut v) = vfx {
             v.push_parachute(p_tf.translation, p_ac.velocity);
@@ -790,7 +725,9 @@ fn p0_check_outcome(
             }
         }
         if run.active {
-            run.defeat_cause = if p_dmg.is_pilot_dead() {
+            run.defeat_cause = if player_manual_bailed {
+                "主动跳伞撤离".into()
+            } else if p_dmg.is_pilot_dead() {
                 "飞行员阵亡 · 座机失控".into()
             } else if p_dmg.bailed_out {
                 format!("被迫跳伞撤离 ({})", p_dmg.bailout_reason.label_zh())
@@ -831,11 +768,11 @@ fn p0_check_outcome(
         return;
     }
 
-    if total_enemies > 0 && all_down {
+    if run.objective.complete(kills, total_enemies, leader_down, nearest) {
         state.outcome = EncounterOutcome::Victory;
         state.wins += 1;
         if run.active {
-            run.on_room_cleared(p_ac, &p_dmg, total_enemies as u32);
+            run.on_room_cleared(p_ac, &p_dmg, kills as u32);
         }
     }
 }
@@ -973,35 +910,10 @@ fn p0_update_overlay(
     bindings: Res<Bindings>,
     state: Res<P0State>,
     run: Res<RoguelikeRun>,
-    mut reveal_root: Query<
-        &mut Node,
-        (With<ContactRevealBanner>, Without<OutcomeBanner>, Without<HintStrip>),
-    >,
-    mut reveal_title: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (
-            With<ContactRevealTitle>,
-            Without<ContactRevealSub>,
-            Without<OutcomeBanner>,
-            Without<HintStrip>,
-        ),
-    >,
-    mut reveal_sub: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<ContactRevealSub>,
-            Without<ContactRevealTitle>,
-            Without<OutcomeBanner>,
-            Without<HintStrip>,
-        ),
-    >,
     mut banner: Query<
         (&mut Text, &mut TextFont, &mut TextColor, &mut Node),
         (
             With<OutcomeBanner>,
-            Without<ContactRevealBanner>,
-            Without<ContactRevealTitle>,
-            Without<ContactRevealSub>,
             Without<HintStrip>,
         ),
     >,
@@ -1009,9 +921,6 @@ fn p0_update_overlay(
         (&mut Text, &mut TextFont, &mut Node),
         (
             With<HintStrip>,
-            Without<ContactRevealBanner>,
-            Without<ContactRevealTitle>,
-            Without<ContactRevealSub>,
             Without<OutcomeBanner>,
         ),
     >,
@@ -1019,51 +928,14 @@ fn p0_update_overlay(
     let cjk = font.supports_cjk;
     let in_combat = !run.active || run.phase == RunPhase::InCombat;
 
-    // 1. Brief Contact Reveal Banner (shows which hidden enemy squadron appeared!)
-    if let Ok(mut node) = reveal_root.single_mut() {
-        let show = in_combat && state.reveal_timer > 0.0 && state.outcome == EncounterOutcome::Active;
-        node.display = if show { Display::Flex } else { Display::None };
-        if show {
-            let col = match state.reveal_tier {
-                RoomTier::Skirmish => ACCENT_CYAN,
-                RoomTier::Event => ACCENT_ORANGE,
-                RoomTier::MiniBoss => ACCENT_GOLD,
-                RoomTier::BigBoss => ACCENT_CRIMSON,
-                RoomTier::RepairHangar => ACCENT_GREEN,
-                RoomTier::BlackMarket => ACCENT_GOLD,
-            };
-            if let Ok((mut t, mut tf, mut tc)) = reveal_title.single_mut() {
-                if tf.font != font.source {
-                    tf.font = font.source.clone();
-                }
-                **t = if cjk {
-                    state.reveal_title_zh.clone()
-                } else {
-                    state.reveal_title_ascii.clone()
-                };
-                *tc = TextColor(col);
-            }
-            if let Ok((mut t, mut tf)) = reveal_sub.single_mut() {
-                if tf.font != font.source {
-                    tf.font = font.source.clone();
-                }
-                **t = if cjk {
-                    state.reveal_sub_zh.clone()
-                } else {
-                    state.reveal_sub_ascii.clone()
-                };
-            }
-        }
-    }
-
-    // 2. Controls hint strip (auto-hides after 9s, toggle with H)
+    // Keep controls on demand during a campaign.
     if let Ok((mut text, mut tf, mut node)) = hint.single_mut() {
         if tf.font != font.source {
             tf.font = font.source.clone();
         }
         let show_hint = in_combat
             && state.outcome == EncounterOutcome::Active
-            && (state.hint_timer > 0.0 || state.show_hint_override);
+            && ((state.hint_timer > 0.0 && !run.active) || state.show_hint_override);
         if show_hint {
             node.display = Display::Flex;
             let fire_k = key_display(bindings.name(FIRE));

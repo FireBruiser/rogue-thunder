@@ -60,15 +60,19 @@ enum UiAction {
     HangarSelectPlane(usize),
     HangarSetAssist(PilotAssistMode),
     HangarStartCampaign,
+    QuickStart,
+    ClaimKit,
+    Confirm,
+    Cancel,
     PickEventChoice(usize),
     MapSelectNode(usize),
     MapLaunchSelected,
     MapReturnHangar,
     // Briefing controls
     BriefingSelectSquadron(usize),
-    BriefingSetAlt(u8), // 0..=4 -> 0%, 25%, 50%, 75%, 100%
-    BriefingSetAz(i16), // degrees
+    Approach(usize),
     BriefingLaunch,
+    BriefingBack,
     // Tech Tree Reference Overlay Modal toggle (top-right on Hangar & plane selection screens!)
     ToggleTechTree,
     // Post-combat drops & Mini-Boss direct promotion
@@ -90,6 +94,7 @@ enum UiAction {
     // Death Replay & Debrief
     ReplayNextAngle,
     RestartCampaign,
+    QuickRestart,
     ReturnHangar,
 }
 
@@ -107,20 +112,30 @@ enum BtnStyle {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfirmAction {
+    Abandon,
+    Scrap(u64),
+}
+
 #[derive(Resource, Default)]
-struct TechTreeModalState {
+struct OverlayState {
     open: bool,
+    before_briefing: Option<RoguelikeRun>,
+    confirm: Option<ConfirmAction>,
 }
 
 #[derive(Resource, Default, PartialEq, Eq)]
 struct RenderedStamp {
     initialized: bool,
+    seed: u64,
     active: bool,
     phase: u8,
     plane: String,
     squadron_sig: u64,
     unlocked_tech_rank: u8,
     tech_tree_open: bool,
+    confirm: Option<ConfirmAction>,
     has_miniboss_grant: bool,
     gold: u32,
     current_node: Option<usize>,
@@ -188,12 +203,14 @@ impl RenderedStamp {
         };
         Self {
             initialized: true,
+            seed: run.seed,
             active: run.active,
             phase,
             plane: run.player_plane.clone(),
             squadron_sig: sq_sig,
             unlocked_tech_rank: run.unlocked_tech_rank,
             tech_tree_open,
+            confirm: None,
             has_miniboss_grant: run.pending_miniboss_grant.is_some(),
             gold: run.gold,
             current_node: run.current_node,
@@ -226,7 +243,7 @@ pub struct RoguelikeUiPlugin;
 impl Plugin for RoguelikeUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderedStamp>()
-            .init_resource::<TechTreeModalState>()
+            .init_resource::<OverlayState>()
             .add_systems(
                 Update,
                 (
@@ -236,7 +253,7 @@ impl Plugin for RoguelikeUiPlugin {
                     update_live_dynamic_ui,
                     style_interactive_buttons,
                 )
-                    .chain(),
+                    .chain().before(crate::menu::toggle_menu),
             );
     }
 }
@@ -278,15 +295,47 @@ fn starter_for_run(run: &RoguelikeRun) -> String {
         .to_string()
 }
 
+impl OverlayState {
+    // A briefing is still a preview. Once a stop resolves an event, opens a
+    // shop or launches combat, there is no route snapshot to roll back to.
+    fn inspect_stop(&mut self, run: &mut RoguelikeRun) {
+        let reachable = run.reachable_nodes();
+        let Some(id) = run.selected_node.filter(|id| reachable.contains(id))
+            .or_else(|| reachable.first().copied()) else { return };
+        self.before_briefing = run.preview_sortie(id).map(|_| run.clone());
+        run.enter_map_node(id);
+    }
+
+    fn back_to_map(&mut self, run: &mut RoguelikeRun) {
+        if run.phase != RunPhase::Briefing { return; }
+        if let Some(mut old) = self.before_briefing.take() {
+            old.campaign_elapsed_secs = run.campaign_elapsed_secs;
+            old.pending_hangar_refresh = true;
+            *run = old;
+        }
+    }
+
+    fn accept(&mut self, run: &mut RoguelikeRun) {
+        match self.confirm.take() {
+            Some(ConfirmAction::Abandon) => run.start_fresh_run(starter_for_run(run), fresh_seed(), RunPhase::Hangar),
+            Some(ConfirmAction::Scrap(uid)) => { run.shop_remove_plane(uid); }
+            None => {}
+        }
+    }
+}
+
 /// Process mouse clicks on all Roguelike UI buttons.
 fn handle_ui_buttons(
     menu: Res<GameMenu>,
     mut run: ResMut<RoguelikeRun>,
     mut assist: ResMut<PilotAssistState>,
     mut replay: ResMut<DeathReplayState>,
-    mut tech_tree: ResMut<TechTreeModalState>,
+    mut tech_tree: ResMut<OverlayState>,
     interactions: Query<(&Interaction, &UiAction), Changed<Interaction>>,
 ) {
+    if run.phase != RunPhase::Briefing && tech_tree.before_briefing.is_some() {
+        tech_tree.before_briefing = None;
+    }
     if !run.active || menu.open || run.phase == RunPhase::InCombat {
         tech_tree.open = false;
         return;
@@ -295,7 +344,17 @@ fn handle_ui_buttons(
         if *interaction != Interaction::Pressed {
             continue;
         }
+        if tech_tree.open && !matches!(action, UiAction::ToggleTechTree) { continue; }
+        if tech_tree.confirm.is_some() && !matches!(action, UiAction::Confirm | UiAction::Cancel) { continue; }
         match *action {
+            UiAction::Confirm => tech_tree.accept(&mut run),
+            UiAction::Cancel => tech_tree.confirm = None,
+            UiAction::QuickStart => {
+                let seed = run.seed;
+                let plane = run.player_plane.clone();
+                run.quick_sortie(plane, seed);
+            }
+            UiAction::ClaimKit => run.claim_kit(),
             UiAction::ToggleTechTree => {
                 tech_tree.open = !tech_tree.open;
             }
@@ -309,40 +368,25 @@ fn handle_ui_buttons(
             UiAction::HangarSetAssist(mode) => assist.set_mode(mode),
             UiAction::HangarStartCampaign => {
                 let plane = run.player_plane.clone();
-                run.start_fresh_run(plane, fresh_seed(), RunPhase::OpeningEvent);
+                let seed = run.seed;
+                run.start_fresh_run(plane, seed, RunPhase::OpeningEvent);
             }
             UiAction::PickEventChoice(idx) => run.apply_event_choice(idx),
             UiAction::MapSelectNode(node_id) => {
                 if run.reachable_nodes().contains(&node_id) {
-                    if run.selected_node == Some(node_id) {
-                        run.enter_map_node(node_id);
-                    } else {
-                        run.selected_node = Some(node_id);
-                    }
+                    run.selected_node = Some(node_id);
                 }
             }
-            UiAction::MapLaunchSelected => {
-                if let Some(id) = run
-                    .selected_node
-                    .filter(|id| run.reachable_nodes().contains(id))
-                    .or_else(|| run.reachable_nodes().first().copied())
-                {
-                    run.enter_map_node(id);
-                }
-            }
-            UiAction::MapReturnHangar | UiAction::ReturnHangar => {
+            UiAction::MapLaunchSelected => tech_tree.inspect_stop(&mut run),
+            UiAction::BriefingBack => tech_tree.back_to_map(&mut run),
+            UiAction::MapReturnHangar => tech_tree.confirm = Some(ConfirmAction::Abandon),
+            UiAction::ReturnHangar => {
                 let starter = starter_for_run(&run);
                 replay.reset_for_new_combat();
                 run.start_fresh_run(starter, fresh_seed(), RunPhase::Hangar);
             }
             UiAction::BriefingSelectSquadron(idx) => run.select_squadron_idx(idx),
-            UiAction::BriefingSetAlt(step) => {
-                run.briefing.alt_frac = (step.min(4) as f32) * 0.25;
-            }
-            UiAction::BriefingSetAz(deg) => {
-                let lim = crate::roguelike::BRIEFING_MAX_AZIMUTH_DEG;
-                run.briefing.azimuth_deg = (deg as f32).clamp(-lim, lim);
-            }
+            UiAction::Approach(i) => ops::choose_approach(&mut run, i),
             UiAction::BriefingLaunch => {
                 tech_tree.open = false;
                 run.launch_from_briefing();
@@ -367,16 +411,16 @@ fn handle_ui_buttons(
             }
             UiAction::ShopSelectRemovePlane(uid) => run.shop.selected_remove_uid = Some(uid),
             UiAction::ShopDoRemove(uid) => {
-                run.shop_remove_plane(uid);
+                if run.squadron.len() > 1 && !run.shop.removal_used_here && run.gold >= run.shop_remove_cost() {
+                    tech_tree.confirm = Some(ConfirmAction::Scrap(uid));
+                }
             }
             UiAction::ShopLeave => run.leave_black_market(),
-            UiAction::ReplayNextAngle => {
-                if replay.can_interrupt() {
-                    replay.pick_new_random_angle();
-                    replay.playback_t = replay.t_start;
-                    replay.death_vfx_fired = false;
-                    replay.loop_count += 1;
-                }
+            UiAction::ReplayNextAngle => replay.next_angle(),
+            UiAction::QuickRestart => {
+                let starter = starter_for_run(&run);
+                replay.reset_for_new_combat();
+                run.quick_sortie(starter, fresh_seed());
             }
             UiAction::RestartCampaign => {
                 let starter = starter_for_run(&run);
@@ -396,10 +440,15 @@ fn handle_ui_keyboard(
     mut run: ResMut<RoguelikeRun>,
     mut assist: ResMut<PilotAssistState>,
     mut replay: ResMut<DeathReplayState>,
-    mut tech_tree: ResMut<TechTreeModalState>,
+    mut tech_tree: ResMut<OverlayState>,
 ) {
     if !run.active || menu.open || run.phase == RunPhase::InCombat {
         tech_tree.open = false;
+        return;
+    }
+    if tech_tree.confirm.is_some() {
+        if keys.just_pressed(KeyCode::Escape) { tech_tree.confirm = None; }
+        else if keys.just_pressed(KeyCode::Enter) { tech_tree.accept(&mut run); }
         return;
     }
     if keys.just_pressed(KeyCode::KeyT) && run.phase != RunPhase::DeathReplay {
@@ -437,7 +486,12 @@ fn handle_ui_keyboard(
                 }
             } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
                 let plane = run.player_plane.clone();
-                run.start_fresh_run(plane, fresh_seed(), RunPhase::OpeningEvent);
+                let seed = run.seed;
+                if keys.just_pressed(KeyCode::Enter) {
+                    run.quick_sortie(plane, seed);
+                } else {
+                    run.start_fresh_run(plane, seed, RunPhase::OpeningEvent);
+                }
             }
         }
         RunPhase::OpeningEvent | RunPhase::RandomEvent => {
@@ -461,7 +515,12 @@ fn handle_ui_keyboard(
             }
         }
         RunPhase::RouteMap => {
-            let reach = run.reachable_nodes();
+            if keys.just_pressed(KeyCode::Escape) {
+                tech_tree.confirm = Some(ConfirmAction::Abandon);
+                return;
+            }
+            let mut reach = run.reachable_nodes();
+            reach.sort_unstable();
             if reach.is_empty() {
                 return;
             }
@@ -480,11 +539,14 @@ fn handle_ui_keyboard(
             {
                 run.selected_node = Some(reach[(pos + 1).min(reach.len() - 1)]);
             } else if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space) {
-                let target = run.selected_node.unwrap_or(reach[0]);
-                run.enter_map_node(target);
+                tech_tree.inspect_stop(&mut run);
             }
         }
         RunPhase::Briefing => {
+            if keys.just_pressed(KeyCode::Escape) {
+                tech_tree.back_to_map(&mut run);
+                return;
+            }
             if keys.just_pressed(KeyCode::KeyW) || keys.just_pressed(KeyCode::ArrowUp) {
                 run.briefing.alt_frac = (run.briefing.alt_frac + 0.125).min(1.0);
             }
@@ -498,6 +560,9 @@ fn handle_ui_keyboard(
             if keys.just_pressed(KeyCode::KeyD) || keys.just_pressed(KeyCode::ArrowRight) {
                 run.briefing.azimuth_deg =
                     (run.briefing.azimuth_deg + 15.0).min(crate::roguelike::BRIEFING_MAX_AZIMUTH_DEG);
+            }
+            for (i, key) in [KeyCode::KeyZ, KeyCode::KeyX, KeyCode::KeyC].iter().enumerate() {
+                if keys.just_pressed(*key) { ops::choose_approach(&mut run, i); }
             }
             let digit_keys = [
                 KeyCode::Digit1,
@@ -529,7 +594,13 @@ fn handle_ui_keyboard(
                 }
             } else {
                 let n = run.reward_choices.len();
-                if keys.just_pressed(KeyCode::Digit1) && n >= 1 {
+                if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::KeyA) {
+                    run.selected_reward_idx = run.selected_reward_idx.saturating_sub(1);
+                } else if keys.just_pressed(KeyCode::ArrowRight) || keys.just_pressed(KeyCode::KeyD) {
+                    run.selected_reward_idx = (run.selected_reward_idx + 1).min(n.saturating_sub(1));
+                } else if keys.just_pressed(KeyCode::KeyK) {
+                    run.claim_kit();
+                } else if keys.just_pressed(KeyCode::Digit1) && n >= 1 {
                     run.claim_post_combat_plane(0);
                 } else if keys.just_pressed(KeyCode::Digit2) && n >= 2 {
                     run.claim_post_combat_plane(1);
@@ -544,6 +615,11 @@ fn handle_ui_keyboard(
             }
         }
         RunPhase::RepairHangar => {
+            if keys.just_pressed(KeyCode::ArrowLeft) || keys.just_pressed(KeyCode::ArrowRight) {
+                let i = run.squadron.iter().position(|a| Some(a.uid) == run.hangar_selected_uid).unwrap_or(0);
+                let next = if keys.just_pressed(KeyCode::ArrowLeft) { i.saturating_sub(1) } else { (i + 1).min(run.squadron.len()-1) };
+                run.hangar_selected_uid = Some(run.squadron[next].uid);
+            }
             if let Some(uid) = run.hangar_selected_uid {
                 if keys.just_pressed(KeyCode::Digit1) {
                     run.hangar_repair_aircraft(uid);
@@ -567,17 +643,17 @@ fn handle_ui_keyboard(
             }
         }
         RunPhase::DeathReplay => {
-            // Once God's-Eye Replay begins, allow instant interrupt to start next run! (Req #9)
             if replay.can_interrupt() {
                 if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::KeyR) {
                     let starter = starter_for_run(&run);
                     replay.reset_for_new_combat();
-                    run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent);
+                    if keys.just_pressed(KeyCode::KeyR) {
+                        run.quick_sortie(starter, fresh_seed());
+                    } else {
+                        run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent);
+                    }
                 } else if keys.just_pressed(KeyCode::Space) {
-                    replay.pick_new_random_angle();
-                    replay.playback_t = replay.t_start;
-                    replay.death_vfx_fired = false;
-                    replay.loop_count += 1;
+                    replay.next_angle();
                 } else if keys.just_pressed(KeyCode::Escape) {
                     let starter = starter_for_run(&run);
                     replay.reset_for_new_combat();
@@ -617,7 +693,7 @@ fn update_live_dynamic_ui(
                     let rem = (2.0 - replay.stage_timer).max(0.0);
                     **t = if cjk {
                         format!(
-                            "击落者追踪视角 · {}  |  {}  ({:.1}s 后切入上帝视角 10 秒慢动作回放)",
+                            "战场追踪  ·  {}  |  {}  ({:.1}s 后切入上帝视角 10 秒慢动作回放)",
                             replay.killer_name, replay.cause_zh, rem
                         )
                     } else {
@@ -636,7 +712,7 @@ fn update_live_dynamic_ui(
                     };
                     **t = if cjk {
                         format!(
-                            "上帝视角死亡回放 (第 {} 遍 · 随机机位)  |  {}  |  击落者: {}{slow}",
+                            "战斗回放  /  第 {} 遍    {}    交战目标  {}{slow}",
                             replay.loop_count.max(1),
                             replay.cause_zh,
                             replay.killer_name
@@ -765,7 +841,7 @@ fn rebuild_roguelike_ui(
     run: Res<RoguelikeRun>,
     assist: Res<PilotAssistState>,
     replay: Res<DeathReplayState>,
-    tech_tree: Res<TechTreeModalState>,
+    tech_tree: Res<OverlayState>,
     registry: Res<AircraftRegistry>,
     europe_tex: Option<Res<EuropeMapTexture>>,
     _bcam: Option<Res<BriefingCameraState>>,
@@ -773,13 +849,14 @@ fn rebuild_roguelike_ui(
     mut stamp: ResMut<RenderedStamp>,
     roots: Query<Entity, With<RoguelikeUiRoot>>,
 ) {
-    let next_stamp = RenderedStamp::from_state(
+    let mut next_stamp = RenderedStamp::from_state(
         &run,
         assist.mode,
         &replay,
         tech_tree.open,
         font.supports_cjk,
     );
+    next_stamp.confirm = tech_tree.confirm;
     if *stamp == next_stamp {
         return;
     }
@@ -799,7 +876,7 @@ fn rebuild_roguelike_ui(
         RunPhase::Hangar => build_hangar_screen(&mut commands, &run, assist.mode, &registry, f, cjk),
         RunPhase::OpeningEvent | RunPhase::RandomEvent => build_event_screen(&mut commands, &run, f, cjk),
         RunPhase::RouteMap => build_route_map_screen(&mut commands, &run, europe_tex.as_deref(), f, cjk),
-        RunPhase::Briefing => build_briefing_screen(&mut commands, &run, &registry, f, cjk),
+        RunPhase::Briefing => build_briefing_screen(&mut commands, &run, &registry, f, cjk, tech_tree.before_briefing.is_some()),
         RunPhase::PostCombatReward => build_post_combat_drop_screen(&mut commands, &run, &registry, f, cjk),
         RunPhase::RepairHangar => build_repair_hangar_screen(&mut commands, &run, f, cjk),
         RunPhase::BlackMarket => build_black_market_screen(&mut commands, &run, &registry, f, cjk),
@@ -808,7 +885,9 @@ fn rebuild_roguelike_ui(
         RunPhase::InCombat => {}
     }
 
-    if tech_tree.open && run.phase != RunPhase::DeathReplay {
+    if let Some(action) = tech_tree.confirm {
+        ops::confirm_dialog(&mut commands, &run, action, f, cjk);
+    } else if tech_tree.open && run.phase != RunPhase::DeathReplay {
         build_tech_tree_modal(&mut commands, &run, f, cjk);
     }
 }
@@ -838,9 +917,9 @@ fn spawn_tech_tree_button(
             b.spawn((
                 Text::new(if cjk {
                     if run.phase == RunPhase::Hangar {
-                        "科技树参考 (T)".to_string()
+                        "科技树   [T]".to_string()
                     } else {
-                        format!("科技树参考 [{rank_txt}] (T)")
+                        format!("科技树  {rank_txt}  [T]")
                     }
                 } else {
                     format!("TECH TREE [{rank_txt}] (T)")
@@ -1268,1194 +1347,10 @@ fn spawn_campaign_top_bar(
 }
 
 // ============================================================================
-// 1. HANGAR READY ROOM (5 Nations × 10-11 Plane Tech Trees!)
-// ============================================================================
-
-fn build_hangar_screen(
-    commands: &mut Commands,
-    run: &RoguelikeRun,
-    assist_mode: PilotAssistMode,
-    registry: &AircraftRegistry,
-    font: &FontSource,
-    cjk: bool,
-) {
-    let selected_spec = registry
-        .get(&run.player_plane)
-        .or_else(|| registry.specs.first())
-        .cloned();
-    let nation_planes = planes::planes_in_nation(run.nation);
-
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::all(px(18)),
-                ..default()
-            },
-            BackgroundColor(BG_OVERLAY_LIGHT),
-            GlobalZIndex(18),
-            RoguelikeUiRoot,
-        ))
-        .with_children(|root| {
-            // Top Title Bar
-            root.spawn((
-                Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(px(18), px(10)),
-                    border: UiRect::bottom(px(2)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(BORDER_ACTIVE),
-            ))
-            .with_children(|hdr| {
-                hdr.spawn((
-                    Text::new(if cjk {
-                        "欧洲战区空战肉鸽  ·  选定阵营，组建中队剑指柏林！"
-                    } else {
-                        "WWII EUROPE AIR ROGUELIKE - BUILD YOUR SQUADRON & CONQUER BERLIN"
-                    }),
-                    TextFont { font: font.clone(), font_size: FontSize::Px(21.0), ..default() },
-                    TextColor(ACCENT_GOLD),
-                ));
-                hdr.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(12),
-                    ..default()
-                })
-                .with_children(|rhs| {
-                    rhs.spawn((
-                        Text::new(if cjk {
-                            "53 款战雷 2.61 真实 BR 机型  |  一二三级科技树  |  上帝视角简报"
-                        } else {
-                            "53 WT 2.61 Fighters | Rank I-III Tech Tree | 3D Briefing"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                        TextColor(TEXT_SECONDARY),
-                    ));
-                    spawn_tech_tree_button(rhs, run, font, cjk);
-                });
-            });
-
-            // Middle: Left Starter / Nation Selector + Right Tech Tree & Specs
-            root.spawn(Node {
-                width: percent(100),
-                flex_grow: 1.0,
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                padding: UiRect::vertical(px(10)),
-                ..default()
-            })
-            .with_children(|mid| {
-                // LEFT: 5 Nation Starters
-                mid.spawn((
-                    Node {
-                        width: px(330),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(7),
-                        padding: UiRect::all(px(14)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BORDER_SUBTLE),
-                ))
-                .with_children(|col| {
-                    col.spawn((
-                        Text::new(if cjk {
-                            "选择初始阵营与首发战机（锁定本局本国掉落池）"
-                        } else {
-                            "SELECT NATION & STARTER FIGHTER"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(ACCENT_GOLD),
-                    ));
-                    for (idx, &name) in STARTER_PLANES.iter().enumerate() {
-                        let sel = run.player_plane == name;
-                        let br = plane_br(name);
-                        let nat = crate::roguelike::plane_nation(name);
-                        let nat_cnt = planes::planes_in_nation(nat).len();
-                        let nat_zh = planes::nation_short_zh(nat);
-                        col.spawn((
-                            Button,
-                            Node {
-                                width: percent(100),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: px(2),
-                                padding: UiRect::axes(px(12), px(8)),
-                                border: UiRect::all(px(if sel { 2.0 } else { 1.0 })),
-                                ..default()
-                            },
-                            BackgroundColor(if sel { CARD_SELECTED } else { CARD_BG }),
-                            BorderColor::all(if sel { BORDER_ACTIVE } else { BORDER_SUBTLE }),
-                            UiAction::HangarSelectPlane(idx),
-                            BtnStyle::Card { selected: sel },
-                        ))
-                        .with_children(|card| {
-                            card.spawn((
-                                Text::new(format!("[{nat_zh}] {name}   BR {br:.1}")),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(15.5), ..default() },
-                                TextColor(if sel { ACCENT_GOLD } else { TEXT_PRIMARY }),
-                            ));
-                            card.spawn((
-                                Text::new(if cjk {
-                                    format!("本国收集池：{nat_cnt} 款战机（BR 1.3 → 6.0+ 末代螺旋桨）")
-                                } else {
-                                    format!("Nation pool: {nat_cnt} aircraft (BR 1.3 -> 6.0+)")
-                                }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                TextColor(TEXT_SECONDARY),
-                            ));
-                        });
-                    }
-                });
-
-                // RIGHT: Dossier + Full Nation Tech Tree Preview
-                mid.spawn((
-                    Node {
-                        width: px(420),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(8),
-                        padding: UiRect::all(px(14)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BORDER_SUBTLE),
-                ))
-                .with_children(|col| {
-                    let brief = tactical_brief(&run.player_plane);
-                    col.spawn((
-                        Text::new(format!(
-                            "{}  ·  {}  [BR {:.1}]",
-                            run.player_plane,
-                            planes::nation_label_zh(run.nation),
-                            plane_br(&run.player_plane)
-                        )),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(16.5), ..default() },
-                        TextColor(ACCENT_GOLD),
-                    ));
-                    if let Some(ref spec) = selected_spec {
-                        let bars = stat_bars_for_spec(spec);
-                        let labels = if cjk {
-                            ["俯冲极速", "推重爬升", "翼载盘旋", "高速滚转"]
-                        } else {
-                            ["Vne Speed", "Climb/Pwr", "Turn", "Roll"]
-                        };
-                        for i in 0..4 {
-                            col.spawn(Node {
-                                width: percent(100),
-                                flex_direction: FlexDirection::Row,
-                                align_items: AlignItems::Center,
-                                column_gap: px(8),
-                                ..default()
-                            })
-                            .with_children(|row| {
-                                row.spawn((
-                                    Node { width: px(72), ..default() },
-                                    Text::new(labels[i]),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                    TextColor(TEXT_SECONDARY),
-                                ));
-                                row.spawn((
-                                    Node { flex_grow: 1.0, height: px(8), ..default() },
-                                    BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.92)),
-                                ))
-                                .with_children(|tr| {
-                                    tr.spawn((
-                                        Node { width: percent(bars[i].0 * 100.0), height: percent(100), ..default() },
-                                        BackgroundColor(ACCENT_CYAN),
-                                    ));
-                                });
-                                row.spawn((
-                                    Node { width: px(110), ..default() },
-                                    Text::new(&bars[i].1),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                                    TextColor(TEXT_PRIMARY),
-                                ));
-                            });
-                        }
-                    }
-                    col.spawn((
-                        Text::new(if cjk { brief.ai_verdict_zh } else { brief.ai_verdict_ascii }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                        TextColor(TEXT_PRIMARY),
-                    ));
-
-                    // Nation Collect Pool Ladder
-                    col.spawn((
-                        Node {
-                            width: percent(100),
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(3),
-                            padding: UiRect::all(px(8)),
-                            border: UiRect::all(px(1)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.92)),
-                        BorderColor::all(BORDER_SUBTLE),
-                    ))
-                    .with_children(|tree| {
-                        tree.spawn((
-                            Text::new(if cjk {
-                                format!("本局【{}】可收集机型科技树 ({} 架):", planes::nation_short_zh(run.nation), nation_planes.len())
-                            } else {
-                                format!("{} Collectible Tech Tree ({} aircraft):", run.nation, nation_planes.len())
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                            TextColor(ACCENT_CYAN),
-                        ));
-                        let mut sorted = nation_planes.clone();
-                        sorted.sort_by(|a, b| a.battle_rating.total_cmp(&b.battle_rating));
-                        let line = sorted
-                            .iter()
-                            .map(|p| format!("{}({:.1})", p.id, p.battle_rating))
-                            .collect::<Vec<_>>()
-                            .join("  →  ");
-                        tree.spawn((
-                            Text::new(line),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(TEXT_SECONDARY),
-                        ));
-                    });
-                });
-            });
-
-            // Bottom Launch Bar (AI Assist Mode + Deploy!)
-            root.spawn((
-                Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(px(16), px(10)),
-                    border: UiRect::top(px(1.5)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(BORDER_SUBTLE),
-            ))
-            .with_children(|bot| {
-                bot.spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(8),
-                    ..default()
-                })
-                .with_children(|grp| {
-                    grp.spawn((
-                        Text::new(if cjk { "空战辅助档位 (Tab):" } else { "AI Assist (Tab):" }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(13.5), ..default() },
-                        TextColor(TEXT_SECONDARY),
-                    ));
-                    for mode in [PilotAssistMode::Advisor, PilotAssistMode::Autopilot, PilotAssistMode::Off] {
-                        let sel = assist_mode == mode;
-                        grp.spawn((
-                            Button,
-                            Node {
-                                padding: UiRect::axes(px(12), px(6)),
-                                border: UiRect::all(px(if sel { 2.0 } else { 1.0 })),
-                                ..default()
-                            },
-                            BackgroundColor(if sel { CARD_SELECTED } else { BTN_SECONDARY_BG }),
-                            BorderColor::all(if sel { ACCENT_GOLD } else { BORDER_SUBTLE }),
-                            UiAction::HangarSetAssist(mode),
-                            BtnStyle::Card { selected: sel },
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(mode.short_tag(cjk)),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                                TextColor(if sel { ACCENT_GOLD } else { TEXT_PRIMARY }),
-                            ));
-                        });
-                    }
-                });
-
-                bot.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(px(28), px(11)),
-                        border: UiRect::all(px(2)),
-                        ..default()
-                    },
-                    BackgroundColor(BTN_PRIMARY_BG),
-                    BorderColor::all(ACCENT_GOLD),
-                    UiAction::HangarStartCampaign,
-                    BtnStyle::Primary,
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(if cjk {
-                            "开启欧洲战役 · 组建中队剑指柏林 (Enter)"
-                        } else {
-                            "DEPLOY TO EUROPE CAMPAIGN (Enter)"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(17.0), ..default() },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-            });
-        });
-}
-
-// ============================================================================
-// 2. WWII EUROPE STRATEGIC ROUTE MAP (Ireland / Corsica / North Africa -> Berlin!)
-// ============================================================================
-
-fn build_route_map_screen(
-    commands: &mut Commands,
-    run: &RoguelikeRun,
-    europe_tex: Option<&EuropeMapTexture>,
-    font: &FontSource,
-    cjk: bool,
-) {
-    let reachable = run.reachable_nodes();
-    let sel_id = run.selected_node.or_else(|| reachable.first().copied());
-    let sel_node = sel_id.and_then(|id| run.map.nodes.get(id));
-
-    const CANVAS_W: f32 = 860.0;
-    const CANVAS_H: f32 = 500.0;
-
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::all(px(14)),
-                row_gap: px(8),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.03, 0.05, 0.08, 0.90)),
-            GlobalZIndex(18),
-            RoguelikeUiRoot,
-        ))
-        .with_children(|root| {
-            spawn_campaign_top_bar(
-                root,
-                run,
-                if cjk {
-                    "二战欧洲战区航线图  ·  爱尔兰 / 科西嘉 / 北非 → 德国柏林"
-                } else {
-                    "WWII EUROPE ROUTE MAP - IRELAND / CORSICA / NORTH AFRICA -> BERLIN"
-                },
-                ACCENT_GOLD,
-                font,
-                cjk,
-            );
-
-            if !run.status_banner.is_empty() {
-                root.spawn((
-                    Node {
-                        width: percent(100),
-                        padding: UiRect::axes(px(14), px(5)),
-                        border: UiRect::left(px(3)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.08, 0.16, 0.12, 0.92)),
-                    BorderColor::all(ACCENT_GREEN),
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(&run.status_banner),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(13.5), ..default() },
-                        TextColor(ACCENT_GREEN),
-                    ));
-                });
-            }
-
-            // Middle: Left WWII Europe Map Canvas + Right POI & Squadron Intel Panel
-            root.spawn(Node {
-                width: percent(100),
-                flex_grow: 1.0,
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                column_gap: px(12),
-                ..default()
-            })
-            .with_children(|mid| {
-                // LEFT: WWII Europe Coastline Canvas with Slay-the-Spire POI Graph!
-                mid.spawn((
-                    Node {
-                        width: px(CANVAS_W),
-                        height: px(CANVAS_H),
-                        position_type: PositionType::Relative,
-                        border: UiRect::all(px(2)),
-                        overflow: Overflow::clip(),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgb(0.06, 0.12, 0.19)),
-                    BorderColor::all(BORDER_ACTIVE),
-                ))
-                .with_children(|canvas| {
-                    // Procedural WWII Europe Coastline Image Background!
-                    if let Some(tex) = europe_tex {
-                        canvas.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(0),
-                                top: px(0),
-                                width: px(CANVAS_W),
-                                height: px(CANVAS_H),
-                                ..default()
-                            },
-                            ImageNode::new(tex.handle.clone()),
-                        ));
-                    }
-
-                    // Geographic landmark watermarks
-                    let labels: &[(f32, f32, &str, Color)] = &[
-                        (0.06, 0.13, if cjk { "爱尔兰起点" } else { "IRELAND" }, ACCENT_CYAN),
-                        (0.24, 0.18, if cjk { "不列颠" } else { "BRITAIN" }, TEXT_MUTED),
-                        (0.32, 0.48, if cjk { "法兰西" } else { "FRANCE" }, TEXT_MUTED),
-                        (0.55, 0.77, if cjk { "科西嘉起点" } else { "CORSICA" }, ACCENT_CYAN),
-                        (0.54, 0.94, if cjk { "北非突尼斯起点" } else { "NORTH AFRICA" }, ACCENT_CYAN),
-                        (0.82, 0.67, if cjk { "意大利" } else { "ITALY" }, TEXT_MUTED),
-                        (0.75, 0.14, if cjk { "※ 德国柏林 (终局)" } else { "* BERLIN" }, ACCENT_CRIMSON),
-                    ];
-                    for &(lx, ly, txt, col) in labels {
-                        canvas.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(lx * CANVAS_W),
-                                top: px(ly * CANVAS_H),
-                                ..default()
-                            },
-                            Text::new(txt),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(col.with_alpha(0.82)),
-                        ));
-                    }
-
-                    // Draw route edges between connected European POIs (clean segmented dots/bars!)
-                    for src in &run.map.nodes {
-                        let x0 = src.map_x * CANVAS_W;
-                        let y0 = src.map_y * CANVAS_H;
-                        for &dst_id in &src.next {
-                            let dst = &run.map.nodes[dst_id];
-                            let x1 = dst.map_x * CANVAS_W;
-                            let y1 = dst.map_y * CANVAS_H;
-                            let is_active_edge = run.current_node == Some(src.id) && reachable.contains(&dst_id);
-                            let is_done_edge = src.cleared && dst.visited;
-                            let edge_col = if is_active_edge {
-                                ACCENT_GOLD
-                            } else if is_done_edge {
-                                ACCENT_GREEN
-                            } else {
-                                Color::srgba(0.68, 0.78, 0.88, 0.34)
-                            };
-                            let steps = 9;
-                            for s in 1..steps {
-                                let t = s as f32 / steps as f32;
-                                let px_x = x0 + (x1 - x0) * t;
-                                let px_y = y0 + (y1 - y0) * t;
-                                let sz = if is_active_edge { 4.5 } else { 2.6 };
-                                canvas.spawn((
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: px(px_x - sz * 0.5),
-                                        top: px(px_y - sz * 0.5),
-                                        width: px(sz),
-                                        height: px(sz),
-                                        ..default()
-                                    },
-                                    BackgroundColor(edge_col),
-                                ));
-                            }
-                        }
-                    }
-
-                    // Draw interactive POI nodes on the Europe Map!
-                    for node in &run.map.nodes {
-                        let is_reach = reachable.contains(&node.id);
-                        let is_sel = sel_id == Some(node.id);
-                        let is_boss = node.tier == RoomTier::BigBoss;
-                        let w = if is_boss { 76.0 } else { 54.0 };
-                        let h = if is_boss { 36.0 } else { 28.0 };
-                        let left = (node.map_x * CANVAS_W - w * 0.5).clamp(4.0, CANVAS_W - w - 4.0);
-                        let top = (node.map_y * CANVAS_H - h * 0.5).clamp(4.0, CANVAS_H - h - 4.0);
-                        let (bg, border) = node_colors(node.tier, is_reach, is_sel, node.cleared);
-                        let glyph = match node.tier {
-                            RoomTier::Skirmish => "◆",
-                            RoomTier::Event => "?",
-                            RoomTier::MiniBoss => "★",
-                            RoomTier::RepairHangar => "+",
-                            RoomTier::BlackMarket => "$",
-                            RoomTier::BigBoss => "※",
-                        };
-                        let label = if node.cleared {
-                            format!("√{}", node.tier.short_badge(cjk))
-                        } else {
-                            format!("{glyph}{}", node.tier.short_badge(cjk))
-                        };
-                        canvas
-                            .spawn((
-                                Button,
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: px(left),
-                                    top: px(top),
-                                    width: px(w),
-                                    height: px(h),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    border: UiRect::all(px(if is_sel || is_reach { 2.0 } else { 1.0 })),
-                                    ..default()
-                                },
-                                BackgroundColor(bg),
-                                BorderColor::all(border),
-                                UiAction::MapSelectNode(node.id),
-                                BtnStyle::Node {
-                                    tier: node.tier,
-                                    reachable: is_reach,
-                                    selected: is_sel,
-                                    cleared: node.cleared,
-                                },
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(label),
-                                    TextFont {
-                                        font: font.clone(),
-                                        font_size: FontSize::Px(if is_boss { 13.5 } else { 11.5 }),
-                                        ..default()
-                                    },
-                                    TextColor(if is_sel {
-                                        ACCENT_GOLD
-                                    } else if is_reach || node.cleared || is_boss {
-                                        Color::WHITE
-                                    } else {
-                                        TEXT_SECONDARY
-                                    }),
-                                ));
-                            });
-                    }
-                });
-
-                // RIGHT: Selected POI Intel + Squadron Roster Status + Launch Button
-                mid.spawn((
-                    Node {
-                        flex_grow: 1.0,
-                        height: px(CANVAS_H),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::SpaceBetween,
-                        padding: UiRect::all(px(14)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(BORDER_SUBTLE),
-                ))
-                .with_children(|side| {
-                    // Top: Selected POI Dossier
-                    side.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(6),
-                        ..default()
-                    })
-                    .with_children(|top| {
-                        let depth_now = run.current_node.map_or(0, |id| run.map.nodes[id].col + 1);
-                        top.spawn((
-                            Text::new(if cjk {
-                                format!("推进进度：第 {depth_now} / {MAP_COLUMNS} 站（各航线站数完全一致）")
-                            } else {
-                                format!("Progress: Stop {depth_now} / {MAP_COLUMNS} (Uniform depth)")
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(ACCENT_CYAN),
-                        ));
-                        if let Some(node) = sel_node {
-                            let region = if cjk { &node.region_zh } else { &node.region_ascii };
-                            top.spawn((
-                                Text::new(format!("{}  ·  {}", region, node.tier.label(cjk))),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(16.5), ..default() },
-                                TextColor(ACCENT_GOLD),
-                            ));
-                            top.spawn((
-                                Text::new(node.tier.briefing_intel(cjk)),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                                TextColor(TEXT_PRIMARY),
-                            ));
-                        }
-
-                        // Legend
-                        top.spawn((
-                            Text::new(if cjk {
-                                "图例: ◆小怪  ?事件  ★王牌小Boss  +维修机库  $黑市商店  ※柏林大Boss"
-                            } else {
-                                "Legend: ◆Skirmish ?Event ★Ace +Hangar $Shop ※Berlin"
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                            TextColor(TEXT_MUTED),
-                        ));
-
-                        // Squadron Hangar Roster
-                        top.spawn((
-                            Node {
-                                width: percent(100),
-                                flex_direction: FlexDirection::Column,
-                                row_gap: px(3),
-                                padding: UiRect::all(px(8)),
-                                border: UiRect::all(px(1)),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.92)),
-                            BorderColor::all(BORDER_SUBTLE),
-                        ))
-                        .with_children(|sq| {
-                            sq.spawn((
-                                Text::new(if cjk {
-                                    format!("当前中队机库（{} 架 · 战后不自动维修）:", run.squadron.len())
-                                } else {
-                                    format!("Squadron Hangar ({} planes):", run.squadron.len())
-                                }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                                TextColor(ACCENT_GOLD),
-                            ));
-                            for a in run.squadron.iter().take(7) {
-                                let hp = a.hull_percent(&run.buffs);
-                                let hp_col = if hp >= 80 {
-                                    ACCENT_GREEN
-                                } else if hp >= 45 {
-                                    ACCENT_ORANGE
-                                } else {
-                                    ACCENT_RED
-                                };
-                                sq.spawn((
-                                    Text::new(format!(
-                                        "● {} [BR {:.1}] | {} | HP {}%",
-                                        a.plane_name,
-                                        a.br(),
-                                        a.tier_label(cjk),
-                                        hp
-                                    )),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                                    TextColor(hp_col),
-                                ));
-                            }
-                        });
-                    });
-
-                    // Bottom Action Buttons
-                    side.spawn(Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(7),
-                        width: percent(100),
-                        ..default()
-                    })
-                    .with_children(|acts| {
-                        acts.spawn((
-                            Button,
-                            Node {
-                                width: percent(100),
-                                justify_content: JustifyContent::Center,
-                                padding: UiRect::vertical(px(11)),
-                                border: UiRect::all(px(2)),
-                                ..default()
-                            },
-                            BackgroundColor(BTN_PRIMARY_BG),
-                            BorderColor::all(ACCENT_GOLD),
-                            UiAction::MapLaunchSelected,
-                            BtnStyle::Primary,
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(if cjk {
-                                    "飞赴所选兴趣点 (Enter / 双击节点)"
-                                } else {
-                                    "ENTER SELECTED POI (Enter)"
-                                }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(15.5), ..default() },
-                                TextColor(Color::WHITE),
-                            ));
-                        });
-                        acts.spawn((
-                            Button,
-                            Node {
-                                width: percent(100),
-                                justify_content: JustifyContent::Center,
-                                padding: UiRect::vertical(px(6)),
-                                border: UiRect::all(px(1)),
-                                ..default()
-                            },
-                            BackgroundColor(BTN_SECONDARY_BG),
-                            BorderColor::all(BORDER_SUBTLE),
-                            UiAction::MapReturnHangar,
-                            BtnStyle::Secondary,
-                        ))
-                        .with_children(|b| {
-                            b.spawn((
-                                Text::new(if cjk { "放弃本局并返回阵营机库" } else { "Return to Hangar" }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                                TextColor(TEXT_SECONDARY),
-                            ));
-                        });
-                    });
-                });
-            });
-        });
-}
-
-// ============================================================================
-// 3. GOD'S-EYE 3D PRE-COMBAT BRIEFING (Top-Row Squadron Picker + Energy Hemisphere!)
-// ============================================================================
-
-fn build_briefing_screen(
-    commands: &mut Commands,
-    run: &RoguelikeRun,
-    registry: &AircraftRegistry,
-    font: &FontSource,
-    cjk: bool,
-) {
-    let Some(enc) = run.active_encounter.as_ref() else {
-        return;
-    };
-    let mut active_spec = registry
-        .get(&run.player_plane)
-        .or_else(|| registry.specs.first())
-        .cloned()
-        .unwrap_or_else(|| AircraftSpec::from_config(&openthunder::plane_config::default_planes()[0]));
-    run.apply_upgrades_to_spec(&mut active_spec);
-    let env = run.briefing.evaluate_encounter(
-        &active_spec,
-        run.buffs.next_room_alt_bonus_m,
-        &enc.enemies,
-        |name| registry.get(name).cloned(),
-    );
-
-    // Light translucent layout so the LIVE 3D Energy Hemisphere & Enemy Markers shine in the center!
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::SpaceBetween,
-                padding: UiRect::all(px(14)),
-                ..default()
-            },
-            GlobalZIndex(18),
-            RoguelikeUiRoot,
-        ))
-        .with_children(|root| {
-            // === TOP ROW (Req #2): Clickable Squadron Aircraft Selector Bar! ===
-            root.spawn((
-                Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    padding: UiRect::axes(px(14), px(10)),
-                    border: UiRect::bottom(px(2)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.07, 0.12, 0.90)),
-                BorderColor::all(ACCENT_GOLD),
-            ))
-            .with_children(|top| {
-                top.spawn(Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    ..default()
-                })
-                .with_children(|hdr| {
-                    hdr.spawn((
-                        Text::new(if cjk {
-                            format!(
-                                "上帝视角飞行简报  ·  {}  （点击上方机库战机切换出击机型，观察己方虚拟机场前向爬升椭圆与优势变化！）",
-                                enc.title_zh
-                            )
-                        } else {
-                            format!("TACTICAL BRIEFING - {} (Pick aircraft to compare climb ellipsoid!)", enc.title_ascii)
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(16.0), ..default() },
-                        TextColor(ACCENT_GOLD),
-                    ));
-                    hdr.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(12),
-                        ..default()
-                    })
-                    .with_children(|rhs| {
-                        spawn_tech_tree_button(rhs, run, font, cjk);
-                    });
-                });
-
-                // Top Row: Every collected aircraft in `run.squadron`!
-                top.spawn(Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Row,
-                    flex_wrap: FlexWrap::Wrap,
-                    column_gap: px(8),
-                    row_gap: px(6),
-                    ..default()
-                })
-                .with_children(|row| {
-                    for (idx, ac) in run.squadron.iter().enumerate() {
-                        let sel = idx == run.active_aircraft_idx;
-                        let hp = ac.hull_percent(&run.buffs);
-                        let hp_col = if hp >= 80 {
-                            ACCENT_GREEN
-                        } else if hp >= 45 {
-                            ACCENT_ORANGE
-                        } else {
-                            ACCENT_RED
-                        };
-                        row.spawn((
-                            Button,
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                padding: UiRect::axes(px(10), px(6)),
-                                border: UiRect::all(px(if sel { 2.0 } else { 1.0 })),
-                                ..default()
-                            },
-                            BackgroundColor(if sel { CARD_SELECTED } else { CARD_BG }),
-                            BorderColor::all(if sel { ACCENT_GOLD } else { BORDER_SUBTLE }),
-                            UiAction::BriefingSelectSquadron(idx),
-                            BtnStyle::Card { selected: sel },
-                        ))
-                        .with_children(|card| {
-                            card.spawn((
-                                Text::new(format!(
-                                    "[{}] {}  {} · BR {:.1}",
-                                    idx + 1,
-                                    ac.plane_name,
-                                    planes::rank_label(ac.tech_rank(), cjk),
-                                    ac.br()
-                                )),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(13.5), ..default() },
-                                TextColor(if sel { ACCENT_GOLD } else { TEXT_PRIMARY }),
-                            ));
-                            card.spawn((
-                                Text::new(format!("{}  |  HP {}%", ac.tier_label(cjk), hp)),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                                TextColor(hp_col),
-                            ));
-                        });
-                    }
-                });
-            });
-
-            // === MIDDLE LEFT: Enemy Formation Recon Card (Count + Positions!) ===
-            root.spawn(Node {
-                width: percent(100),
-                flex_grow: 1.0,
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::FlexStart,
-                padding: UiRect::vertical(px(10)),
-                ..default()
-            })
-            .with_children(|mid| {
-                // Enemy Count & Formation Positioning Panel (Req #1)
-                mid.spawn((
-                    Node {
-                        width: px(320),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(5),
-                        padding: UiRect::all(px(12)),
-                        border: UiRect::left(px(3)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.86)),
-                    BorderColor::all(ACCENT_CRIMSON),
-                ))
-                .with_children(|pan| {
-                    pan.spawn((
-                        Text::new(if cjk {
-                            format!("雷达敌情侦察 · 敌机总数：{} 架", enc.enemies.len())
-                        } else {
-                            format!("ENEMY RECON: {} HOSTILES", enc.enemies.len())
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(15.0), ..default() },
-                        TextColor(ACCENT_CRIMSON),
-                    ));
-                    for (i, slot) in enc.enemies.iter().enumerate() {
-                        let Some(est) = env.enemies.get(i) else {
-                            continue;
-                        };
-                        let wave = if slot.stagger_m < 100.0 {
-                            if cjk { "主波" } else { "Lead" }
-                        } else if cjk {
-                            "增援"
-                        } else {
-                            "Wave"
-                        };
-                        let intent = if cjk { est.ai_intent_zh } else { est.ai_intent_ascii };
-                        pan.spawn((
-                            Text::new(if cjk {
-                                format!(
-                                    "{}. {} [{wave}]  爬升 {:.1}m/s\n   冠军AI预估: {intent} | 高度 {:.0}m | 空速 {:.0}km/h",
-                                    i + 1,
-                                    &slot.callsign_zh,
-                                    est.vy_max_mps,
-                                    est.pos.y,
-                                    est.speed_mps * 3.6
-                                )
-                            } else {
-                                format!(
-                                    "{}. {} [{wave}] Vy {:.1}m/s\n   AI Est: {intent} | {:.0}m | {:.0}km/h",
-                                    i + 1,
-                                    &slot.callsign_ascii,
-                                    est.vy_max_mps,
-                                    est.pos.y,
-                                    est.speed_mps * 3.6
-                                )
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(11.8), ..default() },
-                            TextColor(TEXT_PRIMARY),
-                        ));
-                    }
-                    pan.spawn((
-                        Text::new(if cjk {
-                            "3D 示意: 绿跑道=我方虚拟机场 | 蓝青扇形椭球=前向爬升性能包线 | 金线=起飞爬升航迹 | 红跑道/红线=敌机同步起飞预估 | Q/E 旋视角"
-                        } else {
-                            "3D Key: Green=Friendly Field | Blue Sector=Climb Ellipsoid | Red=Enemy Field & Climb | Q/E Orbit"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(11.0), ..default() },
-                        TextColor(TEXT_MUTED),
-                    ));
-                });
-
-                // Live Airfield Climb Energy Advantage Panel (Right)
-                mid.spawn((
-                    Node {
-                        width: px(340),
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(5),
-                        padding: UiRect::all(px(12)),
-                        border: UiRect::right(px(3)),
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.05, 0.08, 0.13, 0.88)),
-                    BorderColor::all(ACCENT_CYAN),
-                ))
-                .with_children(|en| {
-                    en.spawn((
-                        Text::new(if cjk {
-                            format!("对向机场同步起飞推演 · {}", run.player_plane)
-                        } else {
-                            format!("AIRFIELD CLIMB VS ENEMY - {}", run.player_plane)
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(14.5), ..default() },
-                        TextColor(ACCENT_CYAN),
-                    ));
-                    let lead_alt = env.enemies.first().map_or(1400.0, |e| e.pos.y);
-                    let lead_spd = env.enemies.first().map_or(380.0, |e| e.speed_mps * 3.6);
-                    en.spawn((
-                        Text::new(if cjk {
-                            format!(
-                                "本机爬升性能: {:.1} m/s（椭球顶高 +{:.0} m）\n我机接敌: 高度 {:.0} m | 空速 {:.0} km/h\n敌长机预估: 高度 {:.0} m | 空速 {:.0} km/h\n高度优势: {:+.0} m  |  速度优势: {:+.0} km/h\n接敌距离: {:.0} m  |  总比能优势: {:+.0} m",
-                                env.player_vy_max_mps,
-                                env.player_r_vert,
-                                env.player_pos.y,
-                                env.entry_speed_mps * 3.6,
-                                lead_alt,
-                                lead_spd,
-                                env.alt_advantage_m,
-                                env.speed_advantage_mps * 3.6,
-                                env.standoff_dist_m,
-                                env.energy_advantage_m
-                            )
-                        } else {
-                            format!(
-                                "Climb: {:.1} m/s (Max +{:.0}m)\nYou: {:.0}m @ {:.0} km/h | Lead: {:.0}m @ {:.0} km/h\nDelta Alt: {:+.0}m | Delta Spd: {:+.0} km/h\nStandoff: {:.0}m | Energy Adv: {:+.0}m",
-                                env.player_vy_max_mps,
-                                env.player_r_vert,
-                                env.player_pos.y,
-                                env.entry_speed_mps * 3.6,
-                                lead_alt,
-                                lead_spd,
-                                env.alt_advantage_m,
-                                env.speed_advantage_mps * 3.6,
-                                env.standoff_dist_m,
-                                env.energy_advantage_m
-                            )
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(12.2), ..default() },
-                        TextColor(TEXT_PRIMARY),
-                    ));
-                    let (verdict, v_col) = if env.energy_advantage_m >= 220.0 {
-                        (
-                            if cjk { "★ 能量占优：占据高位/速度主导权，可先手俯冲压制！" } else { "* ENERGY ADVANTAGE: Dominate merge!" },
-                            ACCENT_GREEN,
-                        )
-                    } else if env.energy_advantage_m <= -220.0 {
-                        (
-                            if cjk { "▲ 能量劣势：敌机爬升更凶，建议调高爬升角或侧爬避开正面！" } else { "! ENERGY DEFICIT: Consider steeper climb or side-climb!" },
-                            ACCENT_ORANGE,
-                        )
-                    } else {
-                        (
-                            if cjk { "◆ 势均力敌：双方接敌总能量接近，可按机型优劣决定抢高或抢速" } else { "* EVEN ENERGY: Pick altitude vs speed for your airframe" },
-                            ACCENT_GOLD,
-                        )
-                    };
-                    en.spawn((
-                        Text::new(verdict),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                        TextColor(v_col),
-                    ));
-                });
-            });
-
-            // === BOTTOM CONTROL DOCK: Altitude + Approach Azimuth + LAUNCH ===
-            root.spawn((
-                Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    align_items: AlignItems::Center,
-                    padding: UiRect::axes(px(14), px(10)),
-                    border: UiRect::top(px(2)),
-                    column_gap: px(12),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.07, 0.12, 0.92)),
-                BorderColor::all(BORDER_ACTIVE),
-            ))
-            .with_children(|dock| {
-                dock.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    ..default()
-                })
-                .with_children(|ctrls| {
-                    // Row 1: Altitude Steps
-                    ctrls.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(6),
-                        ..default()
-                    })
-                    .with_children(|r| {
-                        r.spawn((
-                            Text::new(if cjk { "出击高度 (W/S):" } else { "Altitude (W/S):" }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(ACCENT_CYAN),
-                        ));
-                        let alt_names = if cjk {
-                            ["贴地高速", "低空 25%", "中空 50%", "高空 75%", "顶点压制"]
-                        } else {
-                            ["Low Fast", "25%", "Mid 50%", "75%", "Peak High"]
-                        };
-                        for (i, lbl) in alt_names.iter().enumerate() {
-                            let target = (i as f32) * 0.25;
-                            let sel = (run.briefing.alt_frac - target).abs() < 0.12;
-                            r.spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(px(10), px(5)),
-                                    border: UiRect::all(px(if sel { 2.0 } else { 1.0 })),
-                                    ..default()
-                                },
-                                BackgroundColor(if sel { CARD_SELECTED } else { BTN_SECONDARY_BG }),
-                                BorderColor::all(if sel { ACCENT_GOLD } else { BORDER_SUBTLE }),
-                                UiAction::BriefingSetAlt(i as u8),
-                                BtnStyle::Card { selected: sel },
-                            ))
-                            .with_children(|b| {
-                                b.spawn((
-                                    Text::new(*lbl),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                    TextColor(if sel { ACCENT_GOLD } else { TEXT_PRIMARY }),
-                                ));
-                            });
-                        }
-                    });
-
-                    // Row 2: Forward Side-Climb Heading (ONLY forward sector -45°..+45° toward enemy!)
-                    ctrls.spawn(Node {
-                        flex_direction: FlexDirection::Row,
-                        align_items: AlignItems::Center,
-                        column_gap: px(6),
-                        ..default()
-                    })
-                    .with_children(|r| {
-                        r.spawn((
-                            Text::new(if cjk { "前向航向 (A/D):" } else { "Climb Heading (A/D):" }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                            TextColor(ACCENT_GOLD),
-                        ));
-                        let az_opts: &[(i16, &str)] = &[
-                            (-45, if cjk { "左翼侧爬 -45°" } else { "-45° Port" }),
-                            (-22, if cjk { "左偏爬升 -22°" } else { "-22° Left" }),
-                            (0, if cjk { "正面直冲 0°" } else { "0° Direct" }),
-                            (22, if cjk { "右偏爬升 +22°" } else { "+22° Right" }),
-                            (45, if cjk { "右翼侧爬 +45°" } else { "+45° Stbd" }),
-                        ];
-                        for &(deg, lbl) in az_opts {
-                            let sel = (run.briefing.azimuth_deg - deg as f32).abs() < 12.0;
-                            r.spawn((
-                                Button,
-                                Node {
-                                    padding: UiRect::axes(px(10), px(5)),
-                                    border: UiRect::all(px(if sel { 2.0 } else { 1.0 })),
-                                    ..default()
-                                },
-                                BackgroundColor(if sel { CARD_SELECTED } else { BTN_SECONDARY_BG }),
-                                BorderColor::all(if sel { ACCENT_GOLD } else { BORDER_SUBTLE }),
-                                UiAction::BriefingSetAz(deg),
-                                BtnStyle::Card { selected: sel },
-                            ))
-                            .with_children(|b| {
-                                b.spawn((
-                                    Text::new(lbl),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                    TextColor(if sel { ACCENT_GOLD } else { TEXT_PRIMARY }),
-                                ));
-                            });
-                        }
-                    });
-                });
-
-                // Launch Combat Button!
-                dock.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(px(28), px(14)),
-                        border: UiRect::all(px(2)),
-                        ..default()
-                    },
-                    BackgroundColor(BTN_PRIMARY_BG),
-                    BorderColor::all(ACCENT_GOLD),
-                    UiAction::BriefingLaunch,
-                    BtnStyle::Primary,
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(if cjk {
-                            "确认方案 · 立即出击 (Enter)"
-                        } else {
-                            "LAUNCH SORTIE (Enter)"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(17.5), ..default() },
-                        TextColor(Color::WHITE),
-                    ));
-                });
-            });
-        });
-}
-
-// ============================================================================
-// 4. POST-COMBAT NATION-LOCKED AIRCRAFT DROPS & GOLD (Req #5 & #7)
-// ============================================================================
+// The flight desk shares one layout and consistent action styles.
+#[path = "ops_ui.rs"]
+mod ops;
+use ops::{build_hangar_screen, build_route_map_screen, build_briefing_screen};
 
 fn build_post_combat_drop_screen(
     commands: &mut Commands,
@@ -2464,8 +1359,6 @@ fn build_post_combat_drop_screen(
     font: &FontSource,
     cjk: bool,
 ) {
-    let nat_zh = planes::nation_short_zh(run.nation);
-    let rank_txt = planes::rank_label(run.unlocked_tech_rank, cjk);
 
     commands
         .spawn((
@@ -2661,245 +1554,9 @@ fn build_post_combat_drop_screen(
                 return;
             }
 
-            // === BRANCH B: Skirmish Tech-Tree Selection (Same-Line Next / Parallel Lines <= Unlocked Rank!) ===
-            spawn_campaign_top_bar(
-                root,
-                run,
-                if cjk {
-                    "空战凯旋  ·  按科技树研发新机收入机库！"
-                } else {
-                    "VICTORY - TECH TREE AIRCRAFT SELECTION"
-                },
-                ACCENT_GREEN,
-                font,
-                cjk,
-            );
-
-            // Victory spoils summary banner
-            root.spawn((
-                Node {
-                    width: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: px(4),
-                    padding: UiRect::all(px(12)),
-                    border: UiRect::all(px(1.5)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(ACCENT_GOLD),
-            ))
-            .with_children(|hdr| {
-                hdr.spawn((
-                    Text::new(if cjk {
-                        format!(
-                            "★ 本战缴获军费：+{} 金币（总计 {}G）  |  出击主机 {} 剩余耐久：{}%（战后不自动维修）",
-                            run.last_gold_earned,
-                            run.gold,
-                            run.player_plane,
-                            run.hull_percent()
-                        )
-                    } else {
-                        format!(
-                            "Gold Earned: +{}G (Total {}G) | {} Remaining HP: {}% (No auto-repair)",
-                            run.last_gold_earned,
-                            run.gold,
-                            run.player_plane,
-                            run.hull_percent()
-                        )
-                    }),
-                    TextFont { font: font.clone(), font_size: FontSize::Px(15.5), ..default() },
-                    TextColor(ACCENT_GOLD),
-                ));
-                hdr.spawn((
-                    Text::new(if cjk {
-                        format!(
-                            "当前【{nat_zh}】科技树上限：{rank_txt}（仅可抽取本线下一架或平行线已解锁机型；击败小Boss方可跨入下一级！右上角可看科技树）"
-                        )
-                    } else {
-                        format!(
-                            "{} Tech Tree Cap: {rank_txt} (Same-line next or parallel unlocked planes only; beat Mini-Boss to advance Rank!)",
-                            run.nation
-                        )
-                    }),
-                    TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(TEXT_SECONDARY),
-                ));
-            });
-
-            // Tech-Tree Aircraft Drop Cards (1–3 distinct unlocked candidates)
-            let nation_lines = planes::nation_tech_lines(run.nation);
-            root.spawn(Node {
-                width: percent(100),
-                flex_grow: 1.0,
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                column_gap: px(16),
-                ..default()
-            })
-            .with_children(|row| {
-                for (idx, offer) in run.reward_choices.iter().enumerate() {
-                    let is_same_line = offer.origin == DropOrigin::SameLineNext;
-                    let r = plane_rarity(offer.plane_name);
-                    let rcol = if is_same_line { ACCENT_GOLD } else { rarity_color(r) };
-                    let brief = tactical_brief(offer.plane_name);
-                    let spec = registry.get(offer.plane_name);
-                    let line_name = nation_lines
-                        .iter()
-                        .find(|l| l.line_idx == offer.line_idx)
-                        .map_or("研发线", |l| if cjk { l.name_zh } else { l.name_ascii });
-                    let owned_cnt = run.squadron.iter().filter(|a| a.plane_name == offer.plane_name).count();
-
-                    row.spawn((
-                        Button,
-                        Node {
-                            width: px(320),
-                            height: px(370),
-                            flex_direction: FlexDirection::Column,
-                            justify_content: JustifyContent::SpaceBetween,
-                            padding: UiRect::all(px(16)),
-                            border: UiRect::all(px(if is_same_line { 2.5 } else { 1.5 })),
-                            ..default()
-                        },
-                        BackgroundColor(CARD_BG),
-                        BorderColor::all(rcol),
-                        UiAction::ClaimDropPlane(idx),
-                        BtnStyle::Card { selected: is_same_line },
-                    ))
-                    .with_children(|card| {
-                        card.spawn(Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(6),
-                            ..default()
-                        })
-                        .with_children(|top| {
-                            top.spawn((
-                                Text::new(if is_same_line {
-                                    if cjk {
-                                        format!(
-                                            "[{}] ★ 本线下一架 · {} ({})",
-                                            idx + 1,
-                                            planes::rank_label(offer.tech_rank, true),
-                                            line_name
-                                        )
-                                    } else {
-                                        format!("[{}] * NEXT ON LINE ({line_name})", idx + 1)
-                                    }
-                                } else if cjk {
-                                    format!(
-                                        "[{}] ◆ 平行研发线 · {} ({})",
-                                        idx + 1,
-                                        planes::rank_label(offer.tech_rank, true),
-                                        line_name
-                                    )
-                                } else {
-                                    format!("[{}] PARALLEL LINE ({line_name})", idx + 1)
-                                }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                                TextColor(rcol),
-                            ));
-                            top.spawn((
-                                Text::new(format!("{}  [BR {:.1}]", offer.plane_name, offer.br)),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(18.5), ..default() },
-                                TextColor(Color::WHITE),
-                            ));
-                            if owned_cnt > 0 {
-                                top.spawn((
-                                    Text::new(if cjk {
-                                        format!("机库已有 {owned_cnt} 架同型机（可再收一架作备用/轮换）")
-                                    } else {
-                                        format!("Already own {owned_cnt} (can collect backup)")
-                                    }),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(11.5), ..default() },
-                                    TextColor(ACCENT_CYAN),
-                                ));
-                            }
-                            if let Some(sp) = spec {
-                                let bars = stat_bars_for_spec(sp);
-                                let guns_str = sp
-                                    .guns
-                                    .iter()
-                                    .map(|g| format!("{}x {}", g.muzzles.len(), g.name))
-                                    .collect::<Vec<_>>()
-                                    .join(" + ");
-                                top.spawn((
-                                    Text::new(format!(
-                                        "{} | {}\n{} | {}\n武装: {guns_str}",
-                                        bars[0].1, bars[1].1, bars[2].1, bars[3].1
-                                    )),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                    TextColor(ACCENT_CYAN),
-                                ));
-                            }
-                            top.spawn((
-                                Text::new(if cjk { brief.ai_verdict_zh } else { brief.ai_verdict_ascii }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
-                                TextColor(TEXT_SECONDARY),
-                            ));
-                        });
-
-                        card.spawn((
-                            Node {
-                                width: percent(100),
-                                justify_content: JustifyContent::Center,
-                                padding: UiRect::vertical(px(8)),
-                                ..default()
-                            },
-                            BackgroundColor(BTN_PRIMARY_BG),
-                        ))
-                        .with_children(|cta| {
-                            cta.spawn((
-                                Text::new(if cjk {
-                                    format!("收入机库 (按 {})", idx + 1)
-                                } else {
-                                    format!("ADD TO HANGAR ({})", idx + 1)
-                                }),
-                                TextFont { font: font.clone(), font_size: FontSize::Px(14.5), ..default() },
-                                TextColor(Color::WHITE),
-                            ));
-                        });
-                    });
-                }
-            });
-
-            // Bottom Skip for Bonus Gold button
-            root.spawn(Node {
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                ..default()
-            })
-            .with_children(|bot| {
-                bot.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect::axes(px(26), px(9)),
-                        border: UiRect::all(px(1.5)),
-                        ..default()
-                    },
-                    BackgroundColor(BTN_SECONDARY_BG),
-                    BorderColor::all(BORDER_SUBTLE),
-                    UiAction::SkipDropPlane,
-                    BtnStyle::Secondary,
-                ))
-                .with_children(|b| {
-                    b.spawn((
-                        Text::new(if cjk {
-                            "跳过收编新机 · 回收零件额外换取 +20 金币 (按 4)"
-                        } else {
-                            "Skip Aircraft Drop (+20 Bonus Gold) [4]"
-                        }),
-                        TextFont { font: font.clone(), font_size: FontSize::Px(14.0), ..default() },
-                        TextColor(ACCENT_GOLD),
-                    ));
-                });
-            });
+            ops::build_spoils(root, run, registry, font, cjk);
         });
 }
-
-// ============================================================================
-// 5. FORWARD REPAIR HANGAR POI (Repair 100% OR Upgrade Full Mod Tier!) — Req #3
-// ============================================================================
 
 fn build_repair_hangar_screen(
     commands: &mut Commands,
@@ -2934,7 +1591,7 @@ fn build_repair_hangar_screen(
                 root,
                 run,
                 if cjk {
-                    "前线野战维修机库  ·  二选一免费整备：完整修满 或 整级升满改装！"
+                    "野战机库   /   一次免费整备"
                 } else {
                     "FORWARD REPAIR HANGAR - REPAIR TO 100% OR MAX 1 FULL MOD TIER"
                 },
@@ -2960,7 +1617,7 @@ fn build_repair_hangar_screen(
             .with_children(|box_n| {
                 box_n.spawn((
                     Text::new(if cjk {
-                        "第 1 步：点选机库中的 1 架战机"
+                        "选择整备对象    ← / →"
                     } else {
                         "Step 1: Select 1 Aircraft from your Squadron"
                     }),
@@ -2984,7 +1641,7 @@ fn build_repair_hangar_screen(
                         grid.spawn((
                             Button,
                             Node {
-                                width: px(250),
+                                width: px(275),
                                 flex_direction: FlexDirection::Column,
                                 row_gap: px(4),
                                 padding: UiRect::all(px(12)),
@@ -3056,16 +1713,17 @@ fn build_repair_hangar_screen(
                         .with_children(|b| {
                             b.spawn((
                                 Text::new(if cjk {
-                                    format!("[1] 完整大修至 100%（当前机身 {}%）", ac.hull_percent(&run.buffs))
+                                    if damaged { format!("[1] 全面修复   当前机体 {}%", ac.hull_percent(&run.buffs)) }
+                                    else { "状态完好，无需维修".into() }
                                 } else {
-                                    format!("[1] FULL 100% REPAIR (Current {}%)", ac.hull_percent(&run.buffs))
+                                    if damaged { format!("[1] REPAIR   {}%", ac.hull_percent(&run.buffs)) } else { "No damage".into() }
                                 }),
                                 TextFont { font: font.clone(), font_size: FontSize::Px(16.5), ..default() },
                                 TextColor(ACCENT_GREEN),
                             ));
                             b.spawn((
                                 Text::new(if cjk {
-                                    "将机翼、机身、引擎、尾翼与飞行员状态一次性全部修满至 100%！"
+                                    if damaged { "修复所有部件和飞行员，消耗本次整备机会。" } else { "可改装本机，或选择一架受损战机。" }
                                 } else {
                                     "Restore all airframe parts, engine & pilot vitality to 100%!"
                                 }),
@@ -3094,12 +1752,12 @@ fn build_repair_hangar_screen(
                             .with_children(|b| {
                                 b.spawn((
                                     Text::new(if cjk {
-                                        format!("[2] 整级改装升级：直接升满第 {} 级全部 3 项改装！", next_tier)
+                                        format!("[2]   升至第 {} 级改装", next_tier)
                                     } else {
                                         format!("[2] MAX FULL TIER {} (ALL 3 WT MODS!)", next_tier)
                                     }),
                                     TextFont { font: font.clone(), font_size: FontSize::Px(16.5), ..default() },
-                                    TextColor(Color::WHITE),
+                                    TextColor(BTN_PRIMARY_TEXT),
                                 ));
                                 b.spawn((
                                     Text::new(if cjk {
@@ -3107,8 +1765,8 @@ fn build_repair_hangar_screen(
                                     } else {
                                         WtMod::tier_summary_ascii(next_tier)
                                     }),
-                                    TextFont { font: font.clone(), font_size: FontSize::Px(12.5), ..default() },
-                                    TextColor(ACCENT_GOLD),
+                                    TextFont { font: font.clone(), font_size: FontSize::Px(14.0), ..default() },
+                                    TextColor(BTN_PRIMARY_TEXT),
                                 ));
                             });
                         } else {
@@ -3208,7 +1866,7 @@ fn build_black_market_screen(
                 root,
                 run,
                 if cjk {
-                    "欧洲地下黑市商店  ·  走私本国战机 / 整级改装 / 拆解精简机库"
+                    "前线黑市   /   补充战备"
                 } else {
                     "EUROPEAN BLACK MARKET - BUY PLANES, FULL-TIER UPGRADES, OR REMOVE AIRCRAFT"
                 },
@@ -3374,7 +2032,7 @@ fn build_black_market_screen(
                     .with_children(|top| {
                         top.spawn((
                             Text::new(if cjk {
-                                "二、购买整级战雷改装（选 1 架战机直接升满下一级 3 项改装）"
+                                "二、购买机体改装（选 1 架战机直接升满下一级 3 项改装）"
                             } else {
                                 "2. BUY FULL MOD TIER UPGRADE"
                             }),
@@ -3675,20 +2333,23 @@ fn build_death_replay_overlay(
                         },
                         BackgroundColor(BTN_PRIMARY_BG),
                         BorderColor::all(ACCENT_GOLD),
-                        UiAction::RestartCampaign,
+                        UiAction::QuickRestart,
                         BtnStyle::Primary,
                     ))
                     .with_children(|b| {
                         b.spawn((
                             Text::new(if cjk {
-                                "打断回放 · 立即开启下一局 (Enter / R)"
+                                "快速再战  (R)"
                             } else {
-                                "SKIP REPLAY - NEXT RUN (Enter / R)"
+                                "Quick restart (R)"
                             }),
                             TextFont { font: font.clone(), font_size: FontSize::Px(16.0), ..default() },
-                            TextColor(Color::WHITE),
+                            TextColor(BTN_PRIMARY_TEXT),
                         ));
                     });
+
+                    ops::button(bar, font, UiAction::RestartCampaign, BtnStyle::Secondary,
+                        if cjk { "自选战役  (Enter)" } else { "Plan campaign (Enter)" });
 
                     bar.spawn((
                         Button,
@@ -3826,8 +2487,8 @@ fn build_event_screen(
                     row.spawn((
                         Button,
                         Node {
-                            width: px(320),
-                            height: px(250),
+                            width: percent(31),
+                            min_height: px(180),
                             flex_direction: FlexDirection::Column,
                             justify_content: JustifyContent::SpaceBetween,
                             padding: UiRect::all(px(16)),
@@ -3861,14 +2522,14 @@ fn build_event_screen(
                                 TextColor(col),
                             ));
                             t.spawn((
-                                Text::new(&choice.flavor_zh),
+                                Text::new(if cjk { choice.flavor_zh.as_str() } else { "" }),
                                 TextFont { font: font.clone(), font_size: FontSize::Px(12.0), ..default() },
                                 TextColor(TEXT_SECONDARY),
                             ));
                         });
                         card.spawn((
                             Text::new(if cjk {
-                                format!("点击选择 或 按数字键 {}", idx + 1)
+                                if sel { "确认    Enter".into() } else { format!("选择    {}", idx + 1) }
                             } else {
                                 format!("Click or Press {}", idx + 1)
                             }),
@@ -3881,12 +2542,14 @@ fn build_event_screen(
 
             root.spawn((
                 Text::new(if cjk {
-                    "操作：鼠标点击选项卡片，或按数字键 1 / 2 / 3 立即执行"
+                    "A / D 选择     Enter 确认     也可点击卡片或按对应数字键直接选择"
                 } else {
-                    "Click a card or press 1 / 2 / 3"
+                    "A / D to select     Enter to confirm     Click or press the number to choose directly"
                 }),
                 TextFont { font: font.clone(), font_size: FontSize::Px(13.0), ..default() },
-                TextColor(TEXT_MUTED),
+                TextColor(TEXT_PRIMARY),
+                BackgroundColor(PANEL_BG),
+                Node { padding: UiRect::all(px(8)), ..default() },
             ));
         });
 }
@@ -4053,4 +2716,30 @@ fn build_debrief_screen(
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod campaign_ui_tests {
+    use super::*;
+
+    #[test]
+    fn backing_out_of_a_briefing_restores_route_and_rng_but_never_rerolls_events() {
+        let mut run = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 93, RunPhase::RouteMap);
+        let mut ui = OverlayState::default();
+        let rng = run.rng_state;
+        ui.inspect_stop(&mut run);
+        assert_eq!(run.phase, RunPhase::Briefing);
+        let yaw = run.briefing.arena_yaw_rad;
+        ui.back_to_map(&mut run);
+        assert_eq!(run.phase, RunPhase::RouteMap);
+        assert!(run.current_node.is_none() && run.seen_variants.is_empty());
+        assert_eq!(run.rng_state, rng);
+        ui.inspect_stop(&mut run);
+        assert_eq!(run.briefing.arena_yaw_rad, yaw);
+        ui.back_to_map(&mut run);
+        run.map.nodes[0].tier = RoomTier::Event;
+        ui.inspect_stop(&mut run);
+        assert_eq!(run.phase, RunPhase::RandomEvent);
+        assert!(ui.before_briefing.is_none());
+    }
 }
