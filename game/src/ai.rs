@@ -1110,14 +1110,44 @@ fn load_cjk_nameplate_font(
 ) {
     #[cfg(windows)]
     {
-        const CANDIDATES: &[&str] = &[
-            r"C:\Windows\Fonts\simhei.ttf",
-            r"C:\Windows\Fonts\Dengb.ttf",
-            r"C:\Windows\Fonts\Deng.ttf",
-            r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
-        ];
-        for path in CANDIDATES {
-            if let Ok(bytes) = std::fs::read(path) {
+        use std::path::PathBuf;
+
+        let mut candidates: Vec<PathBuf> = Vec::with_capacity(12);
+        // 1. Optional portable font placed beside the executable
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("font.ttf"));
+                candidates.push(dir.join("fonts").join("simhei.ttf"));
+            }
+        }
+        // 2. System Fonts directory via %WINDIR% (supports non-C: Windows installs too!)
+        let windir = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let sys_fonts = windir.join("Fonts");
+        for name in [
+            "simhei.ttf",
+            "Dengb.ttf",
+            "Deng.ttf",
+            "NotoSansSC-VF.ttf",
+            "msyh.ttc",
+            "simsun.ttc",
+        ] {
+            candidates.push(sys_fonts.join(name));
+        }
+        // 3. Per-user installed Windows fonts (%LOCALAPPDATA%\Microsoft\Windows\Fonts)
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let user_fonts = PathBuf::from(local)
+                .join("Microsoft")
+                .join("Windows")
+                .join("Fonts");
+            for name in ["simhei.ttf", "Dengb.ttf", "Deng.ttf", "NotoSansSC-VF.ttf"] {
+                candidates.push(user_fonts.join(name));
+            }
+        }
+
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(&path) {
                 let handle = fonts.add(Font::from_bytes(bytes));
                 nameplate_font.source = FontSource::Handle(handle);
                 nameplate_font.supports_cjk = true;

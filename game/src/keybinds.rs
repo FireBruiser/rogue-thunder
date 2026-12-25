@@ -393,6 +393,21 @@ pub fn config_dir() -> PathBuf {
             return PathBuf::from(home).join(".config").join("openthunder");
         }
     }
+    #[cfg(windows)]
+    {
+        // Prefer an existing local portable config folder next to CWD if present;
+        // otherwise store cleanly under %APPDATA%\FlightRoguelike so standalone
+        // single-EXE runs from Desktop or read-only folders never clutter or fail.
+        let local = PathBuf::from(".").join("openthunder");
+        if local.is_dir() {
+            return local;
+        }
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            if !appdata.is_empty() {
+                return PathBuf::from(appdata).join("FlightRoguelike");
+            }
+        }
+    }
     PathBuf::from(".").join("openthunder")
 }
 

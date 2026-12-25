@@ -3,8 +3,9 @@
 artifacts/local-only/*
 !artifacts/local-only/README.md
 
-# Rust build output / local scratch
+# Rust build output / local scratch / portable release bundles
 **/target/
+dist/
 experiments/
 openthunder/
 
