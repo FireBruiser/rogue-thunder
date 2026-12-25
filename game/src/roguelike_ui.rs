@@ -66,6 +66,7 @@ enum UiAction {
     Cancel,
     PickEventChoice(usize),
     MapSelectNode(usize),
+    MapView(ops::chart::Control),
     MapLaunchSelected,
     MapReturnHangar,
     // Briefing controls
@@ -250,12 +251,15 @@ impl Plugin for RoguelikeUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<RenderedStamp>()
             .init_resource::<OverlayState>()
+            .init_resource::<ops::chart::View>()
             .add_systems(
                 Update,
                 (
                     handle_ui_buttons,
                     handle_ui_keyboard,
                     rebuild_roguelike_ui,
+                    ops::chart::update,
+                    ops::chart::clip_segments,
                     update_live_dynamic_ui,
                     style_interactive_buttons,
                 )
@@ -350,6 +354,7 @@ fn handle_ui_buttons(
     mut assist: ResMut<PilotAssistState>,
     mut replay: ResMut<DeathReplayState>,
     mut tech_tree: ResMut<OverlayState>,
+    mut chart: ResMut<ops::chart::View>,
     interactions: Query<(&Interaction, &UiAction), Changed<Interaction>>,
 ) {
     if run.phase != RunPhase::Briefing && tech_tree.before_briefing.is_some() {
@@ -391,9 +396,11 @@ fn handle_ui_buttons(
                 run.start_fresh_run(plane, seed, RunPhase::OpeningEvent);
             }
             UiAction::PickEventChoice(idx) => run.apply_event_choice(idx),
+            UiAction::MapView(control) => chart.request(control),
             UiAction::MapSelectNode(node_id) => {
                 if run.reachable_nodes().contains(&node_id) {
                     run.selected_node = Some(node_id);
+                    chart.request(ops::chart::Control::Reveal);
                 }
             }
             UiAction::MapLaunchSelected => tech_tree.inspect_stop(&mut run),
@@ -835,7 +842,6 @@ fn rebuild_roguelike_ui(
     replay: Res<DeathReplayState>,
     tech_tree: Res<OverlayState>,
     registry: Res<AircraftRegistry>,
-    europe_tex: Option<Res<EuropeMapTexture>>,
     _bcam: Option<Res<BriefingCameraState>>,
     font: Res<NameplateFont>,
     mut stamp: ResMut<RenderedStamp>,
@@ -867,7 +873,7 @@ fn rebuild_roguelike_ui(
     match run.phase {
         RunPhase::Hangar => build_hangar_screen(&mut commands, &run, assist.mode, &registry, f, cjk),
         RunPhase::OpeningEvent | RunPhase::RandomEvent => build_event_screen(&mut commands, &run, f, cjk),
-        RunPhase::RouteMap => build_route_map_screen(&mut commands, &run, europe_tex.as_deref(), f, cjk),
+        RunPhase::RouteMap => build_route_map_screen(&mut commands, &run, f, cjk),
         RunPhase::Briefing => build_briefing_screen(&mut commands, &run, &registry, f, cjk, tech_tree.before_briefing.is_some()),
         RunPhase::PostCombatReward => build_post_combat_drop_screen(&mut commands, &run, &registry, f, cjk),
         RunPhase::RepairHangar => build_repair_hangar_screen(&mut commands, &run, f, cjk),

@@ -942,58 +942,57 @@ pub struct SectorMap {
 }
 
 /// Geographic waypoint templates along the 3 WWII European Fronts converging on Berlin:
-/// `(map_x, map_y, region_zh, region_ascii)` calibrated to `lon [-12°..+22°], lat [34°..59°]`.
+/// Longitude, latitude in degrees, Chinese name and English name.
 const FRONT_WAYPOINTS: [[(f32, f32, &str, &str); MAP_COLUMNS]; 3] = [
     // Front 0 (North-West): Ireland -> Britain -> English Channel -> Normandy -> Low Countries -> Ruhr -> Berlin
     [
-        (0.09, 0.24, "爱尔兰·香农", "Ireland (Shannon)"),
-        (0.19, 0.27, "爱尔兰海", "Irish Sea"),
-        (0.28, 0.28, "英格兰中部", "Midlands UK"),
-        (0.36, 0.35, "多佛海峡", "Dover Strait"),
-        (0.41, 0.41, "诺曼底海滩", "Normandy"),
-        (0.47, 0.36, "加莱走廊", "Pas-de-Calais"),
-        (0.53, 0.32, "低地阿登", "Ardennes"),
-        (0.59, 0.31, "鲁尔工业区", "Ruhr Valley"),
-        (0.65, 0.29, "汉诺威防线", "Hanover Line"),
-        (0.70, 0.27, "易北河基地", "Elbe Strip"),
-        (0.76, 0.26, "德国柏林", "BERLIN"),
+        (-8.92, 52.7, "爱尔兰·香农", "Ireland (Shannon)"),
+        (-5.2, 53.5, "爱尔兰海", "Irish Sea"),
+        (-1.65, 52.6, "英格兰中部", "Midlands UK"),
+        (1.45, 51.05, "多佛海峡", "Dover Strait"),
+        (-0.75, 49.35, "诺曼底海滩", "Normandy"),
+        (2.1, 50.45, "加莱走廊", "Pas-de-Calais"),
+        (5.48, 50.08, "低地阿登", "Ardennes"),
+        (7.0, 51.47, "鲁尔工业区", "Ruhr Valley"),
+        (9.73, 52.38, "汉诺威防线", "Hanover Line"),
+        (11.55, 53.16, "易北河基地", "Elbe Strip"),
+        (13.4, 52.52, "德国柏林", "BERLIN"),
     ],
     // Front 1 (Center-Med): Corsica -> Southern France -> Rhone -> Burgundy -> Rhine -> Bavaria -> Berlin
     [
-        (0.58, 0.70, "科西嘉岛", "Corsica Base"),
-        (0.49, 0.63, "土伦海岸", "Toulon Coast"),
-        (0.45, 0.56, "马赛空域", "Marseille"),
-        (0.48, 0.50, "罗讷河谷", "Rhone Valley"),
-        (0.52, 0.45, "第戎前线", "Dijon Front"),
-        (0.56, 0.42, "阿尔萨斯", "Alsace"),
-        (0.61, 0.41, "黑森林走廊", "Black Forest"),
-        (0.65, 0.39, "斯图加特", "Stuttgart"),
-        (0.69, 0.36, "纽伦堡防区", "Nuremberg"),
-        (0.73, 0.32, "莱比锡前哨", "Leipzig Outpost"),
-        (0.76, 0.26, "德国柏林", "BERLIN"),
+        (9.1, 42.12, "科西嘉岛", "Corsica Base"),
+        (5.93, 43.1, "土伦海岸", "Toulon Coast"),
+        (5.37, 43.3, "马赛空域", "Marseille"),
+        (4.8, 45.4, "罗讷河谷", "Rhone Valley"),
+        (5.04, 47.33, "第戎前线", "Dijon Front"),
+        (7.45, 48.21, "阿尔萨斯", "Alsace"),
+        (8.25, 47.87, "黑森林走廊", "Black Forest"),
+        (9.18, 48.78, "斯图加特", "Stuttgart"),
+        (11.08, 49.45, "纽伦堡防区", "Nuremberg"),
+        (12.37, 51.34, "莱比锡前哨", "Leipzig Outpost"),
+        (13.4, 52.52, "德国柏林", "BERLIN"),
     ],
     // Front 2 (South): North Africa -> Sicily -> Naples -> Rome -> Po Valley -> Alps -> Austria -> Berlin
     [
-        (0.63, 0.90, "北非·突尼斯", "North Africa (Tunis)"),
-        (0.72, 0.84, "西西里海峡", "Sicily Strait"),
-        (0.78, 0.78, "西西里·巴勒莫", "Palermo"),
-        (0.77, 0.70, "那不勒斯湾", "Naples Bay"),
-        (0.72, 0.63, "罗马防空圈", "Rome Airspace"),
-        (0.71, 0.56, "佛罗伦萨", "Florence"),
-        (0.74, 0.50, "威尼斯波河谷", "Po Valley"),
-        (0.79, 0.45, "阿尔卑斯东翼", "Eastern Alps"),
-        (0.83, 0.39, "维也纳外围", "Vienna Sector"),
-        (0.81, 0.32, "布拉格野战站", "Prague Strip"),
-        (0.76, 0.26, "德国柏林", "BERLIN"),
+        (10.18, 36.8, "北非·突尼斯", "North Africa (Tunis)"),
+        (11.86, 37.4, "西西里海峡", "Sicily Strait"),
+        (13.36, 38.12, "西西里·巴勒莫", "Palermo"),
+        (14.24, 40.85, "那不勒斯湾", "Naples Bay"),
+        (12.5, 41.9, "罗马防空圈", "Rome Airspace"),
+        (11.25, 43.77, "佛罗伦萨", "Florence"),
+        (12.26, 45.35, "威尼斯波河谷", "Po Valley"),
+        (13.65, 47.28, "阿尔卑斯东翼", "Eastern Alps"),
+        (16.37, 48.21, "维也纳外围", "Vienna Sector"),
+        (14.44, 50.08, "布拉格野战站", "Prague Strip"),
+        (13.4, 52.52, "德国柏林", "BERLIN"),
     ],
 ];
 
 impl SectorMap {
     /// Slay-the-Spire style randomized Europe route generator:
     /// - Layer 0 has the 3 historic starting bases (`爱尔兰`, `科西嘉岛`, `北非·突尼斯`).
-    /// - Layers 1..=9 scatter 3–4 European POIs per depth layer along the 3 theaters
-    ///   with organic geographic jitter, then weave Slay-the-Spire forward walkers
-    ///   (with cross-front bridges!) strictly advancing `layer -> layer + 1`.
+    /// - Layers 1..=9 keep the same geographic anchors and vary the stop types
+    ///   and cross-front links with the campaign seed.
     /// - Layer 10 is **德国柏林** (`BigBoss`).
     /// - Every possible path has the **EXACT same length (11 nodes)**!
     pub fn generate(seed: u64) -> Self {
@@ -1004,13 +1003,14 @@ impl SectorMap {
         // 1. Create POIs for each uniform depth layer 0..=10
         for col in 0..MAP_COLUMNS {
             if col == MAP_COLUMNS - 1 {
-                let (bx, by, zh, en) = FRONT_WAYPOINTS[0][col];
+                let (lon, lat, zh, en) = FRONT_WAYPOINTS[0][col];
+                let uv = crate::europe_briefing::chart_uv(lon, lat);
                 let id = nodes.len();
                 nodes.push(MapNode {
                     id,
                     col,
-                    map_x: bx,
-                    map_y: by,
+                    map_x: uv.x,
+                    map_y: uv.y,
                     code: "BERLIN".into(),
                     region_zh: zh.into(),
                     region_ascii: en.into(),
@@ -1027,18 +1027,13 @@ impl SectorMap {
             let tiers = assign_layer_tiers(col, &mut rng);
 
             for front in 0..3 {
-                let (bx, by, zh, en) = FRONT_WAYPOINTS[front][col];
-                // Subtle organic map jitter on intermediate POIs so every seed feels fresh
-                let (jx, jy) = if col == 0 {
-                    (0.0, 0.0)
-                } else {
-                    (
-                        (rng.next_f32() - 0.5) * 0.036,
-                        (rng.next_f32() - 0.5) * 0.036,
-                    )
-                };
-                let mx = (bx + jx).clamp(0.06, 0.92);
-                let my = (by + jy).clamp(0.10, 0.92);
+                let (lon, lat, zh, en) = FRONT_WAYPOINTS[front][col];
+                let uv = crate::europe_briefing::chart_uv(lon, lat);
+                // Reserve the two former jitter draws so existing seeds keep their stops and forks.
+                if col != 0 {
+                    rng.next_f32();
+                    rng.next_f32();
+                }
                 let id = nodes.len();
                 let prefix = match front {
                     0 => "W",
@@ -1048,8 +1043,8 @@ impl SectorMap {
                 nodes.push(MapNode {
                     id,
                     col,
-                    map_x: mx,
-                    map_y: my,
+                    map_x: uv.x,
+                    map_y: uv.y,
                     code: format!("{prefix}{}", col + 1),
                     region_zh: zh.into(),
                     region_ascii: en.into(),

@@ -324,20 +324,9 @@ pub(super) fn build_hangar_screen(
         });
 }
 
-const STOP_WIDTH_PERCENT: f32 = 7.5;
-const STOP_HEIGHT: f32 = 40.;
+#[path = "route_chart.rs"]
+pub(super) mod chart;
 
-fn map_pos(n: &MapNode) -> (f32, f32) {
-    let lane = if n.col == MAP_COLUMNS - 1 {
-        1
-    } else {
-        n.id % 3
-    };
-    (
-        5. + 90. * n.col as f32 / (MAP_COLUMNS - 1) as f32,
-        20. + 30. * lane as f32,
-    )
-}
 fn badge(run: &RoguelikeRun, n: &MapNode, cjk: bool) -> &'static str {
     if run.radio_stop(n) {
         return copy(cjk, "电台", "SIG");
@@ -377,7 +366,6 @@ fn foes(enc: &ActiveEncounter, goal: Objective) -> String {
 pub(super) fn build_route_map_screen(
     commands: &mut Commands,
     run: &RoguelikeRun,
-    texture: Option<&EuropeMapTexture>,
     f: &FontSource,
     cjk: bool,
 ) {
@@ -414,127 +402,12 @@ pub(super) fn build_route_map_screen(
                     min_width: px(0),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::SpaceBetween,
-                    padding: UiRect::all(px(15)),
                     ..default()
                 },
                 BackgroundColor(PANEL_BG),
             ))
             .with_children(|plot| {
-                if let Some(tex) = texture {
-                    let fill = Node {
-                        position_type: PositionType::Absolute,
-                        left: px(0),
-                        top: px(0),
-                        width: percent(100),
-                        height: percent(100),
-                        ..default()
-                    };
-                    plot.spawn((fill.clone(), ImageNode::new(tex.handle.clone())));
-                    plot.spawn((
-                        fill,
-                        BackgroundColor(Color::srgba(0.025, 0.065, 0.105, 0.71)),
-                    ));
-                }
-                plot.spawn(row()).with_children(|head| {
-                    text(head, f, lang("出发地", "DEPARTURE"), 15., TEXT_SECONDARY);
-                    text(
-                        head,
-                        f,
-                        lang(
-                            "金色虚线为所选地点的后续航线",
-                            "Gold lines show the next destinations",
-                        ),
-                        15.,
-                        ACCENT_GOLD,
-                    );
-                    text(head, f, lang("柏林", "BERLIN"), 15., TEXT_SECONDARY);
-                });
-                for n in &run.map.nodes {
-                    let (x, y) = map_pos(n);
-                    for &to in &n.next {
-                        let (tx, ty) = map_pos(&run.map.nodes[to]);
-                        let color = if n.id == id {
-                            ACCENT_GOLD
-                        } else if run.current_node == Some(n.id) {
-                            ACCENT_CYAN
-                        } else if n.cleared && run.map.nodes[to].cleared {
-                            ACCENT_GREEN
-                        } else {
-                            Color::srgba(0.72, 0.83, 0.94, 0.36)
-                        };
-                        let count = if ty == y { 12 } else { 24 };
-                        for step in 1..count {
-                            let t = step as f32 / count as f32;
-                            plot.spawn((
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    left: percent(x + (tx - x) * t),
-                                    top: percent(y + (ty - y) * t),
-                                    width: px(3),
-                                    height: px(3),
-                                    ..default()
-                                },
-                                BackgroundColor(color),
-                            ));
-                        }
-                    }
-                }
-                for n in &run.map.nodes {
-                    let (x, y) = map_pos(n);
-                    let selected = n.id == id;
-                    let reachable = reach.contains(&n.id);
-                    let (bg, stroke) = node_colors(n.tier, reachable, selected, n.cleared);
-                    let mut card = plot.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: percent(x - STOP_WIDTH_PERCENT / 2.),
-                            top: percent(y),
-                            margin: UiRect::top(px(-STOP_HEIGHT / 2.)),
-                            width: percent(STOP_WIDTH_PERCENT),
-                            height: px(STOP_HEIGHT),
-                            align_items: AlignItems::Center,
-                            justify_content: JustifyContent::Center,
-                            border: UiRect::all(px(if reachable { 2 } else { 1 })),
-                            ..default()
-                        },
-                        BackgroundColor(bg),
-                        BorderColor::all(stroke),
-                    ));
-                    if reachable {
-                        card.insert((
-                            Button,
-                            UiAction::MapSelectNode(n.id),
-                            BtnStyle::Node {
-                                tier: n.tier,
-                                reachable,
-                                selected,
-                                cleared: n.cleared,
-                            },
-                        ));
-                    }
-                    card.with_children(|p| {
-                        let ink = if selected {
-                            ACCENT_GOLD
-                        } else if reachable {
-                            TEXT_PRIMARY
-                        } else if n.cleared {
-                            ACCENT_GREEN
-                        } else {
-                            stroke.with_alpha(0.85)
-                        };
-                        text(
-                            p,
-                            f,
-                            if n.cleared {
-                                lang("完成", "OK")
-                            } else {
-                                badge(run, n, cjk)
-                            },
-                            if cjk { 16. } else { 12. },
-                            ink,
-                        );
-                    });
-                }
+                chart::build(plot, f, cjk);
                 let mut kits = run
                     .field_kits
                     .iter()
@@ -544,21 +417,10 @@ pub(super) fn build_route_map_screen(
                 if run.jammed_escort {
                     kits.push_str(lang("   /   已阻断王牌增援", "   /   Ace escort blocked"));
                 }
-                text(
-                    plot,
-                    f,
-                    if kits.is_empty() {
-                        lang(
-                            "点选高亮地点查看任务，再确认前往",
-                            "Select a lit node to preview, then confirm",
-                        )
-                        .into()
-                    } else {
-                        kits
-                    },
-                    15.,
-                    TEXT_PRIMARY,
-                );
+                if !kits.is_empty() {
+                    plot.spawn(Node { padding: UiRect::axes(px(12), px(6)), ..default() })
+                        .with_children(|p| text(p, f, kits, 14., TEXT_SECONDARY));
+                }
             });
             main.spawn(sheet(px(316))).with_children(|p| {
                 let pos = reach.iter().position(|&i| i == id).unwrap_or(0) + 1;
@@ -573,36 +435,11 @@ pub(super) fn build_route_map_screen(
                     15.,
                     ACCENT_GOLD,
                 );
-                p.spawn(row()).with_children(|heading| {
-                    text(heading, f, region(chosen, cjk), 22., TEXT_PRIMARY);
-                    // Keep the geographic location in the detail view. Route nodes
-                    // themselves are ordered by time to keep all edges readable.
-                    if let Some(tex) = texture {
-                        heading
-                            .spawn((
-                                Node {
-                                    width: px(88),
-                                    height: px(52),
-                                    flex_shrink: 0.,
-                                    ..default()
-                                },
-                                ImageNode::new(tex.handle.clone()),
-                            ))
-                            .with_children(|map| {
-                                map.spawn((
-                                    Node {
-                                        position_type: PositionType::Absolute,
-                                        left: percent(chosen.map_x * 100. - 3.),
-                                        top: percent(chosen.map_y * 100. - 5.),
-                                        width: px(6),
-                                        height: px(6),
-                                        ..default()
-                                    },
-                                    BackgroundColor(ACCENT_GOLD),
-                                ));
-                            });
-                    }
-                });
+                for &other in &reach {
+                    let n = &run.map.nodes[other];
+                    button(p, f, UiAction::MapSelectNode(other), BtnStyle::Card { selected: id == other },
+                        format!("{}    {}", badge(run, n, cjk), region(n, cjk)));
+                }
                 line(p);
                 if let Some((goal, enc)) = run.preview_sortie(id) {
                     let title = if chosen.tier == RoomTier::Skirmish {
@@ -1241,33 +1078,4 @@ pub(super) fn confirm_dialog(
                 });
             });
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::roguelike::SectorMap;
-
-    #[test]
-    fn route_buttons_stay_in_bounds_and_do_not_intersect() {
-        // Check the minimum usable plot. Larger canvas heights only increase
-        // vertical clearance, and horizontal geometry is purely proportional.
-        let plot = Vec2::new(800., 400.);
-        let area = Rect::from_corners(Vec2::ZERO, plot);
-        let size = Vec2::new(plot.x * STOP_WIDTH_PERCENT / 100., STOP_HEIGHT);
-        for seed in (1..20_000u64).step_by(2) {
-            let map = SectorMap::generate(seed);
-            let mut bounds = Vec::<Rect>::with_capacity(map.nodes.len());
-            for stop in &map.nodes {
-                let (x, y) = map_pos(stop);
-                let rect = Rect::from_center_size(Vec2::new(x, y) * plot / 100., size);
-                assert!(area.contains(rect.min) && area.contains(rect.max));
-                assert!(
-                    bounds.iter().all(|b| b.intersect(rect).is_empty()),
-                    "overlap in seed {seed}"
-                );
-                bounds.push(rect);
-            }
-        }
-    }
 }
