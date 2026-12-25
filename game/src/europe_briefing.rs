@@ -1,11 +1,7 @@
 //! WWII Europe Strategic Theater Cartography & 3D God's-Eye Briefing Visualizer:
 //!
-//! 1. **`EuropeMapTexture` (`Handle<Image>`)**: Generated procedurally on `Startup`
-//!    (`960 × 560` RGBA) using authentic WWII European lat/lon coastline polygons
-//!    (`lon: -12°..+22°`, `lat: 34°..59°`) covering Ireland, Great Britain, France,
-//!    Iberia, Low Countries, Germany/Berlin, Alps, Italy, Corsica, Sicily,
-//!    Scandinavia, and North Africa (Tunisia/Algeria) with vintage war-room
-//!    bathymetry, military gridlines, and frontline shading!
+//! 1. **EuropeMapTexture** rasterizes local Natural Earth land, lake and river
+//!    vectors once. The campaign chart uses the same projection for its pins.
 //! 2. **3D Tactical Briefing Airspace (`BriefingVisualPlugin`)**: When
 //!    `run.phase == RunPhase::Briefing`, renders the dynamic translucent **Energy
 //!    Hemisphere Dome** scaled to the selected aircraft's real climb/acceleration
@@ -90,252 +86,106 @@ impl Plugin for EuropeBriefingPlugin {
 }
 
 // ============================================================================
-// 1. Authentic WWII Europe Coastline Procedural Map Generator (`960 × 560`)
+// 1. Europe chart. Source and extraction instructions in tools/prepare_europe.py.
 // ============================================================================
 
-const MAP_W: usize = 960;
-const MAP_H: usize = 560;
-const LON_MIN: f32 = -12.0;
-const LON_MAX: f32 = 22.0;
-const LAT_MIN: f32 = 34.0;
-const LAT_MAX: f32 = 59.0;
+const MAP_W: usize = 3640;
+const MAP_H: usize = 1960;
+const WEST: f32 = -22.;
+const NORTH: f32 = 59.6;
+pub(crate) const CHART_DEGREES: Vec2 = Vec2::new(52., 28.);
 
-fn lonlat_to_px(lon: f32, lat: f32) -> (f32, f32) {
-    let u = (lon - LON_MIN) / (LON_MAX - LON_MIN);
-    let v = (LAT_MAX - lat) / (LAT_MAX - LAT_MIN);
-    (u * (MAP_W as f32), v * (MAP_H as f32))
+pub(crate) fn chart_uv(lon: f32, lat: f32) -> Vec2 {
+    Vec2::new(lon - WEST, NORTH - lat) / CHART_DEGREES
 }
 
-fn point_in_poly(px: f32, py: f32, poly: &[(f32, f32)]) -> bool {
-    let mut inside = false;
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut j = n - 1;
-    for i in 0..n {
-        let (xi, yi) = poly[i];
-        let (xj, yj) = poly[j];
-        let intersect =
-            ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) + 1e-6) + xi);
-        if intersect {
-            inside = !inside;
+fn chart_mask() -> Vec<u8> {
+    let mut mask = vec![0; MAP_W * MAP_H];
+    let mut crossings = vec![Vec::<f32>::new(); MAP_H];
+    let size = Vec2::new(MAP_W as f32, MAP_H as f32);
+    for line in include_str!("europe.geo").lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let layer = fields.next().unwrap();
+        let points: Vec<_> = fields.map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            chart_uv(x.parse().unwrap(), y.parse().unwrap()) * size
+        }).collect();
+        let mut prev = if layer == "R" { points[0] } else { *points.last().unwrap() };
+        let mut first = MAP_H;
+        let mut last = 0;
+        for &p in &points {
+            let a = prev;
+            prev = p;
+            if layer == "R" {
+                let steps = (p - a).abs().max_element().ceil() as usize;
+                for i in 0..steps {
+                    let v = a.lerp(p, i as f32 / steps as f32);
+                    if v.cmpge(Vec2::ZERO).all() && v.cmplt(size).all() {
+                        mask[v.y as usize * MAP_W + v.x as usize] = 2;
+                    }
+                }
+                continue;
+            }
+            // Half-open edges at pixel centers. Boundaries may extend off-chart.
+            let lo = ((a.y.min(p.y) - 0.5).ceil() as usize).min(MAP_H);
+            let hi = ((a.y.max(p.y) - 0.5).ceil() as usize).min(MAP_H);
+            first = first.min(lo);
+            last = last.max(hi);
+            for y in lo..hi {
+                crossings[y].push(a.x + (y as f32 + 0.5 - a.y) * (p.x - a.x) / (p.y - a.y));
+            }
         }
-        j = i;
+        for y in first..last {
+            let xs = &mut crossings[y];
+            xs.sort_unstable_by(f32::total_cmp);
+            for pair in xs.chunks_exact(2) {
+                let x = |v: f32| ((v - 0.5).ceil() as usize).min(MAP_W);
+                let row = y * MAP_W;
+                mask[row + x(pair[0])..row + x(pair[1])].fill(u8::from(layer == "L"));
+            }
+            xs.clear();
+        }
     }
-    inside
-}
-
-fn poly_to_px(coords: &[(f32, f32)]) -> Vec<(f32, f32)> {
-    coords.iter().map(|&(lon, lat)| lonlat_to_px(lon, lat)).collect()
+    mask
 }
 
 fn generate_europe_map_texture(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    // Authentic WWII European landmass polygons in (lon_deg, lat_deg)
-    let mainland = poly_to_px(&[
-        // Iberia (Portugal / Spain)
-        (-9.3, 37.0), (-9.0, 42.8), (-1.8, 43.4),
-        // Western France (Biscay -> Brittany -> Normandy -> Calais)
-        (-1.5, 45.6), (-4.7, 48.4), (-1.8, 49.6), (1.8, 50.9),
-        // Low Countries & German North Sea Coast & Jutland
-        (4.8, 52.9), (8.6, 54.0), (8.2, 57.1), (10.5, 57.7), (10.2, 54.5),
-        // Baltic Coast (Germany -> Poland -> Lithuania)
-        (13.8, 54.1), (18.8, 54.5), (22.5, 55.6), (22.5, 59.0),
-        // Eastern edge down through Poland / Balkans / Greece
-        (22.5, 38.0), (20.2, 39.5), (19.0, 42.2), (15.5, 44.6), (13.6, 45.7),
-        // Italian Peninsula (Adriatic -> Boot Heel -> Toe -> Tyrrhenian -> Liguria)
-        (12.4, 44.3), (14.2, 42.4), (18.4, 40.1), (16.5, 38.9), (15.7, 37.9),
-        (14.1, 40.8), (11.2, 42.4), (9.0, 44.4),
-        // Southern France & Eastern Spain (Mediterranean)
-        (5.4, 43.3), (3.1, 42.5), (0.5, 40.6), (-1.2, 37.6), (-5.4, 36.1),
-    ]);
-
-    let great_britain = poly_to_px(&[
-        (-5.5, 50.1), (-3.0, 51.4), (-4.8, 52.9), (-3.2, 54.8), (-5.6, 57.4),
-        (-3.2, 58.6), (-1.8, 57.5), (-2.1, 55.8), (0.1, 53.5), (1.7, 52.5),
-        (1.4, 51.1), (-1.8, 50.6),
-    ]);
-
-    let ireland = poly_to_px(&[
-        (-10.1, 51.6), (-9.9, 53.6), (-8.2, 55.2), (-5.9, 55.0),
-        (-6.0, 52.2), (-8.5, 51.5),
-    ]);
-
-    let corsica = poly_to_px(&[
-        (8.6, 42.6), (9.4, 43.0), (9.5, 41.9), (9.2, 41.3), (8.6, 41.8),
-    ]);
-
-    let sardinia = poly_to_px(&[
-        (8.2, 40.9), (9.5, 41.2), (9.8, 39.2), (8.4, 38.9),
-    ]);
-
-    let sicily = poly_to_px(&[
-        (12.4, 37.9), (15.6, 38.3), (15.1, 36.7), (13.3, 37.3),
-    ]);
-
-    let north_africa = poly_to_px(&[
-        (-12.0, 34.0), (-5.8, 35.8), (-1.0, 35.6), (3.2, 36.8), (8.8, 37.0),
-        (11.1, 37.1), (11.1, 34.0),
-    ]);
-
-    let scandinavia = poly_to_px(&[
-        (5.0, 59.0), (7.5, 58.0), (11.0, 59.0), (13.0, 55.4), (16.5, 56.1),
-        (19.0, 59.0),
-    ]);
-
-    let alps = poly_to_px(&[
-        (6.0, 45.2), (7.4, 46.7), (10.5, 47.4), (14.6, 47.2),
-        (14.0, 46.2), (9.6, 45.8), (6.8, 44.4),
-    ]);
-
-    let polys = [
-        &mainland,
-        &great_britain,
-        &ireland,
-        &corsica,
-        &sardinia,
-        &sicily,
-        &north_africa,
-        &scandinavia,
-    ];
-
-    let berlin_px = lonlat_to_px(13.4, 52.5);
-    let ireland_px = lonlat_to_px(-8.5, 53.0);
-    let corsica_px = lonlat_to_px(9.0, 42.1);
-    let tunis_px = lonlat_to_px(10.0, 36.6);
-
-    // Precompute land mask so we can detect crisp coastlines in 1 pass!
-    let mut land = vec![false; MAP_W * MAP_H];
-    let mut alpine = vec![false; MAP_W * MAP_H];
-    for y in 0..MAP_H {
-        let fy = y as f32 + 0.5;
-        for x in 0..MAP_W {
-            let fx = x as f32 + 0.5;
-            let idx = y * MAP_W + x;
-            let is_land = polys.iter().any(|p| point_in_poly(fx, fy, p));
-            land[idx] = is_land;
-            if is_land && point_in_poly(fx, fy, &alps) {
-                alpine[idx] = true;
-            }
+    let mask = chart_mask();
+    // A two-pass distance field gives the coast a pale keyline and shallow water.
+    let mut coast = vec![64u8; mask.len()];
+    for i in MAP_W..mask.len() {
+        if i % MAP_W == 0 { continue; }
+        let sea = mask[i] == 0;
+        coast[i] = if (mask[i-1] == 0) != sea || (mask[i-MAP_W] == 0) != sea {
+            0
+        } else {
+            64.min(coast[i-1].min(coast[i-MAP_W]) + 1)
+        };
+    }
+    for i in (0..mask.len() - MAP_W).rev() {
+        if (i+1) % MAP_W != 0 {
+            coast[i] = coast[i].min(coast[i+1].min(coast[i+MAP_W]) + 1);
         }
     }
-
-    let mut rgba = vec![0u8; MAP_W * MAP_H * 4];
-    for y in 0..MAP_H {
-        for x in 0..MAP_W {
-            let idx = y * MAP_W + x;
-            let fx = x as f32;
-            let fy = y as f32;
-            let is_land = land[idx];
-
-            // Detect 2px coastline edge
-            let mut near_edge = false;
-            if x >= 2 && x + 2 < MAP_W && y >= 2 && y + 2 < MAP_H {
-                for dy in -2_isize..=2 {
-                    for dx in -2_isize..=2 {
-                        let nidx = ((y as isize + dy) as usize) * MAP_W + (x as isize + dx) as usize;
-                        if land[nidx] != is_land {
-                            near_edge = true;
-                            break;
-                        }
-                    }
-                    if near_edge {
-                        break;
-                    }
-                }
+    let mut rgba = Vec::with_capacity(mask.len() * 4);
+    for (i, &value) in mask.iter().enumerate() {
+        let (x, y) = (i % MAP_W, i / MAP_W);
+        let d = coast[i] as i16;
+        let grain = (((x * 37 ^ y * 17) & 15) as i16 - 8) / 3;
+        // Five-degree graticule at 70 pixels per degree.
+        let grid = if (x + 210) % 350 < 2 || (y + 28) % 350 < 2 { 13 } else { 0 };
+        let light = grain + grid;
+        let (r, g, b) = match value {
+            2 => (35, 68, 83),
+            _ if d <= 2 => (111, 154, 157),
+            0 => {
+                let shoal = (64 - d) / 3 + if d == 16 || d == 32 { 12 } else { 0 };
+                (12 + shoal / 2, 32 + shoal, 51 + shoal)
             }
-
-            // Base vintage dark naval/air-force war-room chart colors
-            let (mut r, mut g, mut b) = if is_land {
-                if alpine[idx] {
-                    (66.0_f32, 74.0_f32, 66.0_f32) // Alpine snow-slate relief
-                } else {
-                    (46.0_f32, 58.0_f32, 48.0_f32) // European olive-chart terrain
-                }
-            } else {
-                // Ocean bathymetry subtle gradient
-                let depth = (fy / MAP_H as f32) * 8.0;
-                (15.0 + depth * 0.4, 30.0 + depth * 0.7, 46.0 + depth * 1.1)
-            };
-
-            // Subtle organic topography grain
-            let grain = (((x * 37 ^ y * 17) & 31) as f32 - 15.5) * 0.28;
-            r += grain;
-            g += grain;
-            b += grain;
-
-            // Axis Berlin heartland red tactical zone aura
-            let d_berlin = ((fx - berlin_px.0).powi(2) + (fy - berlin_px.1).powi(2)).sqrt();
-            if d_berlin < 175.0 {
-                let f = (1.0 - d_berlin / 175.0).powf(1.5);
-                if is_land {
-                    r += 78.0 * f;
-                    g -= 12.0 * f;
-                    b -= 10.0 * f;
-                } else {
-                    r += 26.0 * f;
-                }
-            }
-            // Concentric radar threat rings around Berlin
-            if (d_berlin - 65.0).abs() < 1.1 || (d_berlin - 130.0).abs() < 1.0 {
-                r += 85.0;
-                g += 15.0;
-                b += 15.0;
-            }
-
-            // Allied staging base blue-cyan tactical halos (Ireland / Corsica / North Africa)
-            for &(sx, sy) in &[ireland_px, corsica_px, tunis_px] {
-                let d = ((fx - sx).powi(2) + (fy - sy).powi(2)).sqrt();
-                if d < 58.0 {
-                    let f = (1.0 - d / 58.0).powf(1.6);
-                    g += 28.0 * f;
-                    b += 46.0 * f;
-                }
-            }
-
-            // Crisp illuminated cartography coastline
-            if near_edge {
-                if is_land {
-                    r += 34.0;
-                    g += 42.0;
-                    b += 34.0;
-                } else {
-                    r += 16.0;
-                    g += 32.0;
-                    b += 40.0;
-                }
-            }
-
-            // Lat/Lon military graticule grid lines (every 4° lon, 4° lat)
-            let lon = LON_MIN + (fx / MAP_W as f32) * (LON_MAX - LON_MIN);
-            let lat = LAT_MAX - (fy / MAP_H as f32) * (LAT_MAX - LAT_MIN);
-            let on_lon = ((lon + 20.0) % 4.0).abs() < 0.045;
-            let on_lat = ((lat + 20.0) % 4.0).abs() < 0.045;
-            if on_lon || on_lat {
-                r += 14.0;
-                g += 20.0;
-                b += 24.0;
-            }
-
-            // Vignette border frame
-            let edge_x = (fx / MAP_W as f32).min(1.0 - fx / MAP_W as f32);
-            let edge_y = (fy / MAP_H as f32).min(1.0 - fy / MAP_H as f32);
-            let edge = edge_x.min(edge_y);
-            if edge < 0.045 {
-                let vig = (edge / 0.045).clamp(0.45, 1.0);
-                r *= vig;
-                g *= vig;
-                b *= vig;
-            }
-
-            let o = idx * 4;
-            rgba[o] = r.clamp(0.0, 255.0) as u8;
-            rgba[o + 1] = g.clamp(0.0, 255.0) as u8;
-            rgba[o + 2] = b.clamp(0.0, 255.0) as u8;
-            rgba[o + 3] = 255;
-        }
+            _ => (45 + d / 9, 74 + d / 10, 74 - d / 10),
+        };
+        rgba.extend_from_slice(&[(r + light) as u8, (g + light) as u8, (b + light) as u8, 255]);
     }
-
     let image = Image::new(
         Extent3d {
             width: MAP_W as u32,

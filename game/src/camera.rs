@@ -325,7 +325,7 @@ fn chase_camera(
             perspective.fov = 38.0_f32.to_radians();
         }
         let pivot = cockpit_pivot(aircraft, &aircraft_state.spec);
-        let radius = 15.5;
+        let radius = (aircraft_state.spec.wing_span * 1.95).clamp(19., 27.);
         let ang = locals.hangar_angle;
         let offset = Vec3::new(
             ang.sin() * radius,

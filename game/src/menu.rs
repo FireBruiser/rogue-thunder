@@ -14,6 +14,7 @@ use crate::ui_theme::*;
 pub struct GameMenu {
     pub open: bool,
     pub selected: usize,
+    pub confirm_exit: Option<usize>,
 }
 
 /// The menu actions, in order (preserved for unit tests).
@@ -48,7 +49,7 @@ impl Plugin for GameMenuPlugin {
             .add_systems(Startup, spawn_menu)
             .add_systems(
                 Update,
-                (toggle_menu, menu_input, menu_mouse_click, update_menu_ui),
+                (toggle_menu, menu_input, menu_mouse_click, update_menu_ui).chain(),
             )
             .add_systems(
                 Update,
@@ -170,7 +171,7 @@ fn spawn_menu(mut commands: Commands) {
 
 /// `Escape` opens or closes the pause menu (disabled on full-screen Roguelike UIs
 /// where `Escape` has dedicated screen navigation).
-fn toggle_menu(
+pub(crate) fn toggle_menu(
     keys: Res<ButtonInput<KeyCode>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
@@ -185,6 +186,10 @@ fn toggle_menu(
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
+        if menu.confirm_exit.take().is_some() {
+            menu.selected = 0;
+            return;
+        }
         menu.open = !menu.open;
         menu.selected = 0;
     }
@@ -197,13 +202,21 @@ fn activate_menu_item(
     run: Option<&mut crate::roguelike::RoguelikeRun>,
     exit: &mut MessageWriter<AppExit>,
 ) {
+    if idx != 0 && run.as_ref().is_some_and(|r| r.active) && menu.confirm_exit != Some(idx) {
+        menu.selected = idx;
+        menu.confirm_exit = Some(idx);
+        return;
+    }
+    menu.confirm_exit = None;
     match idx {
         0 => menu.open = false, // Resume
         1 => {
             // In Roguelike mode return cleanly to the Hangar Ready Room (with 3D showcase + AI dossier);
             // otherwise open the classic SpawnMenu (preserving unit tests!).
             if let Some(r) = run.filter(|r| r.active) {
-                let plane = r.player_plane.clone();
+                let plane = crate::roguelike::STARTER_PLANES.iter()
+                    .find(|p| crate::roguelike::plane_nation(p) == r.nation)
+                    .unwrap_or(&crate::roguelike::STARTER_PLANES[0]).to_string();
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos() as u64)
@@ -239,6 +252,9 @@ fn menu_input(
         if !window.focused {
             return;
         }
+    }
+    if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::ArrowDown) {
+        menu.confirm_exit = None;
     }
     if keys.just_pressed(KeyCode::Tab) {
         if let Some(ref mut a) = assist {
@@ -331,7 +347,9 @@ fn update_menu_ui(
     }
     if let Ok((mut t, mut tf)) = sub.single_mut() {
         set_font(&mut tf);
-        **t = if cjk {
+        **t = if menu.confirm_exit.is_some() {
+            if cjk { "本局进度将丢失。再次确认放弃，Esc 取消".into() } else { "Run will be lost. Confirm again or Esc to cancel".into() }
+        } else if cjk {
             "飞行与空战模拟已冻结  |  点击按钮或按 ↑/↓ + Enter 选择".into()
         } else {
             "Flight simulation paused | Click or press Enter".into()
@@ -347,7 +365,7 @@ fn update_menu_ui(
     let items_zh = [
         "继续空战",
         if in_rl {
-            "撤回出击机库（重新规划航线 / 换机）"
+            "放弃本局并返回机库"
         } else {
             "更换机型 / 查看AI试飞档案"
         },
@@ -355,7 +373,14 @@ fn update_menu_ui(
     ];
     for (item, mut text, mut color, mut tf) in &mut labels {
         set_font(&mut tf);
-        **text = if cjk {
+        **text = if menu.confirm_exit == Some(item.0) {
+            match (cjk, item.0) {
+                (true, 1) => "确认放弃本局并返回机库".into(),
+                (true, _) => "确认放弃本局并退出游戏".into(),
+                (false, 1) => "Confirm abandon run".into(),
+                _ => "Confirm quit".into(),
+            }
+        } else if cjk {
             items_zh[item.0].to_string()
         } else {
             ITEMS[item.0].to_string()
@@ -472,6 +497,25 @@ mod tests {
         assert_eq!(app.world().resource::<GameMenu>().selected, 2);
         step(&mut app, &[KeyCode::ArrowUp]);
         assert_eq!(app.world().resource::<GameMenu>().selected, 1);
+    }
+
+    #[test]
+    fn campaign_exit_needs_confirmation_and_escape_cancels_it() {
+        use crate::roguelike::{RoguelikeRun, RunPhase, STARTER_PLANES};
+        let mut app = menu_app();
+        app.insert_resource(RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 3, RunPhase::InCombat));
+        step(&mut app, &[KeyCode::Escape]);
+        step(&mut app, &[KeyCode::ArrowDown]);
+        step(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.world().resource::<GameMenu>().confirm_exit, Some(1));
+        assert_eq!(app.world().resource::<RoguelikeRun>().phase, RunPhase::InCombat);
+        step(&mut app, &[KeyCode::Escape]);
+        assert!(app.world().resource::<GameMenu>().open);
+        assert_eq!(app.world().resource::<GameMenu>().confirm_exit, None);
+        step(&mut app, &[KeyCode::ArrowDown]);
+        step(&mut app, &[KeyCode::Enter]);
+        step(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.world().resource::<RoguelikeRun>().phase, RunPhase::Hangar);
     }
 
     #[test]

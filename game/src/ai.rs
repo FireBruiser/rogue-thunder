@@ -635,11 +635,12 @@ pub enum AiAction {
     RollingScissors,
     SplitS,
     TerrainPullUp,
+    Disengage,
 }
 
 impl AiAction {
-    /// Stable integer index `0..17` for telemetry histograms.
-    pub const COUNT: usize = 17;
+    /// Stable integer index `0..18` for telemetry histograms.
+    pub const COUNT: usize = 18;
 
     pub fn index(self) -> usize {
         match self {
@@ -660,6 +661,7 @@ impl AiAction {
             AiAction::RollingScissors => 14,
             AiAction::SplitS => 15,
             AiAction::TerrainPullUp => 16,
+            AiAction::Disengage => 17,
         }
     }
 
@@ -683,6 +685,7 @@ impl AiAction {
             AiAction::RollingScissors => "ROLLING_SCISSORS",
             AiAction::SplitS => "SPLIT_S",
             AiAction::TerrainPullUp => "TERRAIN_PULL_UP",
+            AiAction::Disengage => "DISENGAGE",
         }
     }
 
@@ -707,6 +710,7 @@ impl AiAction {
             AiAction::RollingScissors => "滚转剪刀",
             AiAction::SplitS => "半滚倒转",
             AiAction::TerrainPullUp => "低空拉起",
+            AiAction::Disengage => "拉开距离",
         }
     }
 
@@ -730,6 +734,7 @@ impl AiAction {
             AiAction::RollingScissors => "Scissors",
             AiAction::SplitS => "Split-S",
             AiAction::TerrainPullUp => "Pull Up",
+            AiAction::Disengage => "Disengage",
         }
     }
 
@@ -748,7 +753,7 @@ impl AiAction {
             | AiAction::SplitS
             | AiAction::HeadonBreakLeft
             | AiAction::HeadonBreakRight => "Defense",
-            AiAction::Extend | AiAction::ZoomClimb => "Energy",
+            AiAction::Extend | AiAction::ZoomClimb | AiAction::Disengage => "Energy",
             AiAction::TerrainPullUp => "Safety",
         }
     }
@@ -804,6 +809,7 @@ impl AiAction {
             AiAction::RollingScissors => 1.75,
             AiAction::SplitS => 1.85,
             AiAction::TerrainPullUp => 1.25,
+            AiAction::Disengage => 6.0,
         }
     }
 }
@@ -818,10 +824,29 @@ pub struct PlannedMove {
     pub side: i8,
 }
 
+/// Only the player copilot receives a breakaway order. Enemy pilots always engage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FlightOrder {
+    #[default]
+    Engage,
+    BreakAway,
+}
+
+impl FlightOrder {
+    pub(crate) fn for_player(goal: crate::roguelike::Objective, has_kill: bool) -> Self {
+        if goal == crate::roguelike::Objective::Breakaway && has_kill {
+            Self::BreakAway
+        } else {
+            Self::Engage
+        }
+    }
+}
+
 /// Complete tactical brain & observable intent state for one AI fighter.
 #[derive(Component, Clone, Debug)]
 pub struct FighterAi {
     pub callsign: String,
+    pub(crate) order: FlightOrder,
     pub params: AiPolicyParams,
     pub current: AiAction,
     pub state_time: f32,
@@ -873,6 +898,7 @@ impl FighterAi {
     ) -> Self {
         Self {
             callsign: callsign.into(),
+            order: FlightOrder::Engage,
             params,
             current: AiAction::Pursuit,
             state_time: 0.0,
@@ -1055,9 +1081,11 @@ struct AiNameplateRoot;
 struct AiNameplateTitle;
 #[derive(Component)]
 struct AiNameplateIntent;
+#[derive(Component)]
+struct AiNameplateLink;
 
 #[derive(Resource, Default)]
-struct AiNameplates(HashMap<Entity, (Entity, Entity, Entity)>);
+struct AiNameplates(HashMap<Entity, (Entity, Entity, Entity, Entity)>);
 
 pub struct FighterAiPlugin;
 
@@ -1427,6 +1455,23 @@ fn compute_maneuver_guidance(
             ((away_horiz + Vec3::Y * climb).normalize_or_zero(), None)
         }
 
+        AiAction::Disengage => {
+            // Exit along the tangent rather than steering toward the pursuer.
+            // Keep the outbound heading fixed until the pass or escape is over.
+            let heading = Vec3::new(ai.anchor_dir.x, 0., ai.anchor_dir.z)
+                .try_normalize().unwrap_or(horiz_fwd);
+            let slope = if agl < 480. { 0.18 }
+                else if agl > 900. && ias < p.corner_ias * 1.4 { -0.15 }
+                else { 0.02 };
+            // Dodge distant bursts without turning back into a slower pursuer.
+            let jink = if ai.order == FlightOrder::BreakAway && ai.under_fire_timer > 0. {
+                heading.cross(Vec3::Y) * (s * 0.24)
+            } else {
+                Vec3::ZERO
+            };
+            ((heading + jink + Vec3::Y * slope).normalize_or_zero(), None)
+        }
+
         AiAction::Extend => {
             // Textbook Boyd E-M Unload & Accelerate: keep wings unloaded
             // (`max_aoa_frac = 0.45`) on a curving 55-deg lateral offset so we
@@ -1766,6 +1811,19 @@ pub(crate) fn step_fighter_ai(
         ai.execute_now(act, s, ai_fwd, range, off_nose);
     }
 
+    // The player can exit a Breakaway after scoring the first kill.
+    let exiting = ai.order == FlightOrder::BreakAway;
+    let urgent = terrain_urgent || terrain_caution || headon_collision_imminent
+        || matches!(ai.current, AiAction::TerrainPullUp | AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight)
+        || ai.planned.is_some_and(|pl| pl.action == AiAction::TerrainPullUp);
+
+    if exiting && ai.current != AiAction::Disengage && !urgent && !under_threat && !incoming_fire
+        && off_nose > 82_f32.to_radians()
+        && (target_aim_at_us > 20_f32.to_radians() || closing_speed < -20.)
+    {
+        ai.execute_now(AiAction::Disengage, cur_side, ai_fwd, range, off_nose);
+    }
+
     // --- 6. Advance & Validate Active PlannedMove (Cancel/Replan if stale) ---
     if let Some(mut plan) = ai.planned {
         let invalidated_reason = match plan.action {
@@ -1826,8 +1884,15 @@ pub(crate) fn step_fighter_ai(
     if ai.planned.is_none() {
         let committed_done = ai.state_time >= ai.min_commit;
 
-        // 7a. Exit TerrainPullUp once safely climbing.
-        if ai.current == AiAction::TerrainPullUp {
+        if ai.current == AiAction::Disengage {
+            // Avoid turning back while the player is opening the gap.
+            let pass_done = !exiting || (ai.state_time > 20. && closing_speed > -4.);
+            let pulling_clear = exiting && range > 600. && closing_speed < -4.;
+            if pass_done || (under_threat && !pulling_clear && ai.state_time > 1.5) {
+                ai.queue_plan(AiAction::Pursuit, lead_s, cur_side, now, range, off_nose);
+            }
+        } else if ai.current == AiAction::TerrainPullUp {
+            // 7a. Exit TerrainPullUp once safely climbing.
             if agl > 290.0 && ai_vel.y > 8.0 && committed_done {
                 ai.queue_plan(AiAction::Pursuit, lead_s, cur_side, now, range, off_nose);
             }
@@ -2021,7 +2086,7 @@ pub(crate) fn step_fighter_ai(
     //   the fighter holds Corner Velocity (`Ps >= 0`) instead of bleeding all
     //   energy into max-AoA induced drag!
     let max_aoa_frac = match ai.current {
-        AiAction::Extend => 0.45, // Truly unloaded low-drag WEP acceleration!
+        AiAction::Extend | AiAction::Disengage => 0.45, // Truly unloaded low-drag WEP acceleration!
         AiAction::GunAttack
         | AiAction::DiveAttack
         | AiAction::BreakTurnLeft
@@ -2159,6 +2224,7 @@ fn sync_ai_nameplates(
 
     for entity in &live {
         if !plates.0.contains_key(entity) {
+            let mut link_id = Entity::PLACEHOLDER;
             let mut title_id = Entity::PLACEHOLDER;
             let mut intent_id = Entity::PLACEHOLDER;
             let root = commands
@@ -2172,7 +2238,7 @@ fn sync_ai_nameplates(
                         row_gap: px(1),
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.55)),
+                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.76)),
                     GlobalZIndex(7),
                     AiNameplateRoot,
                 ))
@@ -2189,6 +2255,10 @@ fn sync_ai_nameplates(
                             AiNameplateTitle,
                         ))
                         .id();
+                    link_id = col.spawn((
+                        Node { position_type: PositionType::Absolute, height: px(1.5), ..default() },
+                        BackgroundColor(Color::WHITE), AiNameplateLink,
+                    )).id();
                     intent_id = col
                         .spawn((
                             Text::new(""),
@@ -2203,11 +2273,11 @@ fn sync_ai_nameplates(
                         .id();
                 })
                 .id();
-            plates.0.insert(*entity, (root, title_id, intent_id));
+            plates.0.insert(*entity, (root, title_id, intent_id, link_id));
         }
     }
 
-    plates.0.retain(|entity, (root, _, _)| {
+    plates.0.retain(|entity, (root, _, _, _)| {
         if live.contains(entity) {
             true
         } else {
@@ -2215,6 +2285,38 @@ fn sync_ai_nameplates(
             false
         }
     });
+}
+
+/// Place labels close to their target without covering the sight, telemetry or
+/// another label. Try the nearest free row, then a neighbouring column.
+fn place_nameplate(anchor: Vec2, size: Vec2, used: &mut Vec<Rect>) -> Vec2 {
+    let bounds = Vec2::new(258., 48.);
+    let max = (size - bounds - Vec2::splat(8.)).max(Vec2::splat(8.));
+    let sight = Rect::from_center_size(size * 0.5, Vec2::new(140., 110.));
+    let base = (anchor - Vec2::new(96., 56.)).clamp(Vec2::splat(8.), max);
+    let mut pos = base;
+    let mut cost = f32::INFINITY;
+    for dx in [0., -210., 210.] {
+        for dy in [0., -52., 52., -104., 104., -156., 156., -208., 208., -260., 260.] {
+            let p = (base + Vec2::new(dx,dy)).clamp(Vec2::splat(8.), max);
+            let r = Rect::from_corners(p, p + bounds);
+            if r.intersect(sight).is_empty()
+                && !(r.min.x < 320. && r.min.y < 201.)
+                && !(r.max.x > size.x - 242. && r.min.y < 240.)
+                && !(r.min.x < size.x * 0.5 + 240. && r.max.x > size.x * 0.5 - 240. && r.min.y < 175.)
+                && !(r.max.y > size.y - 112. && r.min.x < size.x * 0.5 + 285.)
+                && used.iter().all(|prev| prev.intersect(r).is_empty())
+                && p.distance_squared(base) < cost
+            {
+                pos = p;
+                cost = pos.distance_squared(base);
+                if cost == 0. { break; }
+            }
+        }
+        if cost == 0. { break; }
+    }
+    used.push(Rect::from_corners(pos, pos + bounds));
+    pos
 }
 
 /// Project each enemy AI fighter's nameplate directly above the aircraft using
@@ -2229,6 +2331,10 @@ fn update_ai_nameplates(
     camera_q: Query<(&Camera, Option<&Transform>, &GlobalTransform), With<ChaseCamera>>,
     bots: Query<(Entity, &Transform, &DamageModel, &FighterAi)>,
     mut roots: Query<&mut Node, With<AiNameplateRoot>>,
+    mut links: Query<
+        (&mut Node, &mut UiTransform, &mut BackgroundColor),
+        (With<AiNameplateLink>, Without<AiNameplateRoot>, Without<AiNameplateIntent>),
+    >,
     mut titles: Query<(&mut Text, &mut TextColor), (With<AiNameplateTitle>, Without<AiNameplateIntent>)>,
     mut intents: Query<
         (&mut Text, &mut TextColor, &mut Node),
@@ -2256,8 +2362,9 @@ fn update_ai_nameplates(
     let player_pos = player_q.single().map(|t| t.translation).unwrap_or(cam_pos);
     let cjk = font.supports_cjk;
 
+    let mut occupied = Vec::with_capacity(3);
     for (entity, bot_tf, damage, ai) in &bots {
-        let Some(&(root_e, title_e, intent_e)) = plates.0.get(&entity) else {
+        let Some(&(root_e, title_e, intent_e, link_e)) = plates.0.get(&entity) else {
             continue;
         };
         let Ok(mut root_node) = roots.get_mut(root_e) else {
@@ -2296,9 +2403,34 @@ fn update_ai_nameplates(
             None
         };
 
+        if let Ok((mut link, _, _)) = links.get_mut(link_e) {
+            link.display = Display::None;
+        }
         if let Some(screen) = on_screen {
-            root_node.left = px((screen.x - 75.0).clamp(8.0, (size.x - 190.0).max(8.0)));
-            root_node.top = px((screen.y - 46.0).clamp(8.0, (size.y - 54.0).max(8.0)));
+            let label = place_nameplate(screen, size, &mut occupied);
+            // Use a short leader line when the label is displaced. Stop short
+            // of the aircraft so the nose and the lead pip remain visible.
+            if !ai.downed && let Ok((mut link, mut rotation, mut bg)) = links.get_mut(link_e) {
+                let target = screen - label;
+                let start = Vec2::new(target.x.clamp(8., 120.), if target.y < 0. { 0. } else { 40. });
+                let delta = target - start;
+                let len = delta.length() - 18.;
+                if len > 8. {
+                    let mid = start + delta.normalize() * len * 0.5;
+                    link.display = Display::Flex;
+                    link.width = px(len);
+                    link.left = px(mid.x - len * 0.5);
+                    link.top = px(mid.y);
+                    *rotation = UiTransform::from_rotation(Rot2::radians(delta.to_angle()));
+                    bg.0 = if ai.callsign.starts_with('★') || ai.callsign.starts_with("* LEAD") {
+                        Color::srgba(1., 0.8, 0.26, 0.85)
+                    } else {
+                        Color::srgba(1., 0.58, 0.52, 0.70)
+                    };
+                }
+            }
+            root_node.left = px(label.x);
+            root_node.top = px(label.y);
             root_node.display = Display::Flex;
 
             if ai.downed {
@@ -2334,7 +2466,7 @@ fn update_ai_nameplates(
                 let is_big_boss = ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS");
                 let is_mini_boss = ai.callsign.contains('★') || ai.callsign.contains("ACE");
                 **title_text = if cjk {
-                    format!("◆ {}  {dist_str}{hp_suffix}", ai.callsign)
+                    format!("{}  {dist_str}{hp_suffix}", ai.callsign)
                 } else {
                     format!("* {}  {dist_str}{hp_suffix}", ai.callsign)
                 };
@@ -2385,8 +2517,9 @@ fn update_ai_nameplates(
             } else {
                 "^"
             };
-            root_node.left = px((pos.x - 85.0).clamp(8.0, (size.x - 190.0).max(8.0)));
-            root_node.top = px((pos.y - 22.0).clamp(8.0, (size.y - 54.0).max(8.0)));
+            let label = place_nameplate(pos, size, &mut occupied);
+            root_node.left = px(label.x);
+            root_node.top = px(label.y);
             root_node.display = Display::Flex;
 
             **title_text = format!("{arrow} {}  {dist_str}", ai.callsign);
@@ -2411,6 +2544,18 @@ mod tests {
     use crate::aircraft::AircraftSpec;
     use bevy::camera::{CameraProjection, PerspectiveProjection, RenderTargetInfo};
 
+    #[test]
+    fn contact_labels_do_not_overlap_sight_or_each_other() {
+        for size in [Vec2::new(1280.,720.), Vec2::new(1920.,1080.)] {
+            let mut used = Vec::new();
+            for _ in 0..3 { place_nameplate(size * 0.5, size, &mut used); }
+            for (i, r) in used.iter().enumerate() {
+                assert!(r.intersect(Rect::from_center_size(size * 0.5, Vec2::new(140.,110.))).is_empty());
+                assert!(used[..i].iter().all(|other| other.intersect(*r).is_empty()));
+            }
+        }
+    }
+
     fn p40e_spec() -> AircraftSpec {
         AircraftSpec::from_config(
             &openthunder::plane_config::default_planes()
@@ -2418,6 +2563,74 @@ mod tests {
                 .find(|c| c.name == "P-40E Warhawk")
                 .unwrap(),
         )
+    }
+
+    fn step_abeam(brain: &mut FighterAi, agl: f32, incoming: bool) -> bool {
+        let mut ac = Aircraft::new(p40e_spec());
+        ac.velocity = Vec3::NEG_Z * 100.;
+        ac.ias = 100.;
+        let target = TargetSnapshot {
+            pos: Vec3::new(450., 1200., 0.),
+            vel: ac.velocity,
+            fwd: Vec3::NEG_Z,
+        };
+        step_fighter_ai(
+            brain, &Transform::from_xyz(0., 1200., 0.), &mut ac, &DamageModel::new(100.),
+            target, incoming, agl, 0., 0.02,
+        );
+        ac.trigger
+    }
+
+    #[test]
+    fn escape_needs_a_breakaway_kill_and_yields_to_safety() {
+        use crate::roguelike::Objective;
+        for (goal, kill, should_exit) in [
+            (Objective::Breakaway, false, false),
+            (Objective::Breakaway, true, true),
+            (Objective::Sweep, true, false),
+            (Objective::Intercept, true, false),
+        ] {
+            let mut brain = FighterAi::new("Test", 42, false);
+            brain.order = FlightOrder::for_player(goal, kill);
+            assert!(!step_abeam(&mut brain, 1200., false));
+            assert_eq!(brain.current == AiAction::Disengage, should_exit);
+            step_abeam(&mut brain, 90., false);
+            assert_eq!(brain.current, AiAction::TerrainPullUp);
+        }
+    }
+
+    #[test]
+    fn copilot_keeps_opening_the_gap_under_distant_fire() {
+        let mut brain = FighterAi::new("Test", 42, false);
+        brain.order = FlightOrder::BreakAway;
+        step_abeam(&mut brain, 1200., false);
+        brain.state_time = 21.;
+        let mut ac = Aircraft::new(p40e_spec());
+        ac.velocity = Vec3::NEG_Z * 100.;
+        ac.ias = 100.;
+        let target = TargetSnapshot {
+            pos: Vec3::new(0., 1200., 900.),
+            vel: Vec3::NEG_Z * 80.,
+            fwd: Vec3::NEG_Z,
+        };
+        step_fighter_ai(
+            &mut brain, &Transform::from_xyz(0., 1200., 0.), &mut ac,
+            &DamageModel::new(100.), target, true, 1200., 21., 0.02,
+        );
+        assert_eq!(brain.current, AiAction::Disengage);
+        assert!(brain.planned.is_none());
+        assert!(!ac.trigger);
+    }
+
+    #[test]
+    fn unassigned_fighters_keep_their_dogfight_policy() {
+        let mut enemy = FighterAi::new("Enemy", 42, false);
+        assert_eq!(enemy.order, FlightOrder::Engage);
+        for _ in 0..3000 {
+            step_abeam(&mut enemy, 1200., false);
+            assert_ne!(enemy.current, AiAction::Disengage);
+            assert_ne!(enemy.planned.map(|p| p.action), Some(AiAction::Disengage));
+        }
     }
 
     #[test]
@@ -2591,7 +2804,7 @@ mod tests {
 
         app.update();
 
-        let (root_e, title_e, intent_e) = app.world().resource::<AiNameplates>().0[&bot];
+        let (root_e, title_e, intent_e, _) = app.world().resource::<AiNameplates>().0[&bot];
         assert_eq!(app.world().get::<Node>(root_e).unwrap().display, Display::Flex);
         let title = &app.world().get::<Text>(title_e).unwrap().0;
         let intent = &app.world().get::<Text>(intent_e).unwrap().0;

@@ -124,6 +124,23 @@ fn setup_combat_assets(
     });
 }
 
+/// Same heat and jam hysteresis for both sides in combat and the campaign sim.
+pub(crate) fn step_gun_heat(aircraft: &mut Aircraft, want_fire: bool, dt: f32) {
+    let has_ammo = aircraft.ammo.iter().any(|&a| a > 0);
+    let cooling = aircraft.gun_cooling_mult.max(0.5);
+    if want_fire && !aircraft.gun_overheated && has_ammo {
+        aircraft.gun_heat = (aircraft.gun_heat + (0.18 / cooling) * dt).min(1.0);
+        if aircraft.gun_heat >= 1.0 {
+            aircraft.gun_overheated = true;
+        }
+    } else {
+        aircraft.gun_heat = (aircraft.gun_heat - (0.24 * cooling) * dt).max(0.0);
+        if aircraft.gun_overheated && aircraft.gun_heat <= 0.42 {
+            aircraft.gun_overheated = false;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn fire_guns(
     time: Res<Time>,
@@ -165,22 +182,8 @@ fn fire_guns(
             aircraft.trigger
         };
 
-        // Gun barrel heat & jam hysteresis (P1-03): sustained firing heats barrels
-        // to jam at 1.0 (~5.5 s continuous), cooling automatically when released.
         let was_overheated = aircraft.gun_overheated;
-        let has_ammo = aircraft.ammo.iter().any(|&a| a > 0);
-        let cooling = aircraft.gun_cooling_mult.max(0.5);
-        if want_fire && !aircraft.gun_overheated && has_ammo {
-            aircraft.gun_heat = (aircraft.gun_heat + (0.18 / cooling) * dt).min(1.0);
-            if aircraft.gun_heat >= 1.0 {
-                aircraft.gun_overheated = true;
-            }
-        } else {
-            aircraft.gun_heat = (aircraft.gun_heat - (0.24 * cooling) * dt).max(0.0);
-            if aircraft.gun_overheated && aircraft.gun_heat <= 0.42 {
-                aircraft.gun_overheated = false;
-            }
-        }
+        step_gun_heat(&mut aircraft, want_fire, dt);
         if player.is_some() && !was_overheated && aircraft.gun_overheated {
             if let Some(ref mut a) = audio {
                 a.push_overheat();

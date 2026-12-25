@@ -890,6 +890,7 @@ fn print_maneuver_breakdown(label: &str, s: &SuiteStats) {
         AiAction::LowYoYo,
         AiAction::ZoomClimb,
         AiAction::Extend,
+        AiAction::Disengage,
         AiAction::LeadTurnMerge,
         AiAction::HeadonBreakLeft,
         AiAction::HeadonBreakRight,
@@ -1398,7 +1399,7 @@ pub fn run_cli_training() {
 }
 
 // ============================================================================
-// Headless Full 12-Col 3-Act Roguelike Autopilot Campaign Simulator (`--sim-campaign`)
+// Headless Full 11-Stop 3-Act Roguelike Autopilot Campaign Simulator (`--sim-campaign`)
 // ============================================================================
 
 struct CampaignRunResult {
@@ -1445,11 +1446,12 @@ fn simulate_roguelike_room(
         .clone();
     run.apply_upgrades_to_spec(&mut player_spec);
 
-    let sep = 1950.0;
-    let base_alt = 1400.0;
-    let p_pos = Vec3::new(0.0, base_alt + run.buffs.next_room_alt_bonus_m, sep * 0.5);
-    let p_rot = Quat::IDENTITY;
-    let p_spd = (player_spec.cruise_speed * 0.95).clamp(88.0, 165.0);
+    let enc = run.active_encounter.as_ref().expect("combat requires an encounter");
+    let env = run.briefing.evaluate_encounter(
+        &player_spec, run.buffs.next_room_alt_bonus_m, &enc.enemies,
+        |name| registry.get(name).cloned(),
+    );
+    let (p_pos, p_rot, p_spd) = (env.player_pos, env.player_rot, env.entry_speed_mps);
     let mut p_params = AiPolicyParams::for_plane(&player_spec.name);
     p_params.gun_fire_err_deg = (p_params.gun_fire_err_deg + 1.2).min(4.4);
     p_params.def_threat_range = p_params.def_threat_range.min(420.0);
@@ -1469,20 +1471,6 @@ fn simulate_roguelike_room(
     player.dmg = DamageModel::new(player_spec.max_health);
     run.apply_carryover_to_player(&mut player.ac, &mut player.dmg);
 
-    let Some(ref enc) = run.active_encounter else {
-        return RoomSimOutcome {
-            won: true,
-            reason: "WIN",
-            ac: player.ac,
-            dmg: player.dmg,
-            dur_s: 0.0,
-            kills: 0,
-            pilot_snipes: 0,
-            bailouts: 0,
-            airframe_kills: 0,
-        };
-    };
-
     let mut enemies: Vec<SimFighter> = Vec::new();
     for (idx, slot) in enc.enemies.iter().enumerate() {
         let Some(mut e_spec) = registry.get(slot.plane_name).cloned() else {
@@ -1498,18 +1486,8 @@ fn simulate_roguelike_room(
             g.damage *= eff_dmg_m;
             g.spread *= spread_m;
         }
-        let e_pos = Vec3::new(
-            slot.lateral_m,
-            base_alt + slot.alt_offset_m,
-            -(sep * 0.5 + slot.stagger_m),
-        );
-        // Slightly oblique patrol heading (~38 deg) encourages sweeping 3D dogfights
-        // over instant 0-degree face-trades!
-        let e_rot = Transform::from_translation(e_pos)
-            .looking_at(p_pos + Vec3::X * (35.0 * (idx as f32 + 1.0)), Vec3::Y)
-            .rotation
-            * Quat::from_rotation_y(if idx % 2 == 0 { 0.62 } else { -0.62 });
-        let e_spd = (e_spec.cruise_speed * 0.94).clamp(84.0, 156.0);
+        let est = &env.enemies[idx];
+        let (e_pos, e_rot, e_spd) = (est.pos, est.rot, est.speed_mps);
         let e_params = slot.ai_params(&e_spec.name);
         let mut ef = SimFighter::new(
             e_spec.clone(),
@@ -1550,6 +1528,15 @@ fn simulate_roguelike_room(
     let mut t = 0.0_f32;
     let max_room_secs = 280.0;
     let mut locked_idx: Option<usize> = None;
+    let completed = |enemies: &[SimFighter], pos: Vec3| {
+        let down = |e: &SimFighter| e.is_roguelike_enemy_dead() || e.ai.downed;
+        let mut nearest = f32::INFINITY;
+        let mut kills = 0;
+        for e in enemies {
+            if down(e) { kills += 1; } else { nearest = nearest.min(pos.distance(e.tf.translation)); }
+        }
+        run.objective.complete(kills, enemies.len(), enemies.first().is_some_and(down), nearest)
+    };
 
     while t < max_room_secs {
         if player.is_dead() {
@@ -1581,10 +1568,7 @@ fn simulate_roguelike_room(
                 airframe_kills: airf,
             };
         }
-        if enemies
-            .iter()
-            .all(|e| e.is_roguelike_enemy_dead() || e.ai.downed)
-        {
+        if completed(&enemies, player.tf.translation) {
             let (kills, snipes, bails, airf) = tally_kills(&enemies);
             return RoomSimOutcome {
                 won: true,
@@ -1613,7 +1597,8 @@ fn simulate_roguelike_room(
                     let b_fwd = f.tf.rotation * Vec3::NEG_Z;
                     let aiming = b_fwd.angle_between(-dir);
                     let behind = p_fwd_cur.dot(dir) < -0.20;
-                    let mut s = dist;
+                    let priority = idx == 0 && run.objective == crate::roguelike::Objective::Intercept;
+                    let mut s = if priority { dist * 0.55 } else { dist };
                     if locked_idx == Some(idx) {
                         s *= 0.70;
                     }
@@ -1653,6 +1638,10 @@ fn simulate_roguelike_room(
         let p_incoming = bullets.iter().any(|b| {
             b.owner != 0 && b.pos.distance_squared(p_pos_cur) < 20.0 * 20.0
         });
+        player.ai.order = crate::ai::FlightOrder::for_player(
+            run.objective,
+            enemies.iter().any(|e| e.is_roguelike_enemy_dead() || e.ai.downed),
+        );
         let p_snap = player.target_snapshot();
         let tgt_snap = enemies[tgt_i].target_snapshot();
 
@@ -1667,21 +1656,9 @@ fn simulate_roguelike_room(
             t,
             SIM_DT,
         );
-        let cooling = player.ac.gun_cooling_mult.max(0.5);
-        if player.ac.gun_overheated || player.ac.gun_heat > 0.86 {
-            player.ac.trigger = false;
-        }
-        if player.ac.trigger && !player.ac.gun_overheated {
-            player.ac.gun_heat = (player.ac.gun_heat + (0.18 / cooling) * SIM_DT).min(1.0);
-            if player.ac.gun_heat >= 1.0 {
-                player.ac.gun_overheated = true;
-            }
-        } else {
-            player.ac.gun_heat = (player.ac.gun_heat - (0.24 * cooling) * SIM_DT).max(0.0);
-            if player.ac.gun_overheated && player.ac.gun_heat <= 0.42 {
-                player.ac.gun_overheated = false;
-            }
-        }
+        let want_fire = player.ac.trigger && !player.ac.gun_overheated && player.ac.gun_heat <= 0.86;
+        crate::combat::step_gun_heat(&mut player.ac, want_fire, SIM_DT);
+        player.ac.trigger = want_fire && !player.ac.gun_overheated;
 
         for (i, e) in enemies.iter_mut().enumerate() {
             if e.is_roguelike_enemy_dead() || e.ai.downed {
@@ -1702,6 +1679,9 @@ fn simulate_roguelike_room(
                 t,
                 SIM_DT,
             );
+            let want_fire = e.ac.trigger;
+            crate::combat::step_gun_heat(&mut e.ac, want_fire, SIM_DT);
+            e.ac.trigger = want_fire && !e.ac.gun_overheated;
             fire_sim_guns(e, (i + 1) as u8, SIM_DT, &mut rng, &mut bullets, &mut dummy_shots);
         }
         fire_sim_guns(&mut player, 0, SIM_DT, &mut rng, &mut bullets, &mut dummy_shots);
@@ -1770,7 +1750,7 @@ fn simulate_roguelike_room(
     }
 
     let (kills, snipes, bails, airf) = tally_kills(&enemies);
-    let cleared = enemies.iter().all(|e| e.is_roguelike_enemy_dead());
+    let cleared = completed(&enemies, player.tf.translation);
     let no_ammo = player.ac.ammo.iter().sum::<u32>() == 0;
     let reason = if cleared {
         "WIN"
@@ -1899,8 +1879,10 @@ fn simulate_full_campaign(
                                 "Stop {col:02} [{region}] Repair Hangar -> Full Mod Tier ({name} -> {t_lbl})"
                             ));
                         } else {
-                            run.hangar_repair_aircraft(uid);
-                            trace.push(format!("Stop {col:02} [{region}] Repair Hangar -> Overhaul ({name})"));
+                            if !run.hangar_repair_aircraft(uid) {
+                                run.leave_repair_hangar();
+                            }
+                            trace.push(format!("Stop {col:02} [{region}] Repair Hangar -> Inspect ({name})"));
                         }
                     } else {
                         run.leave_repair_hangar();
@@ -2020,6 +2002,9 @@ fn simulate_full_campaign(
                     run.squadron.len(),
                     run.gold
                 ));
+            } else if let Some(kit) = run.field_offer.filter(|_| (seed + step_idx) % 3 == 0) {
+                run.claim_kit();
+                trace.push(format!("   -> Field kit: {kit:?}"));
             } else if let Some((best_i, offer)) = run
                 .reward_choices
                 .iter()
@@ -2079,7 +2064,7 @@ fn run_campaign_balance_sim(args: &[String]) {
         .position(|a| a == "--runs")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
-        .unwrap_or(10);
+        .unwrap_or(10).max(1);
 
     let registry: Arc<std::collections::HashMap<String, AircraftSpec>> = Arc::new(
         openthunder::plane_config::default_planes()
@@ -2093,11 +2078,12 @@ fn run_campaign_balance_sim(args: &[String]) {
 
     let t0 = std::time::Instant::now();
     let planes = crate::roguelike::STARTER_PLANES;
+    let paired = args.iter().any(|arg| arg == "--paired");
     let mut jobs: Vec<(&'static str, u64)> = Vec::new();
     for (pi, &plane) in planes.iter().enumerate() {
         for r in 0..runs_per_plane {
             let seed = 2026_1224_u64
-                .wrapping_add((pi as u64) * 100_003)
+                .wrapping_add(if paired { 0 } else { (pi as u64) * 100_003 })
                 .wrapping_add((r as u64) * 7_919);
             jobs.push((plane, seed));
         }
@@ -2149,8 +2135,10 @@ fn run_campaign_balance_sim(args: &[String]) {
             .sum::<f32>()
             / wins.max(1) as f32;
         let spaded = sub.iter().filter(|r| r.spaded).count();
+        let first = sub.iter().filter(|r| r.rooms_cleared > 0).count();
+        let stalls = sub.iter().filter(|r| matches!(r.died_reason, Some("TIMEOUT" | "AMMO_TIMEOUT"))).count();
         println!(
-            "  {plane:<18} | Clear: {:>2}/{:<2} ({:>5.1}%) | Combats:{:>4.1} Evts:{:>3.1} | Kills:{:>4.1} | WinCombat:{:>4.1}m | Spaded: {}",
+            "  {plane:<18} | Clear: {:>2}/{:<2} ({:>5.1}%) | Combats:{:>4.1} Evts:{:>3.1} | Kills:{:>4.1} | WinCombat:{:>4.1}m | Spaded: {} | First: {first} | Stalled: {stalls}",
             wins,
             sub.len(),
             wins as f32 / sub.len().max(1) as f32 * 100.0,
@@ -2192,13 +2180,13 @@ fn run_campaign_balance_sim(args: &[String]) {
         tot_airf
     );
 
-    let mut col_deaths = [0usize; 12];
+    let mut col_deaths = [0usize; crate::roguelike::MAP_COLUMNS];
     let mut enc_deaths: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut reason_counts: std::collections::HashMap<&'static str, usize> =
         std::collections::HashMap::new();
     for r in &results {
         if let Some(c) = r.died_col {
-            if c < 12 {
+            if c < col_deaths.len() {
                 col_deaths[c] += 1;
             }
         }
@@ -2210,8 +2198,8 @@ fn run_campaign_balance_sim(args: &[String]) {
         }
     }
     println!(
-        "Deaths by Col [0..11]: {:?} | Reasons: {:?}",
-        col_deaths, reason_counts
+        "Deaths by Col [0..{}]: {:?} | Reasons: {:?}",
+        col_deaths.len() - 1, col_deaths, reason_counts
     );
     let mut sorted_enc: Vec<(String, usize)> = enc_deaths.into_iter().collect();
     sorted_enc.sort_by(|a, b| b.1.cmp(&a.1));

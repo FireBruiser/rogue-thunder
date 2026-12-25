@@ -20,7 +20,7 @@
 use bevy::prelude::*;
 
 use crate::ai::{
-    AiAction, AiPolicyParams, FighterAi, NameplateFont, PlannedMove, TargetSnapshot,
+    AiAction, AiPolicyParams, FighterAi, NameplateFont, TargetSnapshot,
     solve_curved_ballistic_lead, step_fighter_ai,
 };
 use crate::aircraft::{Aircraft, PlayerControlled};
@@ -94,10 +94,8 @@ pub struct LeadSolution {
 /// Relative Boyd energy & 3D BFM geometry snapshot used by the tactical prompts.
 #[derive(Clone, Debug)]
 pub struct TacticalSituation {
-    pub target_callsign: String,
     pub target_plane: String,
     pub action: AiAction,
-    pub planned: Option<PlannedMove>,
     pub range_m: f32,
     pub closure_mps: f32,
     pub alt_diff_m: f32,
@@ -375,12 +373,12 @@ fn spawn_assist_ui(mut commands: Commands) {
             // Main Bold Maneuver Callout Card (slanted/framed Horizon aesthetic)
             wrap.spawn((
                 Node {
-                    min_width: px(360.0),
+                    min_width: px(280.0),
                     max_width: px(620.0),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
                     row_gap: px(3),
-                    padding: UiRect::axes(px(24), px(9)),
+                    padding: UiRect::axes(px(16), px(5)),
                     border: UiRect {
                         left: px(5.0),
                         right: px(5.0),
@@ -397,7 +395,7 @@ fn spawn_assist_ui(mut commands: Commands) {
                 card.spawn((
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Px(26.0),
+                        font_size: FontSize::Px(19.0),
                         ..default()
                     },
                     TextLayout::justify(Justify::Center),
@@ -597,6 +595,7 @@ fn select_priority_target<'a>(
     player_pos: Vec3,
     player_fwd: Vec3,
     locked_entity: Option<Entity>,
+    priority: Option<Entity>,
     bots: &'a [(Entity, &'a Transform, &'a Aircraft, &'a DamageModel, &'a FighterAi)],
 ) -> Option<(Entity, &'a Transform, &'a Aircraft, &'a DamageModel, &'a FighterAi)> {
     bots.iter()
@@ -610,7 +609,7 @@ fn select_priority_target<'a>(
                 let b_fwd = tf.rotation * Vec3::NEG_Z;
                 let aiming_at_us = b_fwd.angle_between(-dir);
                 let behind_us = player_fwd.dot(dir) < -0.20;
-                let mut s = dist;
+                let mut s = if priority == Some(ent) { dist * 0.55 } else { dist };
                 if locked_entity == Some(ent) {
                     s *= 0.70;
                 }
@@ -635,6 +634,7 @@ fn select_priority_target<'a>(
 /// - Also detects Forza Horizon-style combat stunt milestones & combo chains!
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn step_player_assist(
+    state: Option<Res<crate::p0_probe::P0State>>,
     time: Res<Time>,
     ground: Option<Res<Ground>>,
     feedback: Option<Res<CombatFeedback>>,
@@ -670,6 +670,7 @@ fn step_player_assist(
     if assist.mode == PilotAssistMode::Off || ui_blocked {
         assist.lead = None;
         assist.situation = None;
+        assist.target_entity = None;
         if let Ok((_, _, mut p_ac, _)) = player_q.single_mut() {
             if !assist.is_autopilot() {
                 p_ac.trigger = false;
@@ -708,8 +709,11 @@ fn step_player_assist(
     let player_pos = player_tf.translation;
     let player_fwd = player_tf.rotation * Vec3::NEG_Z;
 
-    let Some((target_e, target_tf, target_ac, _target_dmg, target_ai)) =
-        select_priority_target(player_pos, player_fwd, assist.target_entity, &bot_list)
+    let priority = run.as_ref()
+        .filter(|r| r.active && r.objective == crate::roguelike::Objective::Intercept)
+        .and_then(|_| state.as_ref()?.bot_entity);
+    let Some((target_e, target_tf, target_ac, _target_dmg, _target_ai)) =
+        select_priority_target(player_pos, player_fwd, assist.target_entity, priority, &bot_list)
     else {
         assist.target_entity = None;
         assist.lead = None;
@@ -786,6 +790,13 @@ fn step_player_assist(
         return;
     };
     brain.downed = false;
+    brain.order = run.as_deref().filter(|r| r.active).map_or(
+        crate::ai::FlightOrder::Engage,
+        |r| crate::ai::FlightOrder::for_player(
+            r.objective,
+            bot_list.iter().any(|(_, _, _, _, ai)| ai.downed),
+        ),
+    );
 
     if assist.mode == PilotAssistMode::Autopilot {
         assist.was_autopilot = true;
@@ -848,7 +859,10 @@ fn step_player_assist(
     );
     let aim_world = player_pos + lead_dir * range_m;
     let lead_err_deg = player_fwd.angle_between(lead_dir).to_degrees();
-    let in_fire_window = range_m <= brain.params.gun_fire_range
+    let in_fire_window = !brain.current.is_defensive()
+        && !matches!(brain.current, AiAction::TerrainPullUp | AiAction::Disengage)
+        && !incoming_fire
+        && range_m <= brain.params.gun_fire_range
         && range_m >= 65.0
         && lead_err_deg <= 6.2
         && !player_ac.gun_overheated;
@@ -857,7 +871,9 @@ fn step_player_assist(
     // Keeps the locked enemy aircraft framed right in center view throughout
     // high-G turns, loops, High Yo-Yos, Barrel Rolls, and Scissors!
     if assist.mode == PilotAssistMode::Autopilot && !free_look.active {
-        let track_raw = if range_m < 1400.0 {
+        let track_raw = if brain.current == AiAction::Disengage {
+            player_fwd
+        } else if range_m < 1400.0 {
             (dir_to_target * 0.86 + lead_dir * 0.14).normalize_or_zero()
         } else {
             dir_to_target
@@ -928,9 +944,9 @@ fn step_player_assist(
         assist.trigger_stunt("★ 极限规避 · 成功甩脱火力！", "* EVASION BONUS! *", ACCENT_CYAN);
     } else if !assist.was_on_six && on_six_now {
         assist.trigger_stunt("★ 咬尾锁定 · 占据六点杀伤区！", "* SIX O'CLOCK LOCK! *", ACCENT_GREEN);
-    } else if !assist.was_energy_adv && energy_adv_now {
+    } else if assist.last_action.is_some() && !assist.was_energy_adv && energy_adv_now {
         assist.trigger_stunt("★ 能量反超 · 夺取制高优势！", "* ENERGY SUPERIORITY! *", ACCENT_CYAN);
-    } else if assist.last_action != Some(brain.current) {
+    } else if assist.last_action.is_some() && assist.last_action != Some(brain.current) {
         match brain.current {
             AiAction::BarrelRoll => {
                 assist.trigger_stunt("★ 特技机动 · 桶滚诱超启动！", "* STUNT: BARREL ROLL TRAP! *", ACCENT_ORANGE);
@@ -956,17 +972,15 @@ fn step_player_assist(
     assist.was_energy_adv = energy_adv_now;
     assist.was_under_fire = under_fire_now;
 
-    assist.lead = Some(LeadSolution {
+    assist.lead = (brain.current != AiAction::Disengage).then_some(LeadSolution {
         enemy_world: target_snap.pos,
         aim_world,
         range_m,
         in_fire_window,
     });
     assist.situation = Some(TacticalSituation {
-        target_callsign: target_ai.callsign.clone(),
         target_plane: target_ac.spec.name.clone(),
         action: brain.current,
-        planned: brain.planned,
         range_m,
         closure_mps,
         alt_diff_m: player_pos.y - target_snap.pos.y,
@@ -1157,6 +1171,7 @@ pub fn maneuver_coach(action: AiAction, cjk: bool) -> (&'static str, &'static st
             AiAction::HighYoYo => ("高悠悠切弯", "拉高卸速抢内圈，勿平盘硬拉"),
             AiAction::LowYoYo => ("低悠悠增速", "轻压机头补速，再拉起切弯逼近"),
             AiAction::ZoomClimb => ("拉起抢高", "借高速斜爬脱离，重掌高度优势"),
+            AiAction::Disengage => ("突围返航", "改平加速，拉开到 1.2 公里即可返航"),
             AiAction::Extend => ("脱离回能", "改平加力加速拉距，别低速缠斗"),
             AiAction::LeadTurnMerge => ("迎头抢弯", "侧偏避撞，错身瞬间抢先回转"),
             AiAction::HeadonBreakLeft => ("左偏急避", "迎头防撞！立刻向左拉杆脱离"),
@@ -1177,6 +1192,7 @@ pub fn maneuver_coach(action: AiAction, cjk: bool) -> (&'static str, &'static st
             AiAction::HighYoYo => ("High Yo-Yo", "Pull up & inside without bleeding speed"),
             AiAction::LowYoYo => ("Low Yo-Yo", "Dip nose to rebuild corner speed, pull up"),
             AiAction::ZoomClimb => ("Zoom Climb", "Convert speed back into altitude"),
+            AiAction::Disengage => ("Break away", "Level out and open the gap to 1.2 km"),
             AiAction::Extend => ("Extend & Rebuild", "Unload wings + WEP to regain energy"),
             AiAction::LeadTurnMerge => ("Lead-Turn Merge", "Offset head-on & turn across tail"),
             AiAction::HeadonBreakLeft => ("Break Left", "Head-on collision avoidance!"),
@@ -1448,19 +1464,12 @@ fn update_horizon_and_coach_ui(
         } else {
             "> MOVE: "
         };
-        **t = format!("{prefix}【{act_name}】");
+        **t = format!("{prefix}{act_name}");
         *col = TextColor(banner_col);
     }
     if let Ok((mut t, mut tf)) = ui.horizon_sub.single_mut() {
         set_font(&mut tf);
-        let next_str = sit
-            .planned
-            .map(|pl| {
-                let nl = if cjk { pl.action.label_zh() } else { pl.action.label_ascii() };
-                format!("   → 下步预告: {nl} ({:.1}s)", pl.execute_in.max(0.0))
-            })
-            .unwrap_or_default();
-        **t = format!("{act_tip}{next_str}");
+        **t = act_tip.to_owned();
     }
 
     // Dynamic Horizon Stunt / Event Chain Popup Pill
@@ -1497,9 +1506,11 @@ fn update_horizon_and_coach_ui(
     };
 
     let posture_lbl = if sit.incoming_fire {
-        if cjk { "★来袭火力!" } else { "! UNDER FIRE !" }
+        if cjk { "来袭火力" } else { "! UNDER FIRE !" }
     } else if sit.enemy_aim_at_us_deg < 32.0 && sit.off_nose_deg > 95.0 && sit.range_m < 1100.0 {
         if cjk { "六点受威胁!" } else { "SIX THREAT!" }
+    } else if sit.action == AiAction::Disengage {
+        if cjk { "正在突围" } else { "EXITING" }
     } else if sit.aspect_deg < 48.0 && sit.off_nose_deg < 45.0 {
         if cjk { "咬尾压制" } else { "ON SIX" }
     } else if sit.aspect_deg > 135.0 && sit.off_nose_deg < 40.0 {
@@ -1526,7 +1537,7 @@ fn update_horizon_and_coach_ui(
         set_font(&mut tf);
         **t = if cjk {
             format!(
-                "[Tab] {}  |  {} (高{:+.0}m · 速{:+.0}km/h)  |  {}",
+                "[Tab] {}  |  {}  高{:+.0}m  速{:+.0}km/h  |  {}",
                 assist.mode.short_tag(true),
                 energy_lbl,
                 sit.alt_diff_m,
@@ -1557,16 +1568,13 @@ fn update_horizon_and_coach_ui(
         *bar_bg = BackgroundColor(energy_col);
     }
 
-    let closure_txt = if sit.closure_mps >= 0.0 {
-        if cjk {
-            format!("逼近+{:.0}m/s", sit.closure_mps)
-        } else {
-            format!("+{:.0}m/s", sit.closure_mps)
-        }
-    } else if cjk {
-        format!("拉远{:.0}m/s", sit.closure_mps)
-    } else {
-        format!("{:.0}m/s", sit.closure_mps)
+    let closure_txt = match (sit.closure_mps, cjk) {
+        (v, true) if v >= 1. => format!("靠近 {:.0}m/s", v),
+        (v, true) if v <= -1. => format!("拉开 {:.0}m/s", -v),
+        (v, false) if v >= 1. => format!("closing {:.0}m/s", v),
+        (v, false) if v <= -1. => format!("opening {:.0}m/s", -v),
+        (_, true) => "间距稳定".into(),
+        _ => "steady".into(),
     };
 
     let (alert_txt, alert_col) = if sit.agl_m < 290.0 {
@@ -1574,6 +1582,22 @@ fn update_horizon_and_coach_ui(
             if cjk { "警戒: 高度过低，立刻拉起！".into() } else { "LOW ALT - PULL UP!".into() },
             ACCENT_RED,
         )
+    } else if matches!(sit.action, AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight) {
+        (if cjk { "先避撞，停止对头射击".into() } else { "Break away to avoid collision".into() }, ACCENT_ORANGE)
+    } else if sit.incoming_fire {
+        (
+            if cjk { "避开弹线，先保住速度".into() } else { "Evade fire and keep speed".into() },
+            ACCENT_RED,
+        )
+    } else if sit.action == AiAction::Disengage {
+        let remaining = (crate::roguelike::Objective::EXIT_DISTANCE - sit.range_m).max(0.);
+        if sit.enemy_aim_at_us_deg < 32. && sit.range_m < 600. {
+            (if cjk { "追兵瞄准，侧滚规避！".into() } else { "Threat behind - break!".into() }, ACCENT_RED)
+        } else if sit.closure_mps > 1. {
+            (if cjk { "追兵逼近，保持加力".into() } else { "Losing ground - use WEP".into() }, ACCENT_ORANGE)
+        } else {
+            (if cjk { format!("再拉开 {remaining:.0} 米即可返航") } else { format!("{remaining:.0} m left to safety") }, ACCENT_CYAN)
+        }
     } else if sit.gun_overheated {
         (
             if cjk { "枪管过热卡壳，松扳机冷却".into() } else { "GUN JAMMED - COOLING".into() },
@@ -1622,8 +1646,7 @@ fn update_horizon_and_coach_ui(
     if let Ok((mut t, mut tf, mut col)) = ui.detail_q.single_mut() {
         set_font(&mut tf);
         **t = format!(
-            "{}  {:.0}m ({closure_txt})  |  {alert_txt}",
-            sit.target_callsign, sit.range_m
+            "{:.0}m ({closure_txt})  |  {alert_txt}", sit.range_m
         );
         *col = TextColor(alert_col);
     }
@@ -1651,6 +1674,7 @@ mod tests {
             AiAction::LowYoYo,
             AiAction::ZoomClimb,
             AiAction::Extend,
+            AiAction::Disengage,
             AiAction::LeadTurnMerge,
             AiAction::HeadonBreakLeft,
             AiAction::HeadonBreakRight,
