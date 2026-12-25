@@ -93,9 +93,15 @@ enum UiAction {
     ShopLeave,
     // Death Replay & Debrief
     ReplayNextAngle,
-    RestartCampaign,
-    QuickRestart,
-    ReturnHangar,
+    Restart(RestartMode),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum RestartMode {
+    Quick,
+    Plan,
+    SameMap,
+    Hangar,
 }
 
 #[derive(Component, Clone, Copy)]
@@ -295,6 +301,19 @@ fn starter_for_run(run: &RoguelikeRun) -> String {
         .to_string()
 }
 
+impl RestartMode {
+    fn start(self, run: &mut RoguelikeRun, replay: &mut DeathReplayState) {
+        let starter = starter_for_run(run);
+        replay.reset_for_new_combat();
+        match self {
+            Self::Quick => run.quick_sortie(starter, fresh_seed()),
+            Self::Plan => run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent),
+            Self::SameMap => run.start_fresh_run(starter, run.seed, RunPhase::OpeningEvent),
+            Self::Hangar => run.start_fresh_run(starter, fresh_seed(), RunPhase::Hangar),
+        }
+    }
+}
+
 impl OverlayState {
     // A briefing is still a preview. Once a stop resolves an event, opens a
     // shop or launches combat, there is no route snapshot to roll back to.
@@ -380,11 +399,7 @@ fn handle_ui_buttons(
             UiAction::MapLaunchSelected => tech_tree.inspect_stop(&mut run),
             UiAction::BriefingBack => tech_tree.back_to_map(&mut run),
             UiAction::MapReturnHangar => tech_tree.confirm = Some(ConfirmAction::Abandon),
-            UiAction::ReturnHangar => {
-                let starter = starter_for_run(&run);
-                replay.reset_for_new_combat();
-                run.start_fresh_run(starter, fresh_seed(), RunPhase::Hangar);
-            }
+            UiAction::Restart(mode) => mode.start(&mut run, &mut replay),
             UiAction::BriefingSelectSquadron(idx) => run.select_squadron_idx(idx),
             UiAction::Approach(i) => ops::choose_approach(&mut run, i),
             UiAction::BriefingLaunch => {
@@ -417,16 +432,6 @@ fn handle_ui_buttons(
             }
             UiAction::ShopLeave => run.leave_black_market(),
             UiAction::ReplayNextAngle => replay.next_angle(),
-            UiAction::QuickRestart => {
-                let starter = starter_for_run(&run);
-                replay.reset_for_new_combat();
-                run.quick_sortie(starter, fresh_seed());
-            }
-            UiAction::RestartCampaign => {
-                let starter = starter_for_run(&run);
-                replay.reset_for_new_combat();
-                run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent);
-            }
         }
         break;
     }
@@ -642,35 +647,22 @@ fn handle_ui_keyboard(
                 run.leave_black_market();
             }
         }
-        RunPhase::DeathReplay => {
-            if replay.can_interrupt() {
-                if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::KeyR) {
-                    let starter = starter_for_run(&run);
-                    replay.reset_for_new_combat();
-                    if keys.just_pressed(KeyCode::KeyR) {
-                        run.quick_sortie(starter, fresh_seed());
-                    } else {
-                        run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent);
-                    }
-                } else if keys.just_pressed(KeyCode::Space) {
-                    replay.next_angle();
-                } else if keys.just_pressed(KeyCode::Escape) {
-                    let starter = starter_for_run(&run);
-                    replay.reset_for_new_combat();
-                    run.start_fresh_run(starter, fresh_seed(), RunPhase::Hangar);
-                }
-            }
-        }
-        RunPhase::RunVictory | RunPhase::RunDefeat => {
-            if keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::KeyR) {
-                let starter = starter_for_run(&run);
-                replay.reset_for_new_combat();
-                run.start_fresh_run(starter, fresh_seed(), RunPhase::OpeningEvent);
+        RunPhase::DeathReplay | RunPhase::RunVictory | RunPhase::RunDefeat => {
+            let in_replay = run.phase == RunPhase::DeathReplay;
+            if in_replay && !replay.can_interrupt() { return; }
+            let mode = if keys.just_pressed(KeyCode::KeyR) {
+                RestartMode::Quick
+            } else if keys.just_pressed(KeyCode::KeyF) {
+                RestartMode::SameMap
+            } else if keys.just_pressed(KeyCode::Enter) {
+                RestartMode::Plan
             } else if keys.just_pressed(KeyCode::Escape) {
-                let starter = starter_for_run(&run);
-                replay.reset_for_new_combat();
-                run.start_fresh_run(starter, fresh_seed(), RunPhase::Hangar);
-            }
+                RestartMode::Hangar
+            } else {
+                if in_replay && keys.just_pressed(KeyCode::Space) { replay.next_angle(); }
+                return;
+            };
+            mode.start(&mut run, &mut replay);
         }
         RunPhase::InCombat => {}
     }
@@ -2248,6 +2240,23 @@ fn build_black_market_screen(
 // 7. CINEMATIC DEATH REPLAY OVERLAY (2s Killer Cam -> Interruptible God's-Eye Loop!)
 // ============================================================================
 
+fn restart_buttons(bar: &mut ChildSpawnerCommands, font: &FontSource, cjk: bool, replay: bool) {
+    use RestartMode::*;
+    for (mode, zh, en) in [
+        (Quick, "快速再战 (R)", "Quick start (R)"),
+        (SameMap, "同图重试 (F)", "Same map (F)"),
+        (Plan, "新战役 (Enter)", "New run (Enter)"),
+        (Hangar, "机库 (Esc)", "Hangar (Esc)"),
+    ] {
+        let style = if matches!(mode, Quick) { BtnStyle::Primary } else { BtnStyle::Secondary };
+        ops::button(bar, font, UiAction::Restart(mode), style, if cjk { zh } else { en });
+    }
+    if replay {
+        ops::button(bar, font, UiAction::ReplayNextAngle, BtnStyle::Secondary,
+            if cjk { "重看换机位 (Space)" } else { "New angle (Space)" });
+    }
+}
+
 fn build_death_replay_overlay(
     commands: &mut Commands,
     _run: &RoguelikeRun,
@@ -2323,78 +2332,7 @@ fn build_death_replay_overlay(
                     BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.88)),
                     BorderColor::all(ACCENT_GOLD),
                 ))
-                .with_children(|bar| {
-                    bar.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(px(26), px(10)),
-                            border: UiRect::all(px(2)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_PRIMARY_BG),
-                        BorderColor::all(ACCENT_GOLD),
-                        UiAction::QuickRestart,
-                        BtnStyle::Primary,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(if cjk {
-                                "快速再战  (R)"
-                            } else {
-                                "Quick restart (R)"
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(16.0), ..default() },
-                            TextColor(BTN_PRIMARY_TEXT),
-                        ));
-                    });
-
-                    ops::button(bar, font, UiAction::RestartCampaign, BtnStyle::Secondary,
-                        if cjk { "自选战役  (Enter)" } else { "Plan campaign (Enter)" });
-
-                    bar.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(px(18), px(10)),
-                            border: UiRect::all(px(1.5)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_SECONDARY_BG),
-                        BorderColor::all(ACCENT_CYAN),
-                        UiAction::ReplayNextAngle,
-                        BtnStyle::Secondary,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(if cjk {
-                                "切换随机机位再看一遍 (Space)"
-                            } else {
-                                "New Random Angle (Space)"
-                            }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(14.0), ..default() },
-                            TextColor(ACCENT_CYAN),
-                        ));
-                    });
-
-                    bar.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(px(18), px(10)),
-                            border: UiRect::all(px(1)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_SECONDARY_BG),
-                        BorderColor::all(BORDER_SUBTLE),
-                        UiAction::ReturnHangar,
-                        BtnStyle::Secondary,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(if cjk { "返回阵营机库 (Esc)" } else { "Return to Hangar (Esc)" }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(14.0), ..default() },
-                            TextColor(TEXT_SECONDARY),
-                        ));
-                    });
-                });
+                .with_children(|bar| restart_buttons(bar, font, cjk, true));
             }
         });
 }
@@ -2671,49 +2609,13 @@ fn build_debrief_screen(
 
                 card.spawn(Node {
                     flex_direction: FlexDirection::Row,
-                    column_gap: px(14),
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(8),
+                    row_gap: px(6),
                     ..default()
                 })
-                .with_children(|btns| {
-                    btns.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(px(26), px(10)),
-                            border: UiRect::all(px(2)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_PRIMARY_BG),
-                        BorderColor::all(ACCENT_GOLD),
-                        UiAction::RestartCampaign,
-                        BtnStyle::Primary,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(if cjk { "再战柏林 (Enter / R)" } else { "NEW CAMPAIGN (Enter)" }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(15.5), ..default() },
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-                    btns.spawn((
-                        Button,
-                        Node {
-                            padding: UiRect::axes(px(20), px(10)),
-                            border: UiRect::all(px(1)),
-                            ..default()
-                        },
-                        BackgroundColor(BTN_SECONDARY_BG),
-                        BorderColor::all(BORDER_SUBTLE),
-                        UiAction::ReturnHangar,
-                        BtnStyle::Secondary,
-                    ))
-                    .with_children(|b| {
-                        b.spawn((
-                            Text::new(if cjk { "返回阵营机库 (Esc)" } else { "Return Hangar (Esc)" }),
-                            TextFont { font: font.clone(), font_size: FontSize::Px(14.5), ..default() },
-                            TextColor(TEXT_PRIMARY),
-                        ));
-                    });
-                });
+                .with_children(|bar| restart_buttons(bar, font, cjk, false));
             });
         });
 }
@@ -2721,6 +2623,37 @@ fn build_debrief_screen(
 #[cfg(test)]
 mod campaign_ui_tests {
     use super::*;
+
+    #[test]
+    fn retry_preserves_the_opening_and_first_encounters_but_resets_all_progress() {
+        let mut replay = DeathReplayState::default();
+        for name in STARTER_PLANES {
+            let mut run = RoguelikeRun::new_campaign(true, name.into(), 93, RunPhase::OpeningEvent);
+            let opening = |r: &RoguelikeRun| {
+                r.active_event.as_ref().unwrap().choices.iter()
+                    .map(|c| c.title_ascii.clone()).collect::<Vec<_>>()
+            };
+            let encounters = |r: &RoguelikeRun| r.map.columns[0].iter().map(|&id| {
+                let (objective, encounter) = r.preview_sortie(id).unwrap();
+                (objective, encounter.variant_id, encounter.enemies[0].lateral_m)
+            }).collect::<Vec<_>>();
+            let expected = (opening(&run), encounters(&run), run.gold);
+            run.apply_event_choice(0);
+            run.enter_map_node(1);
+            run.gold += 123;
+            run.kills += 5;
+            run.phase = RunPhase::DeathReplay;
+            replay.stage = ReplayStage::KillerCam;
+            RestartMode::SameMap.start(&mut run, &mut replay);
+            assert_eq!(run.seed, 93);
+            assert_eq!(run.player_plane, name);
+            assert_eq!(run.phase, RunPhase::OpeningEvent);
+            assert_eq!(replay.stage, ReplayStage::Idle);
+            assert_eq!(run.kills, 0);
+            assert!(run.current_node.is_none() && run.seen_variants.is_empty());
+            assert_eq!((opening(&run), encounters(&run), run.gold), expected);
+        }
+    }
 
     #[test]
     fn backing_out_of_a_briefing_restores_route_and_rng_but_never_rerolls_events() {
