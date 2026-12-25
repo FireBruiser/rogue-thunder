@@ -635,11 +635,12 @@ pub enum AiAction {
     RollingScissors,
     SplitS,
     TerrainPullUp,
+    Disengage,
 }
 
 impl AiAction {
-    /// Stable integer index `0..17` for telemetry histograms.
-    pub const COUNT: usize = 17;
+    /// Stable integer index `0..18` for telemetry histograms.
+    pub const COUNT: usize = 18;
 
     pub fn index(self) -> usize {
         match self {
@@ -660,6 +661,7 @@ impl AiAction {
             AiAction::RollingScissors => 14,
             AiAction::SplitS => 15,
             AiAction::TerrainPullUp => 16,
+            AiAction::Disengage => 17,
         }
     }
 
@@ -683,6 +685,7 @@ impl AiAction {
             AiAction::RollingScissors => "ROLLING_SCISSORS",
             AiAction::SplitS => "SPLIT_S",
             AiAction::TerrainPullUp => "TERRAIN_PULL_UP",
+            AiAction::Disengage => "DISENGAGE",
         }
     }
 
@@ -707,6 +710,7 @@ impl AiAction {
             AiAction::RollingScissors => "滚转剪刀",
             AiAction::SplitS => "半滚倒转",
             AiAction::TerrainPullUp => "低空拉起",
+            AiAction::Disengage => "拉开距离",
         }
     }
 
@@ -730,6 +734,7 @@ impl AiAction {
             AiAction::RollingScissors => "Scissors",
             AiAction::SplitS => "Split-S",
             AiAction::TerrainPullUp => "Pull Up",
+            AiAction::Disengage => "Disengage",
         }
     }
 
@@ -748,7 +753,7 @@ impl AiAction {
             | AiAction::SplitS
             | AiAction::HeadonBreakLeft
             | AiAction::HeadonBreakRight => "Defense",
-            AiAction::Extend | AiAction::ZoomClimb => "Energy",
+            AiAction::Extend | AiAction::ZoomClimb | AiAction::Disengage => "Energy",
             AiAction::TerrainPullUp => "Safety",
         }
     }
@@ -804,6 +809,7 @@ impl AiAction {
             AiAction::RollingScissors => 1.75,
             AiAction::SplitS => 1.85,
             AiAction::TerrainPullUp => 1.25,
+            AiAction::Disengage => 6.0,
         }
     }
 }
@@ -818,10 +824,43 @@ pub struct PlannedMove {
     pub side: i8,
 }
 
+/// Only campaign encounters supply orders. Free flight, training and the P0
+/// probe keep their normal dogfight behaviour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum FlightOrder {
+    #[default]
+    Engage,
+    BreakAway,
+    Regroup(crate::roguelike::EnemyRank),
+}
+
+impl FlightOrder {
+    pub(crate) fn for_player(goal: crate::roguelike::Objective, has_kill: bool) -> Self {
+        if goal == crate::roguelike::Objective::Breakaway && has_kill {
+            Self::BreakAway
+        } else {
+            Self::Engage
+        }
+    }
+
+    fn regroup_delay(self) -> f32 {
+        use crate::roguelike::EnemyRank;
+        match self {
+            Self::Regroup(EnemyRank::Regular) => 34.,
+            Self::Regroup(EnemyRank::MiniBoss) => 25.,
+            Self::Regroup(EnemyRank::BigBoss) => 45.,
+            _ => f32::INFINITY,
+        }
+    }
+}
+
 /// Complete tactical brain & observable intent state for one AI fighter.
 #[derive(Component, Clone, Debug)]
 pub struct FighterAi {
     pub callsign: String,
+    pub(crate) order: FlightOrder,
+    close_turn_secs: f32,
+    opponent_integrity: Option<f32>,
     pub params: AiPolicyParams,
     pub current: AiAction,
     pub state_time: f32,
@@ -859,6 +898,15 @@ pub struct FighterAi {
 }
 
 impl FighterAi {
+    /// Brief bursts that miss are still a stalemate. Only reset on real damage.
+    pub(crate) fn observe_target(&mut self, integrity: f32) {
+        let previous = *self.opponent_integrity.get_or_insert(integrity);
+        if (integrity - previous).abs() > 0.005 {
+            self.close_turn_secs = 0.;
+            self.opponent_integrity = Some(integrity);
+        }
+    }
+
     pub fn new(callsign: impl Into<String>, seed: u64, log_p0: bool) -> Self {
         let name = callsign.into();
         let params = AiPolicyParams::for_plane(&name);
@@ -873,6 +921,9 @@ impl FighterAi {
     ) -> Self {
         Self {
             callsign: callsign.into(),
+            order: FlightOrder::Engage,
+            close_turn_secs: 0.,
+            opponent_integrity: None,
             params,
             current: AiAction::Pursuit,
             state_time: 0.0,
@@ -1429,6 +1480,26 @@ fn compute_maneuver_guidance(
             ((away_horiz + Vec3::Y * climb).normalize_or_zero(), None)
         }
 
+        AiAction::Disengage => {
+            // Exit along the tangent rather than steering toward the pursuer.
+            // Keep the outbound heading fixed until the pass or escape is over.
+            let heading = Vec3::new(ai.anchor_dir.x, 0., ai.anchor_dir.z)
+                .try_normalize().unwrap_or(horiz_fwd);
+            let cover = matches!(ai.order, FlightOrder::Regroup(
+                crate::roguelike::EnemyRank::MiniBoss | crate::roguelike::EnemyRank::BigBoss));
+            let slope = if cover && ias > p.corner_ias * 0.86 { 0.32 }
+                else if agl < 480. { 0.18 }
+                else if agl > 900. && ias < p.corner_ias * 1.4 { -0.15 }
+                else { 0.02 };
+            // Dodge distant bursts without turning back into a slower pursuer.
+            let jink = if ai.order == FlightOrder::BreakAway && ai.under_fire_timer > 0. {
+                heading.cross(Vec3::Y) * (s * 0.24)
+            } else {
+                Vec3::ZERO
+            };
+            ((heading + jink + Vec3::Y * slope).normalize_or_zero(), None)
+        }
+
         AiAction::Extend => {
             // Textbook Boyd E-M Unload & Accelerate: keep wings unloaded
             // (`max_aoa_frac = 0.45`) on a curving 55-deg lateral offset so we
@@ -1601,6 +1672,7 @@ pub(crate) fn step_fighter_ai(
     let integrity = damage.overall_integrity();
     if integrity < ai.last_integrity - 0.005 {
         ai.under_fire_timer = 2.6;
+        ai.close_turn_secs = 0.;
     }
     ai.last_integrity = integrity;
     if incoming_fire {
@@ -1768,9 +1840,38 @@ pub(crate) fn step_fighter_ai(
         ai.execute_now(act, s, ai_fwd, range, off_nose);
     }
 
+    // In a prolonged close engagement, separate for a new pass. This
+    // creates a telegraphed opening without a despawn, bonus kill or timeout.
+    let exiting = ai.order == FlightOrder::BreakAway;
+    // Flight members break at different times, so a wingman can cover a
+    // climbing ace instead of both chasing the same turn indefinitely.
+    let regroup_after = ai.order.regroup_delay();
+    let in_circle = regroup_after.is_finite() && range < 1050.;
+    ai.close_turn_secs = if in_circle && ai.current != AiAction::Disengage {
+        ai.close_turn_secs + dt
+    } else {
+        (ai.close_turn_secs - 1.5 * dt).max(0.)
+    };
+    let urgent = terrain_urgent || terrain_caution || headon_collision_imminent
+        || matches!(ai.current, AiAction::TerrainPullUp | AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight)
+        || ai.planned.is_some_and(|pl| pl.action == AiAction::TerrainPullUp);
+
+    if ai.current != AiAction::Disengage && !urgent && !under_threat && !incoming_fire
+        && !ai.planned.is_some_and(|pl| pl.action == AiAction::Disengage)
+    {
+        if exiting && off_nose > 82_f32.to_radians() && (target_aim_at_us > 20_f32.to_radians() || closing_speed < -20.) {
+            ai.execute_now(AiAction::Disengage, cur_side, ai_fwd, range, off_nose);
+        } else if ai.close_turn_secs > regroup_after && off_nose > 14_f32.to_radians() && !headon_geometry {
+            ai.queue_plan(AiAction::Disengage, lead_s, cur_side, now, range, off_nose);
+            ai.close_turn_secs = 0.;
+        }
+    }
+
     // --- 6. Advance & Validate Active PlannedMove (Cancel/Replan if stale) ---
     if let Some(mut plan) = ai.planned {
         let invalidated_reason = match plan.action {
+            AiAction::Disengage if under_threat || incoming_fire => Some("UNDER_FIRE_DEFENSIVE_REPLAN"),
+            AiAction::Disengage if (lead_err < 6_f32.to_radians() && range < p.gun_fire_range) || headon_geometry || range > 1250. => Some("PASS_CHANGED"),
             AiAction::GunAttack
                 if range > p.gun_enter_range + 220.0 || off_nose > 52.0_f32.to_radians() =>
             {
@@ -1828,8 +1929,20 @@ pub(crate) fn step_fighter_ai(
     if ai.planned.is_none() {
         let committed_done = ai.state_time >= ai.min_commit;
 
-        // 7a. Exit TerrainPullUp once safely climbing.
-        if ai.current == AiAction::TerrainPullUp {
+        if ai.current == AiAction::Disengage {
+            let pass_done = if exiting {
+                // A slower pursuer may take more than 20 s to shake off.
+                // Reassess only if the gap stops growing.
+                ai.state_time > 20. && closing_speed > -4.
+            } else {
+                committed_done || range > 1150.
+            };
+            let pulling_clear = exiting && range > 600. && closing_speed < -4.;
+            if pass_done || (under_threat && !pulling_clear && ai.state_time > 1.5) {
+                ai.queue_plan(AiAction::Pursuit, lead_s, cur_side, now, range, off_nose);
+            }
+        } else if ai.current == AiAction::TerrainPullUp {
+            // 7a. Exit TerrainPullUp once safely climbing.
             if agl > 290.0 && ai_vel.y > 8.0 && committed_done {
                 ai.queue_plan(AiAction::Pursuit, lead_s, cur_side, now, range, off_nose);
             }
@@ -2023,7 +2136,7 @@ pub(crate) fn step_fighter_ai(
     //   the fighter holds Corner Velocity (`Ps >= 0`) instead of bleeding all
     //   energy into max-AoA induced drag!
     let max_aoa_frac = match ai.current {
-        AiAction::Extend => 0.45, // Truly unloaded low-drag WEP acceleration!
+        AiAction::Extend | AiAction::Disengage => 0.45, // Truly unloaded low-drag WEP acceleration!
         AiAction::GunAttack
         | AiAction::DiveAttack
         | AiAction::BreakTurnLeft
@@ -2098,7 +2211,7 @@ pub(crate) fn step_fighter_ai(
 fn fighter_ai_step(
     time: Res<Time>,
     ground: Option<Res<Ground>>,
-    player_q: Query<(Entity, &Transform, &Aircraft), (With<PlayerControlled>, Without<AiControlled>)>,
+    player_q: Query<(Entity, &Transform, &Aircraft, Option<&DamageModel>), (With<PlayerControlled>, Without<AiControlled>)>,
     projectiles: Query<(&Transform, &Projectile)>,
     mut bots: Query<
         (&Transform, &mut Aircraft, &DamageModel, &mut FighterAi),
@@ -2109,7 +2222,7 @@ fn fighter_ai_step(
     if dt <= 0.0 {
         return;
     }
-    let Ok((player_entity, player_tf, player_ac)) = player_q.single() else {
+    let Ok((player_entity, player_tf, player_ac, player_damage)) = player_q.single() else {
         return;
     };
     let target = TargetSnapshot {
@@ -2136,6 +2249,9 @@ fn fighter_ai_step(
             }
         }
 
+        if let Some(damage) = player_damage {
+            ai.observe_target(damage.overall_integrity());
+        }
         step_fighter_ai(
             &mut ai,
             tf,
@@ -2500,6 +2616,104 @@ mod tests {
                 .find(|c| c.name == "P-40E Warhawk")
                 .unwrap(),
         )
+    }
+
+    fn step_abeam(brain: &mut FighterAi, agl: f32, incoming: bool) -> bool {
+        let mut ac = Aircraft::new(p40e_spec());
+        ac.velocity = Vec3::NEG_Z * 100.;
+        ac.ias = 100.;
+        let target = TargetSnapshot {
+            pos: Vec3::new(450., 1200., 0.),
+            vel: ac.velocity,
+            fwd: Vec3::NEG_Z,
+        };
+        step_fighter_ai(
+            brain, &Transform::from_xyz(0., 1200., 0.), &mut ac, &DamageModel::new(100.),
+            target, incoming, agl, 0., 0.02,
+        );
+        ac.trigger
+    }
+
+    #[test]
+    fn escape_needs_a_breakaway_kill_and_yields_to_safety() {
+        use crate::roguelike::Objective;
+        for (goal, kill, should_exit) in [
+            (Objective::Breakaway, false, false),
+            (Objective::Breakaway, true, true),
+            (Objective::Sweep, true, false),
+            (Objective::Intercept, true, false),
+        ] {
+            let mut brain = FighterAi::new("Test", 42, false);
+            brain.order = FlightOrder::for_player(goal, kill);
+            assert!(!step_abeam(&mut brain, 1200., false));
+            assert_eq!(brain.current == AiAction::Disengage, should_exit);
+            step_abeam(&mut brain, 90., false);
+            assert_eq!(brain.current, AiAction::TerrainPullUp);
+        }
+    }
+
+    #[test]
+    fn copilot_keeps_opening_the_gap_under_distant_fire() {
+        let mut brain = FighterAi::new("Test", 42, false);
+        brain.order = FlightOrder::BreakAway;
+        step_abeam(&mut brain, 1200., false);
+        brain.state_time = 21.;
+        let mut ac = Aircraft::new(p40e_spec());
+        ac.velocity = Vec3::NEG_Z * 100.;
+        ac.ias = 100.;
+        let target = TargetSnapshot {
+            pos: Vec3::new(0., 1200., 900.),
+            vel: Vec3::NEG_Z * 80.,
+            fwd: Vec3::NEG_Z,
+        };
+        step_fighter_ai(
+            &mut brain, &Transform::from_xyz(0., 1200., 0.), &mut ac,
+            &DamageModel::new(100.), target, true, 1200., 21., 0.02,
+        );
+        assert_eq!(brain.current, AiAction::Disengage);
+        assert!(brain.planned.is_none());
+        assert!(!ac.trigger);
+    }
+
+    #[test]
+    fn regroup_is_staggered_announced_and_interruptible() {
+        use crate::roguelike::EnemyRank;
+        let mut ace = FighterAi::new("Ace", 42, false);
+        ace.order = FlightOrder::Regroup(EnemyRank::MiniBoss);
+        ace.close_turn_secs = ace.order.regroup_delay() + 0.1;
+        let mut escort = ace.clone();
+        escort.order = FlightOrder::Regroup(EnemyRank::Regular);
+        step_abeam(&mut escort, 1200., false);
+        assert_ne!(escort.planned.map(|p| p.action), Some(AiAction::Disengage));
+
+        step_abeam(&mut ace, 1200., false);
+        let plan = ace.planned.unwrap();
+        assert_eq!(plan.action, AiAction::Disengage);
+        assert!(plan.execute_in > 0.);
+        let mut under_fire = ace.clone();
+        step_abeam(&mut under_fire, 1200., true);
+        assert!(under_fire.planned.unwrap().action.is_defensive());
+
+        for _ in 0..100 {
+            step_abeam(&mut ace, 1200., false);
+            if ace.current == AiAction::Disengage { break; }
+        }
+        assert_eq!(ace.current, AiAction::Disengage);
+        ace.state_time = ace.min_commit;
+        step_abeam(&mut ace, 1200., false);
+        assert_eq!(ace.planned.unwrap().action, AiAction::Pursuit);
+    }
+
+    #[test]
+    fn successful_attacks_restart_the_regroup_timer() {
+        let mut brain = FighterAi::new("Ace", 42, false);
+        brain.order = FlightOrder::Regroup(crate::roguelike::EnemyRank::MiniBoss);
+        brain.observe_target(1.);
+        brain.close_turn_secs = brain.order.regroup_delay();
+        brain.observe_target(0.95);
+        step_abeam(&mut brain, 1200., false);
+        assert!(brain.close_turn_secs < 0.1);
+        assert_ne!(brain.planned.map(|p| p.action), Some(AiAction::Disengage));
     }
 
     #[test]

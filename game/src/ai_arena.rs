@@ -890,6 +890,7 @@ fn print_maneuver_breakdown(label: &str, s: &SuiteStats) {
         AiAction::LowYoYo,
         AiAction::ZoomClimb,
         AiAction::Extend,
+        AiAction::Disengage,
         AiAction::LeadTurnMerge,
         AiAction::HeadonBreakLeft,
         AiAction::HeadonBreakRight,
@@ -1398,7 +1399,7 @@ pub fn run_cli_training() {
 }
 
 // ============================================================================
-// Headless Full 12-Col 3-Act Roguelike Autopilot Campaign Simulator (`--sim-campaign`)
+// Headless Full 11-Stop 3-Act Roguelike Autopilot Campaign Simulator (`--sim-campaign`)
 // ============================================================================
 
 struct CampaignRunResult {
@@ -1499,6 +1500,7 @@ fn simulate_roguelike_room(
             &slot.callsign_ascii,
         );
         ef.dmg = DamageModel::new(e_spec.max_health);
+        ef.ai.order = crate::ai::FlightOrder::Regroup(slot.rank);
         enemies.push(ef);
     }
 
@@ -1637,6 +1639,10 @@ fn simulate_roguelike_room(
         let p_incoming = bullets.iter().any(|b| {
             b.owner != 0 && b.pos.distance_squared(p_pos_cur) < 20.0 * 20.0
         });
+        player.ai.order = crate::ai::FlightOrder::for_player(
+            run.objective,
+            enemies.iter().any(|e| e.is_roguelike_enemy_dead() || e.ai.downed),
+        );
         let p_snap = player.target_snapshot();
         let tgt_snap = enemies[tgt_i].target_snapshot();
 
@@ -1651,21 +1657,9 @@ fn simulate_roguelike_room(
             t,
             SIM_DT,
         );
-        let cooling = player.ac.gun_cooling_mult.max(0.5);
-        if player.ac.gun_overheated || player.ac.gun_heat > 0.86 {
-            player.ac.trigger = false;
-        }
-        if player.ac.trigger && !player.ac.gun_overheated {
-            player.ac.gun_heat = (player.ac.gun_heat + (0.18 / cooling) * SIM_DT).min(1.0);
-            if player.ac.gun_heat >= 1.0 {
-                player.ac.gun_overheated = true;
-            }
-        } else {
-            player.ac.gun_heat = (player.ac.gun_heat - (0.24 * cooling) * SIM_DT).max(0.0);
-            if player.ac.gun_overheated && player.ac.gun_heat <= 0.42 {
-                player.ac.gun_overheated = false;
-            }
-        }
+        let want_fire = player.ac.trigger && !player.ac.gun_overheated && player.ac.gun_heat <= 0.86;
+        crate::combat::step_gun_heat(&mut player.ac, want_fire, SIM_DT);
+        player.ac.trigger = want_fire && !player.ac.gun_overheated;
 
         for (i, e) in enemies.iter_mut().enumerate() {
             if e.is_roguelike_enemy_dead() || e.ai.downed {
@@ -1675,6 +1669,7 @@ fn simulate_roguelike_room(
             let e_inc = bullets.iter().any(|b| {
                 b.owner == 0 && b.pos.distance_squared(e.tf.translation) < 65.0 * 65.0
             });
+            e.ai.observe_target(player.dmg.overall_integrity());
             step_fighter_ai(
                 &mut e.ai,
                 &e.tf,
@@ -1686,6 +1681,9 @@ fn simulate_roguelike_room(
                 t,
                 SIM_DT,
             );
+            let want_fire = e.ac.trigger;
+            crate::combat::step_gun_heat(&mut e.ac, want_fire, SIM_DT);
+            e.ac.trigger = want_fire && !e.ac.gun_overheated;
             fire_sim_guns(e, (i + 1) as u8, SIM_DT, &mut rng, &mut bullets, &mut dummy_shots);
         }
         fire_sim_guns(&mut player, 0, SIM_DT, &mut rng, &mut bullets, &mut dummy_shots);
@@ -2068,7 +2066,7 @@ fn run_campaign_balance_sim(args: &[String]) {
         .position(|a| a == "--runs")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse().ok())
-        .unwrap_or(10);
+        .unwrap_or(10).max(1);
 
     let registry: Arc<std::collections::HashMap<String, AircraftSpec>> = Arc::new(
         openthunder::plane_config::default_planes()
@@ -2082,11 +2080,12 @@ fn run_campaign_balance_sim(args: &[String]) {
 
     let t0 = std::time::Instant::now();
     let planes = crate::roguelike::STARTER_PLANES;
+    let paired = args.iter().any(|arg| arg == "--paired");
     let mut jobs: Vec<(&'static str, u64)> = Vec::new();
     for (pi, &plane) in planes.iter().enumerate() {
         for r in 0..runs_per_plane {
             let seed = 2026_1224_u64
-                .wrapping_add((pi as u64) * 100_003)
+                .wrapping_add(if paired { 0 } else { (pi as u64) * 100_003 })
                 .wrapping_add((r as u64) * 7_919);
             jobs.push((plane, seed));
         }
@@ -2138,8 +2137,10 @@ fn run_campaign_balance_sim(args: &[String]) {
             .sum::<f32>()
             / wins.max(1) as f32;
         let spaded = sub.iter().filter(|r| r.spaded).count();
+        let first = sub.iter().filter(|r| r.rooms_cleared > 0).count();
+        let stalls = sub.iter().filter(|r| matches!(r.died_reason, Some("TIMEOUT" | "AMMO_TIMEOUT"))).count();
         println!(
-            "  {plane:<18} | Clear: {:>2}/{:<2} ({:>5.1}%) | Combats:{:>4.1} Evts:{:>3.1} | Kills:{:>4.1} | WinCombat:{:>4.1}m | Spaded: {}",
+            "  {plane:<18} | Clear: {:>2}/{:<2} ({:>5.1}%) | Combats:{:>4.1} Evts:{:>3.1} | Kills:{:>4.1} | WinCombat:{:>4.1}m | Spaded: {} | First: {first} | Stalled: {stalls}",
             wins,
             sub.len(),
             wins as f32 / sub.len().max(1) as f32 * 100.0,
@@ -2181,13 +2182,13 @@ fn run_campaign_balance_sim(args: &[String]) {
         tot_airf
     );
 
-    let mut col_deaths = [0usize; 12];
+    let mut col_deaths = [0usize; crate::roguelike::MAP_COLUMNS];
     let mut enc_deaths: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut reason_counts: std::collections::HashMap<&'static str, usize> =
         std::collections::HashMap::new();
     for r in &results {
         if let Some(c) = r.died_col {
-            if c < 12 {
+            if c < col_deaths.len() {
                 col_deaths[c] += 1;
             }
         }
@@ -2199,8 +2200,8 @@ fn run_campaign_balance_sim(args: &[String]) {
         }
     }
     println!(
-        "Deaths by Col [0..11]: {:?} | Reasons: {:?}",
-        col_deaths, reason_counts
+        "Deaths by Col [0..{}]: {:?} | Reasons: {:?}",
+        col_deaths.len() - 1, col_deaths, reason_counts
     );
     let mut sorted_enc: Vec<(String, usize)> = enc_deaths.into_iter().collect();
     sorted_enc.sort_by(|a, b| b.1.cmp(&a.1));
