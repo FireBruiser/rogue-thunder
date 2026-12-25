@@ -1,0 +1,6 @@
+2026-12-23T16:28:59.995531Z  INFO bevy_diagnostic::system_information_diagnostics_plugin::internal: SystemInfo { os: "Windows 11 Pro", kernel: "26300", cpu: "AMD Ryzen 7 9800X3D 8-Core Processor", core_count: "8", memory: "31.1 GiB" }
+2026-12-23T16:29:00.416394Z  INFO bevy_render::renderer: AdapterInfo { name: "NVIDIA GeForce RTX 5090 D", vendor: 4318, device: 11143, device_type: DiscreteGpu, device_pci_bus_id: "0000:01:00.0", driver: "NVIDIA", driver_info: "621.14", backend: Vulkan, subgroup_min_size: 32, subgroup_max_size: 32, transient_saves_memory: false }
+2026-12-23T16:29:00.533842Z  INFO bevy_pbr::cluster: GPU clustering is supported on this device.
+2026-12-23T16:29:00.534140Z  INFO bevy_render::batching::gpu_preprocessing: GPU preprocessing is fully supported on this device.
+2026-12-23T16:29:00.534518Z  INFO bevy_winit::system: Creating new window Flight Roguelike - P0 Probe (65v0)
+2026-12-23T16:29:00.590202Z  INFO openthunder::aircraft: Registered aircraft: F4U-4 Corsair, Bf 109 G-6, Spitfire F Mk IXc, P-40E Warhawk

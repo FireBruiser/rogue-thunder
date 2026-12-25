@@ -1,0 +1,159 @@
+﻿{
+    "label":  "smoke-ai",
+    "exe":  "C:\\flight-roguelike\\game\\target\\release\\openthunder.exe",
+    "args":  "--p0-probe --p0-exit-after 9",
+    "timestamp_utc":  "2026-12-23T16:30:27.6219447Z",
+    "exit_code":  null,
+    "timed_out":  false,
+    "wall_ms":  10176.4,
+    "control_armed_ms":  1001.1,
+    "events":  [
+                   {
+                       "event":  "PROCESS_MAIN",
+                       "t_ms":  221.7,
+                       "raw":  "[P0] PROCESS_MAIN t_ms=221.7"
+                   },
+                   {
+                       "event":  "ENCOUNTER_LIVE",
+                       "t_ms":  989.8,
+                       "raw":  "[P0] ENCOUNTER_LIVE t_ms=989.8"
+                   },
+                   {
+                       "event":  "FIRST_FRAME",
+                       "t_ms":  998.4,
+                       "raw":  "[P0] FIRST_FRAME t_ms=998.4"
+                   },
+                   {
+                       "event":  "CONTROL_ARMED",
+                       "t_ms":  1001.1,
+                       "raw":  "[P0] CONTROL_ARMED t_ms=1001.1"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  1027,
+                       "raw":  "[P0] AI_STATE t_ms=1027.0 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=2002 off_nose_deg=1.4"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  1528.3,
+                       "raw":  "[P0] AI_STATE t_ms=1528.3 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1916 off_nose_deg=1.1"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  2031.2,
+                       "raw":  "[P0] AI_STATE t_ms=2031.2 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1797 off_nose_deg=0.4"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  2534.5,
+                       "raw":  "[P0] AI_STATE t_ms=2534.5 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1678 off_nose_deg=0.3"
+                   },
+                   {
+                       "event":  "HEARTBEAT",
+                       "t_ms":  2994.7,
+                       "raw":  "[P0] HEARTBEAT t_ms=2994.7 ias_kmh=403 alt_m=996 throttle=0.90 g=1.00"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  3037.6,
+                       "raw":  "[P0] AI_STATE t_ms=3037.6 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1558 off_nose_deg=0.7"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  3540.6,
+                       "raw":  "[P0] AI_STATE t_ms=3540.6 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1440 off_nose_deg=1.1"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  4043,
+                       "raw":  "[P0] AI_STATE t_ms=4043.0 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1319 off_nose_deg=1.6"
+                   },
+                   {
+                       "event":  "AI_PLAN",
+                       "t_ms":  4122.5,
+                       "raw":  "[P0] AI_PLAN t_ms=4122.5 seq=1 phase=Approach next_action=FIRE_BURST execute_in_ms=850 range_m=1300 off_nose_deg=1.7"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  4624.9,
+                       "raw":  "[P0] AI_STATE t_ms=4624.9 seq=1 phase=Approach current=TURN_TO_TARGET next=FIRE_BURST execute_in_ms=348 range_m=1179 off_nose_deg=2.2"
+                   },
+                   {
+                       "event":  "AI_EXECUTE",
+                       "t_ms":  4976.5,
+                       "raw":  "[P0] AI_EXECUTE t_ms=4976.5 seq=2 action=FIRE_BURST range_m=1095 off_nose_deg=2.7"
+                   },
+                   {
+                       "event":  "AI_PLAN",
+                       "t_ms":  4976.7,
+                       "raw":  "[P0] AI_PLAN t_ms=4976.7 seq=2 phase=Attack next_action=BREAK_TURN execute_in_ms=800 range_m=1095 off_nose_deg=2.7"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  5479.5,
+                       "raw":  "[P0] AI_STATE t_ms=5479.5 seq=2 phase=Attack current=FIRE_BURST next=BREAK_TURN execute_in_ms=297 range_m=974 off_nose_deg=3.5"
+                   },
+                   {
+                       "event":  "AI_EXECUTE",
+                       "t_ms":  5776.8,
+                       "raw":  "[P0] AI_EXECUTE t_ms=5776.8 seq=3 action=BREAK_TURN range_m=903 off_nose_deg=4.1"
+                   },
+                   {
+                       "event":  "AI_PLAN",
+                       "t_ms":  5777.1,
+                       "raw":  "[P0] AI_PLAN t_ms=5777.1 seq=3 phase=Break next_action=EXTEND_OUT execute_in_ms=2000 range_m=903 off_nose_deg=4.1"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  6279.7,
+                       "raw":  "[P0] AI_STATE t_ms=6279.7 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=1497 range_m=782 off_nose_deg=13.2"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  6782.5,
+                       "raw":  "[P0] AI_STATE t_ms=6782.5 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=994 range_m=661 off_nose_deg=23.2"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  7285.8,
+                       "raw":  "[P0] AI_STATE t_ms=7285.8 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=491 range_m=543 off_nose_deg=29.8"
+                   },
+                   {
+                       "event":  "AI_PLAN",
+                       "t_ms":  7776.8,
+                       "raw":  "[P0] AI_PLAN t_ms=7776.8 seq=4 phase=Extend next_action=FLY_STRAIGHT execute_in_ms=1600 range_m=431 off_nose_deg=35.5"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  8279.8,
+                       "raw":  "[P0] AI_STATE t_ms=8279.8 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=1097 range_m=321 off_nose_deg=34.8"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  8782.5,
+                       "raw":  "[P0] AI_STATE t_ms=8782.5 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=594 range_m=217 off_nose_deg=41.6"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  9285.8,
+                       "raw":  "[P0] AI_STATE t_ms=9285.8 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=91 range_m=129 off_nose_deg=64.7"
+                   },
+                   {
+                       "event":  "AI_PLAN",
+                       "t_ms":  9382.8,
+                       "raw":  "[P0] AI_PLAN t_ms=9382.8 seq=5 phase=Reengage next_action=TURN_TO_TARGET execute_in_ms=1200 range_m=117 off_nose_deg=72.8"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  9885.7,
+                       "raw":  "[P0] AI_STATE t_ms=9885.7 seq=5 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=697 range_m=117 off_nose_deg=119.5"
+                   },
+                   {
+                       "event":  "EXIT",
+                       "t_ms":  9994.7,
+                       "raw":  "[P0] EXIT t_ms=9994.7 reason=auto_exit_after_9.0s"
+                   }
+               ],
+    "stdout_log":  "C:\\flight-roguelike\\validation\\p0\\skeleton\\smoke\\smoke-ai.stdout.log",
+    "stderr_log":  "C:\\flight-roguelike\\validation\\p0\\skeleton\\smoke\\smoke-ai.stderr.log"
+}

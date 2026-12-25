@@ -1,0 +1,28 @@
+{
+  "source": "validation/p0/skeleton/smoke",
+  "run_count": 1,
+  "valid_timing_runs": 1,
+  "control_armed_ms": {
+    "min": 1001.1,
+    "p50": 1001.1,
+    "p95": 1001.1,
+    "max": 1001.1
+  },
+  "runs": [
+    {
+      "label": "smoke-ai",
+      "process_main_ms": 221.7,
+      "encounter_live_ms": 989.8,
+      "first_frame_ms": 998.4,
+      "control_armed_ms": 1001.1,
+      "exit_ms": 9994.7,
+      "ai_plan_count": 5,
+      "ai_execute_count": 2,
+      "ai_replan_count": 0,
+      "ai_state_count": 16,
+      "first_ai_plan_ms": 4122.5,
+      "first_ai_execute_ms": 4976.5,
+      "log": "validation/p0/skeleton/smoke/smoke-ai.stdout.log"
+    }
+  ]
+}

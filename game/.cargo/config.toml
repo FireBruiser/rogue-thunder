@@ -1,0 +1,14 @@
+# Fast local build & test configuration for Windows MSVC.
+# Uses Rust's bundled `rust-lld` linker (4x-8x faster than MSVC link.exe on Bevy)
+# with zero external tools or hardcoded paths.
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
+[alias]
+# Lightning-fast incremental unit tests (dev profile: crate opt-level=1, deps opt-level=3)
+ft = "test --lib --bin openthunder"
+# Lightning-fast incremental 100-run 12-col campaign balance benchmark
+fbench = "test --bin openthunder bench_autopilot_campaign -- --ignored --nocapture"
+# Fast incremental release build
+frel = "build --release --bin openthunder"

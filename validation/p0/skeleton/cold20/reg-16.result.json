@@ -1,0 +1,74 @@
+﻿{
+    "label":  "reg-16",
+    "exe":  "C:\\flight-roguelike\\game\\target\\release\\openthunder.exe",
+    "args":  "--p0-probe --p0-exit-after 3",
+    "timestamp_utc":  "2026-12-23T16:29:53.8133597Z",
+    "exit_code":  null,
+    "timed_out":  false,
+    "wall_ms":  4158.3,
+    "control_armed_ms":  996.6,
+    "events":  [
+                   {
+                       "event":  "PROCESS_MAIN",
+                       "t_ms":  211.2,
+                       "raw":  "[P0] PROCESS_MAIN t_ms=211.2"
+                   },
+                   {
+                       "event":  "ENCOUNTER_LIVE",
+                       "t_ms":  985.8,
+                       "raw":  "[P0] ENCOUNTER_LIVE t_ms=985.8"
+                   },
+                   {
+                       "event":  "FIRST_FRAME",
+                       "t_ms":  993.8,
+                       "raw":  "[P0] FIRST_FRAME t_ms=993.8"
+                   },
+                   {
+                       "event":  "CONTROL_ARMED",
+                       "t_ms":  996.6,
+                       "raw":  "[P0] CONTROL_ARMED t_ms=996.6"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  1022.9,
+                       "raw":  "[P0] AI_STATE t_ms=1022.9 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=2002 off_nose_deg=1.4"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  1526.6,
+                       "raw":  "[P0] AI_STATE t_ms=1526.6 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1916 off_nose_deg=1.1"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  2029.7,
+                       "raw":  "[P0] AI_STATE t_ms=2029.7 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1797 off_nose_deg=0.4"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  2532.4,
+                       "raw":  "[P0] AI_STATE t_ms=2532.4 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1678 off_nose_deg=0.3"
+                   },
+                   {
+                       "event":  "HEARTBEAT",
+                       "t_ms":  2987.7,
+                       "raw":  "[P0] HEARTBEAT t_ms=2987.7 ias_kmh=403 alt_m=996 throttle=0.90 g=1.00"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  3035.9,
+                       "raw":  "[P0] AI_STATE t_ms=3035.9 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1558 off_nose_deg=0.7"
+                   },
+                   {
+                       "event":  "AI_STATE",
+                       "t_ms":  3538.8,
+                       "raw":  "[P0] AI_STATE t_ms=3538.8 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1438 off_nose_deg=1.1"
+                   },
+                   {
+                       "event":  "EXIT",
+                       "t_ms":  3988.1,
+                       "raw":  "[P0] EXIT t_ms=3988.1 reason=auto_exit_after_3.0s"
+                   }
+               ],
+    "stdout_log":  "C:\\flight-roguelike\\validation\\p0\\skeleton\\cold20\\reg-16.stdout.log",
+    "stderr_log":  "C:\\flight-roguelike\\validation\\p0\\skeleton\\cold20\\reg-16.stderr.log"
+}

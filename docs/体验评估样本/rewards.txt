@@ -1,0 +1,15 @@
+seed=1 P-36A Hawk 海峡前哨 · 飓风与战鹰防空组
+altfrac=0.45 az=  0 alt=1784 speed=350 deltaH=+296 deltaV=+22 deltaE=+356 dist=3447 second=4829
+altfrac=0.50 az=  0 alt=1879 speed=339 deltaH=+391 deltaV=+11 deltaE=+419 dist=3552 second=4927
+altfrac=0.00 az=  0 alt=820 speed=454 deltaH=-668 deltaV=+126 deltaE=-280 dist=3086 second=4494
+altfrac=0.25 az=  0 alt=1374 speed=396 deltaH=-114 deltaV=+69 deltaE=+81 dist=3147 second=4551
+altfrac=0.75 az=  0 alt=2291 speed=281 deltaH=+804 deltaV=-47 deltaE=+692 dist=4212 second=5559
+altfrac=1.00 az=  0 alt=2575 speed=223 deltaH=+1088 deltaV=-104 deltaE=+861 dist=5024 second=6358
+altfrac=0.50 az=-45 alt=1879 speed=339 deltaH=+391 deltaV=+11 deltaE=+419 dist=4668 second=5857
+altfrac=0.50 az=-22 alt=1879 speed=339 deltaH=+391 deltaV=+11 deltaE=+419 dist=3870 second=5150
+altfrac=0.75 az= 45 alt=2291 speed=281 deltaH=+804 deltaV=-47 deltaE=+692 dist=4924 second=6314
+P-36A Hawk tested=1000 seeds start_diff=0 first_enemies={100: 252, 101: 249, 102: 249, 103: 250} opening_sets=35 first_rewards={["F2A-3 Buffalo", "P-36C Hawk"]} additional_card_counts={[1, 2, 2]}
+He 112 B-0 tested=1000 seeds start_diff=0 first_enemies={100: 252, 101: 249, 102: 249, 103: 250} opening_sets=35 first_rewards={["Bf 109 E-1", "He 100 D-1"]} additional_card_counts={[1, 1, 1], [1, 2, 2]}
+Ki-27 otsu tested=1000 seeds start_diff=0 first_enemies={100: 252, 101: 249, 102: 249, 103: 250} opening_sets=35 first_rewards={["Ki-43-I Hayabusa", "Ki-43-II Hayabusa"]} additional_card_counts={[1, 2, 1], [1, 2, 2]}
+Hurricane Mk I/L tested=1000 seeds start_diff=0 first_enemies={100: 252, 101: 249, 102: 249, 103: 250} opening_sets=35 first_rewards={["Gladiator Mk II", "Spitfire Mk Ia"]} additional_card_counts={[1, 1, 1]}
+I-153 M-62 tested=1000 seeds start_diff=0 first_enemies={100: 252, 101: 249, 102: 249, 103: 250} opening_sets=35 first_rewards={["I-16 type 10", "LaGG-3-35"]} additional_card_counts={[1, 1, 1], [1, 2, 2]}

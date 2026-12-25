@@ -1,0 +1,156 @@
+{
+  "reference": "War Thunder offline client 2.61.0.11, P-40E (p_40e) extracted static data",
+  "sources": {
+    "performance": "artifacts/local-only/p0-baseline/p-40e-performance.blk (gamedata/flightmodels/performance/p-40e.blk)",
+    "root": "artifacts/local-only/p0-baseline/p-40e-root.blk (gamedata/flightmodels/p-40e.blk)",
+    "fm_sample": "artifacts/local-only/samples/p40e_fm.blk (gamedata/flightmodels/fm/p-40e.blk)",
+    "gun": "artifacts/local-only/p0-baseline/gunBrowning50_early.blk (gamedata/weapons/gunbrowning50_early.blk)"
+  },
+  "performance_table": [
+    {
+      "altitude_m": 0,
+      "max_speed_mps": 145.799,
+      "opt_speed_mps": 64.906,
+      "max_climb_mps": 20.9476,
+      "max_speed_kmh": 524.9,
+      "opt_speed_kmh": 233.7
+    },
+    {
+      "altitude_m": 1000,
+      "max_speed_mps": 150.599,
+      "opt_speed_mps": 64.9061,
+      "max_climb_mps": 20.6924,
+      "max_speed_kmh": 542.2,
+      "opt_speed_kmh": 233.7
+    },
+    {
+      "altitude_m": 2000,
+      "max_speed_mps": 155.399,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 20.2713,
+      "max_speed_kmh": 559.4,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 3000,
+      "max_speed_mps": 158.999,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 17.2052,
+      "max_speed_kmh": 572.4,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 4000,
+      "max_speed_mps": 156.199,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 14.2352,
+      "max_speed_kmh": 562.3,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 5000,
+      "max_speed_mps": 153.399,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 11.3918,
+      "max_speed_kmh": 552.2,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 6000,
+      "max_speed_mps": 150.199,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 8.64315,
+      "max_speed_kmh": 540.7,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 7000,
+      "max_speed_mps": 146.399,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 6.03076,
+      "max_speed_kmh": 527.0,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 8000,
+      "max_speed_mps": 141.599,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 3.55956,
+      "max_speed_kmh": 509.8,
+      "opt_speed_kmh": 238.9
+    },
+    {
+      "altitude_m": 9000,
+      "max_speed_mps": 134.999,
+      "opt_speed_mps": 66.3499,
+      "max_climb_mps": 1.17913,
+      "max_speed_kmh": 486.0,
+      "opt_speed_kmh": 238.9
+    }
+  ],
+  "geometry_mass_engine": {
+    "wing_span_m": 11.3665,
+    "wing_area_m2": 21.93,
+    "length_m": 9.665,
+    "empty_mass_kg": 3276.0,
+    "max_internal_fuel_kg": 403.0,
+    "oil_mass_kg": 71.0,
+    "engine_power_hp": 1150.0,
+    "compressor_rated_altitude_m": 3597.0,
+    "power_at_rated_altitude_hp": 1150.0,
+    "ceiling_m": 6400.0,
+    "power_at_ceiling_hp": 840.0,
+    "proven_facts_by_commit": "P0-02 reference only; values are config inputs, not measured flight outputs"
+  },
+  "aerodynamics": {
+    "cd_min": 0.0088,
+    "oswald": 0.9,
+    "cl0": 0.13,
+    "cl_crit_high": 1.54,
+    "alpha_crit_high_deg": 17.57,
+    "line_cl_coeff_per_deg": 0.075,
+    "vne_control_kmh": 780.0,
+    "spawn_speed_kmh": 364.401
+  },
+  "armament": {
+    "gun": "6 x 12.7mm M2 Browning (early)",
+    "rounds_per_gun": [
+      312,
+      291,
+      240,
+      240,
+      291,
+      312
+    ],
+    "total_rounds": 1686,
+    "shot_freq_per_second": 12.5,
+    "max_delta_angle_deg": 0.21,
+    "bullet_speeds_mps": [
+      832.0,
+      865.0,
+      867.0,
+      944.0
+    ],
+    "round_spread_config_per_gun": 1.2
+  },
+  "damage_model_summary": {
+    "engine_hp": 33.9,
+    "wing_root_hp": 65.8,
+    "aileron_hp": 19.9,
+    "elevator_hp": 19.0,
+    "note": "Per-subcomponent HP, cut/fire/leak events; native propagation and FM coupling are not in extracted data."
+  },
+  "dynamic_runtime_baseline": {
+    "status": "DEFERRED_TO_P1-02",
+    "reason": "P0-02 static authoritative table delivered. Runtime flight trace/mouse-step capture from the elevated offline client requires manual piloting; recorded as first task of P1-02 instead of blocking P0 base selection.",
+    "items_pending": [
+      "level speed/accel trace",
+      "roll/pitch step response",
+      "sustained/instantaneous turn",
+      "mouse-aim instructor step",
+      "stall/spin recovery",
+      "gun dispersion pattern",
+      "damage degradation curves"
+    ]
+  }
+}

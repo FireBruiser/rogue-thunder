@@ -1,0 +1,104 @@
+[P0] PROCESS_MAIN t_ms=238.0
+[P0] ENCOUNTER_LIVE t_ms=1036.2
+[P0] ENCOUNTER_SUMMARY separation_m=2002 player_alt_m=1000 enemy_alt_m=1050 plane=P-40E Warhawk
+[P0] FIRST_FRAME t_ms=1044.4
+[P0] CONTROL_ARMED t_ms=1046.2
+[P0] BOOT_READY total_ms=1048.3 (process main -> controllable graybox encounter)
+[P0] AI_STATE t_ms=1072.5 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=2002 off_nose_deg=1.4
+[P0] AI_STATE t_ms=1574.5 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1915 off_nose_deg=1.1
+[P0] AI_STATE t_ms=2077.8 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1797 off_nose_deg=0.4
+[P0] AI_STATE t_ms=2580.3 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1677 off_nose_deg=0.3
+[P0] HEARTBEAT t_ms=3041.7 ias_kmh=403 alt_m=996 throttle=0.90 g=1.05
+[P0] AI_STATE t_ms=3083.7 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1557 off_nose_deg=0.7
+[P0] AI_STATE t_ms=3586.8 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1438 off_nose_deg=1.1
+[P0] AI_STATE t_ms=4089.9 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1318 off_nose_deg=1.5
+[P0] AI_PLAN t_ms=4168.6 seq=1 phase=Approach next_action=FIRE_BURST execute_in_ms=850 range_m=1299 off_nose_deg=1.6
+[P0] AI_STATE t_ms=4671.4 seq=1 phase=Approach current=TURN_TO_TARGET next=FIRE_BURST execute_in_ms=347 range_m=1179 off_nose_deg=2.1
+[P0] AI_EXECUTE t_ms=5023.1 seq=2 action=FIRE_BURST range_m=1095 off_nose_deg=2.3
+[P0] AI_PLAN t_ms=5023.3 seq=2 phase=Attack next_action=BREAK_TURN execute_in_ms=800 range_m=1095 off_nose_deg=2.3
+[P0] AI_STATE t_ms=5526.0 seq=2 phase=Attack current=FIRE_BURST next=BREAK_TURN execute_in_ms=297 range_m=979 off_nose_deg=2.4
+[P0] AI_EXECUTE t_ms=5827.8 seq=3 action=BREAK_TURN range_m=912 off_nose_deg=2.5
+[P0] AI_PLAN t_ms=5828.1 seq=3 phase=Break next_action=EXTEND_OUT execute_in_ms=2000 range_m=912 off_nose_deg=2.5
+[P0] AI_STATE t_ms=6339.8 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=1513 range_m=807 off_nose_deg=9.6
+[P0] AI_STATE t_ms=6839.8 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=1014 range_m=702 off_nose_deg=21.1
+[P0] AI_STATE t_ms=7340.0 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=513 range_m=602 off_nose_deg=32.9
+[P0] AI_STATE t_ms=7840.2 seq=3 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=14 range_m=513 off_nose_deg=47.6
+[P0] AI_PLAN t_ms=7856.6 seq=4 phase=Extend next_action=FLY_STRAIGHT execute_in_ms=1600 range_m=510 off_nose_deg=48.1
+[P0] AI_STATE t_ms=8356.7 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=1100 range_m=439 off_nose_deg=54.4
+[P0] AI_STATE t_ms=8873.4 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=583 range_m=389 off_nose_deg=66.4
+[P0] AI_STATE t_ms=9390.2 seq=4 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=67 range_m=370 off_nose_deg=83.9
+[P0] AI_PLAN t_ms=9473.3 seq=5 phase=Reengage next_action=TURN_TO_TARGET execute_in_ms=1200 range_m=370 off_nose_deg=86.8
+[P0] AI_STATE t_ms=9973.3 seq=5 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=700 range_m=391 off_nose_deg=87.7
+[P0] AI_STATE t_ms=10473.4 seq=5 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=200 range_m=433 off_nose_deg=88.2
+[P0] AI_PLAN t_ms=10689.9 seq=6 phase=Approach next_action=CLOSE_IN execute_in_ms=0 range_m=457 off_nose_deg=91.2
+[P0] AI_STATE t_ms=11192.7 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=526 off_nose_deg=104.3
+[P0] AI_STATE t_ms=11695.5 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=602 off_nose_deg=105.1
+[P0] AI_STATE t_ms=12198.3 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=675 off_nose_deg=97.8
+[P0] AI_STATE t_ms=12698.5 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=749 off_nose_deg=90.9
+[P0] AI_STATE t_ms=13203.0 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=817 off_nose_deg=82.9
+[P0] AI_STATE t_ms=13714.9 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=879 off_nose_deg=74.0
+[P0] AI_STATE t_ms=14231.8 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=933 off_nose_deg=64.7
+[P0] AI_STATE t_ms=14748.3 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=977 off_nose_deg=54.9
+[P0] AI_STATE t_ms=15248.6 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1011 off_nose_deg=45.1
+[P0] AI_STATE t_ms=15765.8 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1037 off_nose_deg=34.5
+[P0] AI_STATE t_ms=16281.9 seq=6 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1055 off_nose_deg=23.7
+[P0] AI_PLAN t_ms=16381.7 seq=7 phase=Approach next_action=FIRE_BURST execute_in_ms=850 range_m=1058 off_nose_deg=21.6
+[P0] AI_STATE t_ms=16898.2 seq=7 phase=Approach current=TURN_TO_TARGET next=FIRE_BURST execute_in_ms=336 range_m=1068 off_nose_deg=11.5
+[P0] AI_EXECUTE t_ms=17249.0 seq=8 action=FIRE_BURST range_m=1071 off_nose_deg=8.8
+[P0] AI_PLAN t_ms=17249.2 seq=8 phase=Attack next_action=BREAK_TURN execute_in_ms=800 range_m=1071 off_nose_deg=8.8
+[P0] AI_STATE t_ms=17764.9 seq=8 phase=Attack current=FIRE_BURST next=BREAK_TURN execute_in_ms=285 range_m=1075 off_nose_deg=6.9
+[P0] AI_EXECUTE t_ms=18065.0 seq=9 action=BREAK_TURN range_m=1076 off_nose_deg=6.4
+[P0] AI_PLAN t_ms=18065.3 seq=9 phase=Break next_action=EXTEND_OUT execute_in_ms=2000 range_m=1076 off_nose_deg=6.4
+[P0] AI_STATE t_ms=18565.5 seq=9 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=1499 range_m=1078 off_nose_deg=9.2
+[P0] AI_STATE t_ms=19081.8 seq=9 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=983 range_m=1081 off_nose_deg=17.5
+[P0] AI_STATE t_ms=19591.9 seq=9 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=448 range_m=1085 off_nose_deg=23.7
+[P0] AI_PLAN t_ms=20035.5 seq=10 phase=Extend next_action=FLY_STRAIGHT execute_in_ms=1600 range_m=1090 off_nose_deg=27.7
+[P0] AI_STATE t_ms=20538.1 seq=10 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=1097 range_m=1100 off_nose_deg=23.5
+[P0] AI_STATE t_ms=21041.2 seq=10 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=594 range_m=1110 off_nose_deg=21.3
+[P0] AI_STATE t_ms=21544.5 seq=10 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=91 range_m=1122 off_nose_deg=20.9
+[P0] AI_PLAN t_ms=21641.2 seq=11 phase=Reengage next_action=TURN_TO_TARGET execute_in_ms=1200 range_m=1125 off_nose_deg=20.8
+[P0] AI_STATE t_ms=22152.3 seq=11 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=719 range_m=1137 off_nose_deg=11.8
+[P0] AI_STATE t_ms=22652.6 seq=11 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=218 range_m=1150 off_nose_deg=9.7
+[P0] AI_PLAN t_ms=22886.1 seq=12 phase=Approach next_action=CLOSE_IN execute_in_ms=0 range_m=1156 off_nose_deg=9.3
+[P0] AI_PLAN t_ms=22902.7 seq=13 phase=Approach next_action=FIRE_BURST execute_in_ms=850 range_m=1156 off_nose_deg=9.2
+[P0] AI_STATE t_ms=23419.3 seq=13 phase=Approach current=TURN_TO_TARGET next=FIRE_BURST execute_in_ms=333 range_m=1169 off_nose_deg=7.0
+[P0] AI_EXECUTE t_ms=23769.4 seq=14 action=FIRE_BURST range_m=1178 off_nose_deg=5.1
+[P0] AI_PLAN t_ms=23769.6 seq=14 phase=Attack next_action=BREAK_TURN execute_in_ms=800 range_m=1178 off_nose_deg=5.1
+[P0] AI_STATE t_ms=24271.7 seq=14 phase=Attack current=FIRE_BURST next=BREAK_TURN execute_in_ms=268 range_m=1191 off_nose_deg=3.0
+[P0] AI_EXECUTE t_ms=24544.7 seq=15 action=BREAK_TURN range_m=1198 off_nose_deg=2.0
+[P0] AI_PLAN t_ms=24544.8 seq=15 phase=Break next_action=EXTEND_OUT execute_in_ms=2000 range_m=1198 off_nose_deg=2.0
+[P0] AI_STATE t_ms=25047.0 seq=15 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=1498 range_m=1210 off_nose_deg=13.2
+[P0] AI_STATE t_ms=25550.6 seq=15 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=994 range_m=1223 off_nose_deg=26.8
+[P0] AI_STATE t_ms=26053.5 seq=15 phase=Break current=BREAK_TURN next=EXTEND_OUT execute_in_ms=491 range_m=1238 off_nose_deg=38.1
+[P0] AI_PLAN t_ms=26550.3 seq=16 phase=Extend next_action=FLY_STRAIGHT execute_in_ms=1600 range_m=1257 off_nose_deg=48.1
+[P0] AI_STATE t_ms=27053.3 seq=16 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=1097 range_m=1282 off_nose_deg=47.7
+[P0] AI_STATE t_ms=27556.7 seq=16 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=594 range_m=1309 off_nose_deg=49.2
+[P0] AI_STATE t_ms=28059.4 seq=16 phase=Extend current=EXTEND next=FLY_STRAIGHT execute_in_ms=91 range_m=1338 off_nose_deg=52.8
+[P0] AI_PLAN t_ms=28150.3 seq=17 phase=Reengage next_action=TURN_TO_TARGET execute_in_ms=1200 range_m=1344 off_nose_deg=53.5
+[P0] AI_STATE t_ms=28653.2 seq=17 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=697 range_m=1374 off_nose_deg=41.3
+[P0] AI_STATE t_ms=29156.5 seq=17 phase=Reengage current=TURN_TO_TARGET next=TURN_TO_TARGET execute_in_ms=194 range_m=1403 off_nose_deg=42.3
+[P0] AI_PLAN t_ms=29350.6 seq=18 phase=Approach next_action=CLOSE_IN execute_in_ms=0 range_m=1414 off_nose_deg=41.8
+[P0] AI_STATE t_ms=29853.5 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1439 off_nose_deg=32.1
+[P0] AI_STATE t_ms=30362.5 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1455 off_nose_deg=18.3
+[P0] AI_STATE t_ms=30865.3 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1464 off_nose_deg=8.5
+[P0] AI_STATE t_ms=31368.4 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1467 off_nose_deg=5.3
+[P0] AI_STATE t_ms=31871.2 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1470 off_nose_deg=3.1
+[P0] AI_STATE t_ms=32374.8 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1472 off_nose_deg=1.8
+[P0] AI_STATE t_ms=32877.4 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1475 off_nose_deg=1.2
+[P0] AI_STATE t_ms=33380.8 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1477 off_nose_deg=1.0
+[P0] AI_STATE t_ms=33883.4 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1481 off_nose_deg=1.2
+[P0] AI_STATE t_ms=34386.6 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1484 off_nose_deg=1.4
+[P0] AI_STATE t_ms=34890.1 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1489 off_nose_deg=1.6
+[P0] AI_STATE t_ms=35392.8 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1493 off_nose_deg=1.8
+[P0] AI_STATE t_ms=35895.9 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1498 off_nose_deg=2.1
+[P0] AI_STATE t_ms=36398.8 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1504 off_nose_deg=2.4
+[P0] AI_STATE t_ms=36902.1 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1510 off_nose_deg=2.7
+[P0] AI_STATE t_ms=37404.5 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1516 off_nose_deg=3.0
+[P0] AI_STATE t_ms=37908.4 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1523 off_nose_deg=3.4
+[P0] AI_STATE t_ms=38410.6 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1529 off_nose_deg=3.8
+[P0] AI_STATE t_ms=38914.3 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1536 off_nose_deg=4.3
+[P0] AI_STATE t_ms=39417.2 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1542 off_nose_deg=4.7
+[P0] AI_STATE t_ms=39920.1 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1549 off_nose_deg=5.3
+[P0] AI_STATE t_ms=40422.8 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1555 off_nose_deg=6.2
+[P0] AI_STATE t_ms=40926.3 seq=18 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1556 off_nose_deg=7.4
+[P0] EXIT t_ms=41041.2 reason=auto_exit_after_40.0s

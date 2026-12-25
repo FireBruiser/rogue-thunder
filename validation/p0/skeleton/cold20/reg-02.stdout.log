@@ -1,0 +1,14 @@
+[P0] PROCESS_MAIN t_ms=219.9
+[P0] ENCOUNTER_LIVE t_ms=1010.7
+[P0] ENCOUNTER_SUMMARY separation_m=2002 player_alt_m=1000 enemy_alt_m=1050 plane=P-40E Warhawk
+[P0] FIRST_FRAME t_ms=1020.3
+[P0] CONTROL_ARMED t_ms=1022.4
+[P0] BOOT_READY total_ms=1024.3 (process main -> controllable graybox encounter)
+[P0] AI_STATE t_ms=1048.3 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=2002 off_nose_deg=1.4
+[P0] AI_STATE t_ms=1552.7 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1915 off_nose_deg=1.1
+[P0] AI_STATE t_ms=2055.8 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1796 off_nose_deg=0.4
+[P0] AI_STATE t_ms=2559.0 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1677 off_nose_deg=0.3
+[P0] HEARTBEAT t_ms=3013.7 ias_kmh=395 alt_m=1003 throttle=0.90 g=3.95
+[P0] AI_STATE t_ms=3061.8 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1558 off_nose_deg=0.6
+[P0] AI_STATE t_ms=3565.3 seq=0 phase=Approach current=TURN_TO_TARGET next=CLOSE_IN execute_in_ms=0 range_m=1442 off_nose_deg=0.8
+[P0] EXIT t_ms=4013.8 reason=auto_exit_after_3.0s

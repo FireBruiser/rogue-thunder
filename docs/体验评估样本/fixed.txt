@@ -1,0 +1,42 @@
+
+=== WWII EUROPE SQUADRON ROGUELIKE BENCHMARK (5000 runs in 10.05s) ===
+P-36A Hawk timeout=230 first_fail=257
+  P-36A Hawk         | Clear: 249/1000 ( 24.9%) | Combats: 3.4 Evts:0.9 | Kills: 7.9 | WinCombat: 7.1m | Spaded: 0
+He 112 B-0 timeout=225 first_fail=197
+  He 112 B-0         | Clear: 51/1000 (  5.1%) | Combats: 2.2 Evts:0.7 | Kills: 5.5 | WinCombat: 7.2m | Spaded: 0
+Ki-27 otsu timeout=106 first_fail=0
+  Ki-27 otsu         | Clear: 481/1000 ( 48.1%) | Combats: 4.8 Evts:1.1 | Kills:10.8 | WinCombat: 5.8m | Spaded: 0
+Hurricane Mk I/L timeout=189 first_fail=173
+  Hurricane Mk I/L   | Clear: 284/1000 ( 28.4%) | Combats: 3.8 Evts:1.0 | Kills: 8.8 | WinCombat: 7.0m | Spaded: 0
+I-153 M-62 timeout=247 first_fail=1
+  I-153 M-62         | Clear: 155/1000 ( 15.5%) | Combats: 3.4 Evts:1.0 | Kills: 8.0 | WinCombat: 6.6m | Spaded: 0
+
+OVERALL CLEAR RATE: 1220/5000 (24.4%) | Avg Win Combat Time: 6.5 min (est total w/ UI: ~9.5 min)
+KILL MECHANIC BREAKDOWN: Pilot Snipes 16.7% (6834) | Active Bailouts 77.6% (31796) | Airframe/Crash 5.8% (2359)
+Deaths by Col [0..11]: [628, 547, 224, 202, 523, 8, 313, 375, 156, 0, 804, 0] | Reasons: {"TIMEOUT": 997, "PILOT_SNIPED": 17, "KILLED": 84, "BAIL_ENGINE": 26, "BAIL_WING_TAIL": 2611, "CRASH": 3, "BAIL_DIVE": 42}
+Top Killer Encounters:
+  817x  Act I: Fast Scout Interceptor Pair
+  351x  Act I: Biplane & Featherweight Flight
+  302x  Act I: Channel Defense Pair
+  235x  BERLIN BOSS: Hayate & Red Tempest Dual Superprops
+  231x  ACT I MINI-BOSS: Red Star Yak-1B Ace
+  231x  BERLIN BOSS: Griffon Crown Supreme Wing
+
+--- Sample Full 11-Stop Europe Run (P-36A Hawk -> P-51H-5-NA, won=true, kills=13, combat=9.3m, mods=9) ---
+  Opening Blessing -> Reinforced Wing Spars & Armor
+  Stop 00 [North Africa (Tunis)] Act I: Early Monoplane Patrol Pair -> WIN (43.4s, HP=100%, kills=2 [snipe=1 bail=1 hull=0])
+     -> +64G & Collected F2A-3 Buffalo [Rank 1 · BR 2.3] (Squadron: 2, Gold: 94G)
+  Stop 01 [Sicily Strait] Event: Master Mechanic Field Tune-Up -> Harmonize Squadron Guns
+  Stop 02 [Palermo] Repair Hangar -> Full Mod Tier (F2A-3 Buffalo -> Tier I (1/4))
+  Stop 03 [Naples Bay] Act I: Biplane & Featherweight Flight -> WIN (23.9s, HP=99%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +53G & Collected P-36C Hawk [Rank 1 · BR 1.7] (Squadron: 3, Gold: 147G)
+  Stop 04 [Rome Airspace] ACT I MINI-BOSS: Royal Star Spitfire Mk Vb -> WIN (28.2s, HP=94%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +114G & MINI-BOSS DIRECT PROMOTION: F2A-3 Buffalo -> F4U-4 Corsair [Rank 2] (Squadron: 4, Gold: 261G)
+  Stop 05 [Florence] Black Market -> TierUp F4U-4 Corsair->T1(65G) + TierUp F4U-4 Corsair->T2(90G) (gold left: 106G)
+  Stop 06 [Po Valley] Act II: Spitfire Vb & Shoki Flight -> WIN (226.1s, HP=94%, kills=2 [snipe=1 bail=1 hull=0])
+     -> +64G & Collected P-51C-10 Mustang [Rank 2 · BR 3.7] (Squadron: 5, Gold: 170G)
+  Stop 07 [Eastern Alps] ACT II MINI-BOSS: Kurfurst Bf 109 K-4 Ace -> WIN (108.4s, HP=90%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +109G & MINI-BOSS DIRECT PROMOTION: F4U-4 Corsair -> F4U-4B Corsair [Rank 3] (Squadron: 6, Gold: 279G)
+  Stop 08 [Nuremberg] Black Market -> Buy P-51H-5-NA(124G) + TierUp P-51H-5-NA->T1(65G) + TierUp P-51H-5-NA->T2(90G) (gold left: 0G)
+  Stop 09 [Leipzig Outpost] Repair Hangar -> Full Mod Tier (P-51H-5-NA -> Tier III (3/4))
+  Stop 10 [BERLIN] BERLIN BOSS: Griffon Crown Supreme Wing -> WIN (125.9s, HP=93%, kills=3 [snipe=1 bail=2 hull=0])

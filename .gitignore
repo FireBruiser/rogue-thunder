@@ -3,6 +3,11 @@
 artifacts/local-only/*
 !artifacts/local-only/README.md
 
+# Rust build output / local scratch
+**/target/
+experiments/
+openthunder/
+
 # Python / editor scratch
 __pycache__/
 *.pyc

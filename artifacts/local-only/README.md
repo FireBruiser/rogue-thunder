@@ -12,6 +12,7 @@
   - `ailist.blk`：`gamedata/ai/ailist.blk`
   - `defaultai.blk`：`gamedata/ai/defaultai.blk`
 - `indexes/`：`wt-unpack list` 对 `aces.vromfs.bin`、`game.vromfs.bin`、`char.vromfs.bin` 输出的文件清单，可用于核对版本、路径和数量。
+- `p0-baseline/`：P0-02 用的 P-40E 权威静态参考提取（`gamedata/flightmodels/performance/p-40e.blk`、`gamedata/flightmodels/p-40e.blk`、`gamedata/weapons/gunbrowning50_early.blk`）。结构化数值在 `validation/p0/baseline/`，本目录只保留原始提取文本。
 
 ## 导出样本统计（P-40E）
 

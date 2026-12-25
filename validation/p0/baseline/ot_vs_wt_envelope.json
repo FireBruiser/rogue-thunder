@@ -1,0 +1,141 @@
+{
+  "model": "WT-calibrated P-40E config (ISA + Gagg-Farrar supercharger + ram-air, WEP)",
+  "params": {
+    "mass": 3650.0,
+    "wing_area": 21.93,
+    "wing_span": 11.3665,
+    "max_power": 857555.0,
+    "static_thrust": 18500.0,
+    "prop_efficiency": 0.835,
+    "wep_multiplier": 1.278,
+    "wep_manifold_ratio": 1.16,
+    "ram_air_factor": 0.4,
+    "engine_friction": 0.15,
+    "critical_altitude": 3597.0,
+    "cd0": 0.0211,
+    "oswald": 0.9,
+    "mach_crit": 0.68
+  },
+  "rows": [
+    {
+      "alt": 0,
+      "wt_max_kmh": 524.9,
+      "ot_pred_max_kmh": 524.4,
+      "speed_err_pct": -0.1,
+      "wt_climb": 20.95,
+      "ot_pred_climb": 21.37,
+      "climb_err_pct": 2.0,
+      "ot_best_climb_kmh": 183.6,
+      "ot_best_cl_ratio": 1.02,
+      "wt_opt_kmh": 233.7
+    },
+    {
+      "alt": 1000,
+      "wt_max_kmh": 542.2,
+      "ot_pred_max_kmh": 541.1,
+      "speed_err_pct": -0.2,
+      "wt_climb": 20.69,
+      "ot_pred_climb": 21.16,
+      "climb_err_pct": 2.3,
+      "ot_best_climb_kmh": 192.6,
+      "ot_best_cl_ratio": 1.03,
+      "wt_opt_kmh": 233.7
+    },
+    {
+      "alt": 2000,
+      "wt_max_kmh": 559.4,
+      "ot_pred_max_kmh": 558.6,
+      "speed_err_pct": -0.14,
+      "wt_climb": 20.27,
+      "ot_pred_climb": 20.94,
+      "climb_err_pct": 3.3,
+      "ot_best_climb_kmh": 202.3,
+      "ot_best_cl_ratio": 1.03,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 3000,
+      "wt_max_kmh": 572.4,
+      "ot_pred_max_kmh": 571.6,
+      "speed_err_pct": -0.14,
+      "wt_climb": 17.21,
+      "ot_pred_climb": 18.46,
+      "climb_err_pct": 7.3,
+      "ot_best_climb_kmh": 220.7,
+      "ot_best_cl_ratio": 0.96,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 4000,
+      "wt_max_kmh": 562.3,
+      "ot_pred_max_kmh": 564.8,
+      "speed_err_pct": 0.44,
+      "wt_climb": 14.24,
+      "ot_pred_climb": 15.48,
+      "climb_err_pct": 8.7,
+      "ot_best_climb_kmh": 232.2,
+      "ot_best_cl_ratio": 0.96,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 5000,
+      "wt_max_kmh": 552.2,
+      "ot_pred_max_kmh": 556.3,
+      "speed_err_pct": 0.73,
+      "wt_climb": 11.39,
+      "ot_pred_climb": 12.69,
+      "climb_err_pct": 11.4,
+      "ot_best_climb_kmh": 244.8,
+      "ot_best_cl_ratio": 0.96,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 6000,
+      "wt_max_kmh": 540.7,
+      "ot_pred_max_kmh": 545.4,
+      "speed_err_pct": 0.87,
+      "wt_climb": 8.64,
+      "ot_pred_climb": 10.07,
+      "climb_err_pct": 16.5,
+      "ot_best_climb_kmh": 258.1,
+      "ot_best_cl_ratio": 0.96,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 7000,
+      "wt_max_kmh": 527.0,
+      "ot_pred_max_kmh": 531.2,
+      "speed_err_pct": 0.78,
+      "wt_climb": 6.03,
+      "ot_pred_climb": 7.62,
+      "climb_err_pct": 26.3,
+      "ot_best_climb_kmh": 272.9,
+      "ot_best_cl_ratio": 0.96,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 8000,
+      "wt_max_kmh": 509.8,
+      "ot_pred_max_kmh": 511.7,
+      "speed_err_pct": 0.37,
+      "wt_climb": 3.56,
+      "ot_pred_climb": 5.32,
+      "climb_err_pct": 49.4,
+      "ot_best_climb_kmh": 288.7,
+      "ot_best_cl_ratio": 0.97,
+      "wt_opt_kmh": 238.9
+    },
+    {
+      "alt": 9000,
+      "wt_max_kmh": 486.0,
+      "ot_pred_max_kmh": 482.9,
+      "speed_err_pct": -0.63,
+      "wt_climb": 1.18,
+      "ot_pred_climb": 3.15,
+      "climb_err_pct": 167.0,
+      "ot_best_climb_kmh": 306.4,
+      "ot_best_cl_ratio": 0.97,
+      "wt_opt_kmh": 238.9
+    }
+  ]
+}

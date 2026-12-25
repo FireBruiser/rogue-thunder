@@ -1,0 +1,998 @@
+//! Third-person cockpit-centered chase camera, War Thunder style.
+//!
+//! Uses standard third-person 3D game orbit camera logic:
+//! * The orbit pivot tracks the aircraft's cockpit in world space.
+//! * Camera orientation is horizon-level world-space `(yaw, pitch)` (yaw around
+//!   world `+Y`, pitch clamped cleanly to `±85°`, zero unintended roll).
+//! * Normal mouse movement orbits `(yaw, pitch)` directly (1:1, zero lag) and
+//!   sets the mouse-aim target direction in world space, keeping the aiming
+//!   reticle centred in view (Patent US8770979B2).
+//! * Holding **Free look** (`C`) detaches the camera orbit from the flight aim
+//!   direction in **world space** (not aircraft-local space), starting from the
+//!   current view angle so you can scan your six while manoeuvring with the
+//!   keyboard without the camera rolling or snapping. Releasing `C` smoothly
+//!   eases the camera back onto the flight aim direction.
+
+use std::f32::consts::PI;
+
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use bevy::window::{PrimaryWindow, Window};
+use openthunder::keybinds::{FREE_LOOK, ZOOM};
+
+use crate::aircraft::{Aircraft, AircraftSpec, PlayerControlled};
+use crate::flight::{Bindings, MouseAim};
+use crate::menu::GameMenu;
+
+/// Radians of free-look orbit per pixel of mouse movement.
+const LOOK_SENSITIVITY: f32 = 0.0024;
+/// Maximum camera/aim pitch (radians, ~85 degrees) to stay cleanly off the poles.
+pub const MAX_PITCH: f32 = 85.0_f32.to_radians();
+/// Normal vertical field of view (radians, 45 deg).
+const NORMAL_FOV: f32 = std::f32::consts::FRAC_PI_4;
+/// Field of view while zoomed in (radians, ~18 deg).
+const ZOOM_FOV: f32 = 0.32;
+
+/// System set for the chase camera update, so crosshair/HUD projection can run
+/// strictly after the camera transform has been finalised for the current frame.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CameraSet;
+
+/// Marks the camera that follows the player's aircraft.
+#[derive(Component)]
+pub struct ChaseCamera;
+
+/// Wrap any angle into `[-PI, PI]`.
+pub fn wrap_angle(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(2.0 * PI) - PI
+}
+
+/// Build a horizon-level orientation from world-space `(yaw, pitch)`.
+pub fn orientation_from_angles(yaw: f32, pitch: f32) -> Quat {
+    Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch.clamp(-MAX_PITCH, MAX_PITCH))
+}
+
+/// Unit world forward direction for world-space `(yaw, pitch)`.
+pub fn dir_from_angles(yaw: f32, pitch: f32) -> Vec3 {
+    orientation_from_angles(yaw, pitch) * Vec3::NEG_Z
+}
+
+/// Extract world-space `(yaw, pitch)` from a unit direction vector.
+pub fn angles_from_dir(dir: Vec3) -> (f32, f32) {
+    let d = dir.normalize_or_zero();
+    if d.length_squared() < 1e-6 {
+        return (0.0, 0.0);
+    }
+    let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(-MAX_PITCH, MAX_PITCH);
+    let yaw = (-d.x).atan2(-d.z);
+    (yaw, pitch)
+}
+
+/// Cockpit pivot position in world space (the third-person camera orbits this point).
+pub fn cockpit_pivot(transform: &Transform, spec: &AircraftSpec) -> Vec3 {
+    let local_cockpit = Vec3::new(0.0, 0.55, -spec.length * 0.14);
+    transform.translation + transform.rotation * local_cockpit
+}
+
+/// Horizon-level orbit angles (yaw around world `+Y`, pitch around local `+X`).
+#[derive(Clone, Copy)]
+struct OrbitAngles {
+    yaw: f32,
+    pitch: f32,
+}
+
+/// World-space free-look state (`C` key): decoupled from aircraft roll/pitch/yaw.
+#[derive(Resource, Default)]
+pub struct FreeLook {
+    pub active: bool,
+    /// True on the frame `C` was pressed or released so boundary mouse deltas do
+    /// not accidentally nudge the flight aim target.
+    pub boundary_frame: bool,
+    /// World-space yaw around `+Y` (radians).
+    pub yaw: f32,
+    /// World-space pitch (radians, clamped to `[-MAX_PITCH, MAX_PITCH]`).
+    pub pitch: f32,
+}
+
+/// Whether the player has toggled the zoom in, and how far it has eased in.
+#[derive(Resource, Default)]
+pub struct ZoomState {
+    pub active: bool,
+    /// Smoothed zoom, `0.0` (normal) .. `1.0` (fully zoomed).
+    pub amount: f32,
+}
+
+impl ZoomState {
+    /// How much to scale mouse sensitivity by so the cursor still moves the same
+    /// angular distance on screen while zoomed in.
+    pub fn sensitivity_scale(&self) -> f32 {
+        let ratio = ZOOM_FOV / NORMAL_FOV;
+        1.0 - self.amount * (1.0 - ratio)
+    }
+}
+
+impl FreeLook {
+    /// Horizon-level world-space orbit rotation.
+    #[allow(dead_code)]
+    pub fn rotation(&self) -> Quat {
+        orientation_from_angles(self.yaw, self.pitch)
+    }
+}
+
+pub struct ChaseCameraPlugin;
+
+impl Plugin for ChaseCameraPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .add_systems(Startup, spawn_camera)
+            .add_systems(
+                Update,
+                (
+                    // Run before FlightSet so `read_player_input` sees this frame's
+                    // FreeLook state and boundary-frame guard immediately.
+                    free_look_input.before(crate::flight::FlightSet),
+                    chase_camera
+                        .in_set(CameraSet)
+                        .after(crate::flight::FlightSet),
+                ),
+            );
+    }
+}
+
+fn spawn_camera(mut commands: Commands) {
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 1003.0, 18.0).looking_at(Vec3::new(0.0, 1000.0, -30.0), Vec3::Y),
+        ChaseCamera,
+        // Fade distant terrain into the horizon colour.
+        DistanceFog {
+            color: Color::srgb(0.42, 0.64, 0.88),
+            falloff: FogFalloff::Linear {
+                start: 5000.0,
+                end: 38000.0,
+            },
+            ..default()
+        },
+    ));
+}
+
+/// Hold the free-look key (`C`) and move the mouse to orbit the camera in world
+/// space around the cockpit while the aircraft keeps flying on its aim target.
+#[allow(clippy::too_many_arguments)]
+fn free_look_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    bindings: Res<Bindings>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
+    menu: Option<Res<GameMenu>>,
+    spawn_state: Option<Res<crate::spawn_menu::SpawnState>>,
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mouse_aim: Option<Res<MouseAim>>,
+    zoom: Option<Res<ZoomState>>,
+    mut look: ResMut<FreeLook>,
+) {
+    let ui_blocked = menu.as_deref().is_some_and(|m| m.open)
+        || spawn_state.as_deref().is_some_and(|s| s.choosing)
+        || run.as_deref().is_some_and(|r| r.is_ui_open());
+    if ui_blocked {
+        look.boundary_frame = false;
+        look.active = false;
+        return;
+    }
+    if let Ok(window) = windows.single() {
+        if !window.focused {
+            look.boundary_frame = false;
+            look.active = false;
+            return;
+        }
+    }
+
+    let down = bindings.pressed(&keys, &mouse, FREE_LOOK);
+    let was_active = look.active;
+    look.boundary_frame = down != was_active;
+    look.active = down;
+
+    if down {
+        if !was_active {
+            // Seed free-look from the current world aim orientation so pressing C
+            // starts smoothly where the player is already looking (zero snap).
+            if let Some(aim) = mouse_aim.as_deref() {
+                if aim.engaged && aim.target != Vec3::ZERO {
+                    let (yaw, pitch) = aim.world_angles();
+                    look.yaw = yaw;
+                    look.pitch = pitch;
+                }
+            }
+        }
+        let delta = mouse_motion.delta;
+        if delta != Vec2::ZERO {
+            let scale = zoom.as_deref().map_or(1.0, ZoomState::sensitivity_scale);
+            let sens = LOOK_SENSITIVITY * scale;
+            // Mouse right -> look right (negative yaw around +Y); mouse up -> look up.
+            look.yaw = wrap_angle(look.yaw - delta.x * sens);
+            look.pitch = (look.pitch - delta.y * sens).clamp(-MAX_PITCH, MAX_PITCH);
+        }
+    }
+}
+
+/// Per-camera smoothing & showcase state bundled into one `Local` so
+/// `chase_camera` stays well within Bevy's 16-parameter system limit.
+#[derive(Default)]
+struct ChaseCamLocals {
+    orbit: Option<OrbitAngles>,
+    returning_from_free_look: bool,
+    was_free_look: bool,
+    prev_speed: f32,
+    energy: f32,
+    hangar_angle: f32,
+}
+
+/// Bundled Roguelike camera-mode resources keeping `chase_camera` comfortably
+/// under Bevy's 16-parameter system limit.
+#[derive(bevy::ecs::system::SystemParam)]
+struct SpecialCamModes<'w> {
+    run: Option<Res<'w, crate::roguelike::RoguelikeRun>>,
+    briefing_cam: Option<ResMut<'w, crate::europe_briefing::BriefingCameraState>>,
+    death_replay: Option<Res<'w, crate::death_replay::DeathReplayState>>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chase_camera(
+    time: Res<Time>,
+    real_time: Option<Res<Time<Real>>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    bindings: Res<Bindings>,
+    menu: Option<Res<GameMenu>>,
+    spawn_state: Option<Res<crate::spawn_menu::SpawnState>>,
+    mut modes: SpecialCamModes,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    look: Res<FreeLook>,
+    mouse_aim: Res<MouseAim>,
+    mut zoom_state: ResMut<ZoomState>,
+    target: Query<(&Transform, &Aircraft), (With<PlayerControlled>, Without<ChaseCamera>)>,
+    mut camera: Query<(&mut Transform, &mut Projection), With<ChaseCamera>>,
+    mut locals: Local<ChaseCamLocals>,
+) {
+    let locals = &mut *locals;
+    let Ok((mut camera_transform, mut projection)) = camera.single_mut() else {
+        return;
+    };
+
+    // 1. Cinematic Death Replay Camera (Stage 1: 2s Killer Cam -> Stage 2: Looping God's-Eye Slow-Mo!)
+    if modes.run.as_deref().is_some_and(|r| r.is_death_replay()) {
+        if let Some(replay) = modes.death_replay.as_deref() {
+            if let Projection::Perspective(perspective) = &mut *projection {
+                perspective.fov = replay.active_cam_fov;
+            }
+            camera_transform.translation = replay.active_cam_pos;
+            camera_transform.look_at(replay.active_cam_look, Vec3::Y);
+            locals.orbit = None;
+            return;
+        }
+    }
+
+    // 2. God's-Eye 3D Pre-Combat Tactical Briefing Camera (frames the Energy Hemisphere & enemies!)
+    if modes.run.as_deref().is_some_and(|r| r.is_briefing_camera()) {
+        let rdt = real_time.as_deref().map_or(0.016, |t| t.delta_secs());
+        if let Some(ref mut bcam) = modes.briefing_cam {
+            if keys.pressed(KeyCode::KeyQ) {
+                bcam.orbit_yaw_offset -= 1.05 * rdt;
+            }
+            if keys.pressed(KeyCode::KeyE) {
+                bcam.orbit_yaw_offset += 1.05 * rdt;
+            }
+            if let Some(ref env) = bcam.last_envelope {
+                if let Projection::Perspective(perspective) = &mut *projection {
+                    perspective.fov = 46.0_f32.to_radians();
+                }
+                // Frame the entire opposing-airfield battlefield: friendly airfield + forward climb
+                // ellipsoid sector on the near side, enemy intercept formation & enemy airfield ahead!
+                let lead_e = env
+                    .enemies
+                    .first()
+                    .map_or(env.enemy_airfield, |e| e.pos);
+                let center = env.friendly_airfield.lerp(lead_e, 0.56)
+                    + Vec3::Y * (env.player_r_vert * 0.28);
+                let off = bcam.orbit_yaw_offset;
+                let elev = bcam.elevation_deg.clamp(28.0, 72.0).to_radians();
+                let theater_span = env.friendly_airfield.distance(lead_e).max(2600.0);
+                let radius = (theater_span * 1.18 + env.player_r_vert * 0.65).clamp(4200.0, 9600.0);
+                let horiz = radius * elev.cos();
+                // Always start behind-right of Friendly Virtual Airfield looking forward toward Enemy Airfield!
+                let cam_dir_h = (-env.base_fwd * off.cos() + env.base_right * off.sin()).normalize_or_zero();
+                let cam_pos = center + cam_dir_h * horiz + Vec3::Y * (radius * elev.sin());
+                camera_transform.translation = cam_pos;
+                camera_transform.look_at(center, Vec3::Y);
+                locals.orbit = None;
+                return;
+            }
+        }
+    }
+
+    let Ok((aircraft, aircraft_state)) = target.single() else {
+        return;
+    };
+
+    // 3. Cinematic War Thunder Hangar showcase orbit while browsing Hangar / Europe Map / Shop!
+    if modes.run.as_deref().is_some_and(|r| r.is_hangar_camera()) {
+        let rdt = real_time.as_deref().map_or(0.016, |t| t.delta_secs());
+        locals.hangar_angle =
+            (locals.hangar_angle + 0.18 * rdt).rem_euclid(std::f32::consts::TAU);
+        if let Projection::Perspective(perspective) = &mut *projection {
+            perspective.fov = 38.0_f32.to_radians();
+        }
+        let pivot = cockpit_pivot(aircraft, &aircraft_state.spec);
+        let radius = 15.5;
+        let ang = locals.hangar_angle;
+        let offset = Vec3::new(
+            ang.sin() * radius,
+            3.2 + (ang * 0.7).sin() * 0.8,
+            ang.cos() * radius,
+        );
+        camera_transform.translation = pivot + offset;
+        camera_transform.look_at(pivot + Vec3::new(0.0, 0.2, 0.0), Vec3::Y);
+        locals.orbit = None;
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let ui_blocked = menu.as_deref().is_some_and(|m| m.open)
+        || spawn_state.as_deref().is_some_and(|s| s.choosing)
+        || modes.run.as_deref().is_some_and(|r| r.is_ui_open());
+    let input_allowed = !ui_blocked && windows.single().map_or(true, |w| w.focused);
+
+    // --- Zoom: tap RMB to toggle narrow FOV, WT style ---
+    if input_allowed && bindings.just_pressed(&keys, &mouse, ZOOM) {
+        zoom_state.active = !zoom_state.active;
+    }
+    let target_zoom = if zoom_state.active { 1.0 } else { 0.0 };
+    zoom_state.amount +=
+        (target_zoom - zoom_state.amount) * (1.0 - (-12.0 * dt).exp()).clamp(0.0, 1.0);
+    if let Projection::Perspective(perspective) = &mut *projection {
+        perspective.fov = NORMAL_FOV + (ZOOM_FOV - NORMAL_FOV) * zoom_state.amount;
+    }
+
+    // --- Standard 3rd-person world-space orbit angles ---
+    // Normal mode: 1:1 direct lock to MouseAim's world-space (yaw, pitch), just
+    // like any standard third-person 3D game — zero swimming, zero lag, zero
+    // edge-clamping fights, and always horizon-level.
+    // Free-look (C): 1:1 direct lock to world-space FreeLook (yaw, pitch).
+    // On releasing C: smoothly glide back to the aim orientation, then re-lock 1:1.
+    let nose = aircraft.rotation * Vec3::NEG_Z;
+    let (aim_yaw, aim_pitch) = if mouse_aim.engaged && mouse_aim.target != Vec3::ZERO {
+        mouse_aim.world_angles()
+    } else if let Some(current) = locals.orbit {
+        (current.yaw, current.pitch)
+    } else {
+        angles_from_dir(nose)
+    };
+
+    let view = locals.orbit.get_or_insert(OrbitAngles {
+        yaw: aim_yaw,
+        pitch: aim_pitch,
+    });
+
+    if look.active {
+        locals.returning_from_free_look = false;
+        view.yaw = look.yaw;
+        view.pitch = look.pitch;
+    } else {
+        if locals.was_free_look {
+            locals.returning_from_free_look = true;
+        }
+        if locals.returning_from_free_look {
+            let blend = (1.0 - (-18.0 * dt).exp()).clamp(0.0, 1.0);
+            let yaw_delta = wrap_angle(aim_yaw - view.yaw);
+            let pitch_delta = aim_pitch - view.pitch;
+            if yaw_delta.abs() < 0.002 && pitch_delta.abs() < 0.002 {
+                view.yaw = aim_yaw;
+                view.pitch = aim_pitch;
+                locals.returning_from_free_look = false;
+            } else {
+                view.yaw = wrap_angle(view.yaw + yaw_delta * blend);
+                view.pitch = (view.pitch + pitch_delta * blend).clamp(-MAX_PITCH, MAX_PITCH);
+            }
+        } else {
+            view.yaw = aim_yaw;
+            view.pitch = aim_pitch;
+        }
+    }
+    locals.was_free_look = look.active;
+
+    let look_rotation = orientation_from_angles(view.yaw, view.pitch);
+    let look_dir = look_rotation * Vec3::NEG_Z;
+    let cam_up = look_rotation * Vec3::Y;
+
+    // --- Subtle acceleration pull-back for energy feedback (WT style) ---
+    let speed = aircraft_state.velocity.length();
+    let accel = if dt > 1e-4 {
+        (speed - locals.prev_speed) / dt
+    } else {
+        0.0
+    };
+    locals.prev_speed = speed;
+    let target_energy = (accel.abs() * 0.5).clamp(0.0, 5.0);
+    locals.energy += (target_energy - locals.energy) * (1.0 - (-4.0 * dt).exp()).clamp(0.0, 1.0);
+
+    // --- Orbit position around the cockpit pivot ---
+    // Offsetting along camera-local `cam_up` (rather than world `+Y`) keeps the
+    // aircraft consistently framed slightly below the reticle at every pitch
+    // angle, including looking steeply up or down.
+    let pivot = cockpit_pivot(aircraft, &aircraft_state.spec);
+    let distance = 18.0 - 5.0 * zoom_state.amount + locals.energy;
+    let vertical_framing = 2.6 * (1.0 - 0.35 * zoom_state.amount);
+    camera_transform.translation = pivot - look_dir * distance + cam_up * vertical_framing;
+    camera_transform.rotation = look_rotation;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_aircraft() -> Aircraft {
+        Aircraft::new(crate::aircraft::AircraftSpec::from_config(
+            &openthunder::plane_config::default_planes()[0],
+        ))
+    }
+
+    #[test]
+    fn look_rotation_is_identity_at_rest() {
+        let look = FreeLook::default();
+        let rotated = look.rotation() * Vec3::NEG_Z;
+        assert!((rotated - Vec3::NEG_Z).length() < 1e-6);
+    }
+
+    #[test]
+    fn positive_yaw_looks_right() {
+        let look = FreeLook {
+            yaw: -0.5,
+            ..default()
+        };
+        let forward = look.rotation() * Vec3::NEG_Z;
+        assert!(forward.x > 0.0, "expected to look right, got {forward:?}");
+    }
+
+    #[test]
+    fn positive_pitch_looks_up() {
+        let look = FreeLook {
+            pitch: 0.5,
+            ..default()
+        };
+        let forward = look.rotation() * Vec3::NEG_Z;
+        assert!(forward.y > 0.0, "expected to look up, got {forward:?}");
+    }
+
+    #[test]
+    fn free_look_orbits_in_world_space_independent_of_aircraft_roll_and_returns() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, (free_look_input, chase_camera).chain());
+
+        // Start with the aircraft rolled 90 deg right and aiming north (-Z).
+        let plane = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0))
+                    .with_rotation(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2)),
+                test_aircraft(),
+                PlayerControlled,
+            ))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+        {
+            let mut aim = app.world_mut().resource_mut::<MouseAim>();
+            aim.engage_along(Vec3::NEG_Z);
+        }
+
+        // Hold C and move the mouse right: camera orbits right in WORLD space
+        // and stays level with the horizon even though the plane is banked 90 deg.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(200.0, 0.0);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+
+        let rot_during = app.world().get::<Transform>(camera).unwrap().rotation;
+        let fwd_during = rot_during * Vec3::NEG_Z;
+        let up_during = rot_during * Vec3::Y;
+        assert!(fwd_during.x > 0.2, "free-look should look right, got {fwd_during:?}");
+        assert!(
+            up_during.dot(Vec3::Y) > 0.95,
+            "free-look camera must stay horizon-level, got up {up_during:?}"
+        );
+
+        // Rolling the aircraft upside-down while holding C must NOT move the camera.
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+        app.world_mut()
+            .get_mut::<Transform>(plane)
+            .unwrap()
+            .rotation = Quat::from_rotation_z(PI);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+        let rot_after_roll = app.world().get::<Transform>(camera).unwrap().rotation;
+        assert!(
+            rot_during.angle_between(rot_after_roll) < 1e-4,
+            "aircraft roll during C free-look must not rotate the camera"
+        );
+
+        // Release C: camera eases back onto the aim direction (-Z).
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyC);
+        for _ in 0..40 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(0.02));
+            app.update();
+        }
+        let fwd_returned = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+        assert!(
+            fwd_returned.angle_between(Vec3::NEG_Z) < 0.02,
+            "releasing C should return camera to aim, got {fwd_returned:?}"
+        );
+    }
+
+    fn clear_just_pressed(
+        mut keys: ResMut<ButtonInput<KeyCode>>,
+        mut mouse: ResMut<ButtonInput<MouseButton>>,
+    ) {
+        keys.clear();
+        mouse.clear();
+    }
+
+    #[test]
+    fn tapping_zoom_toggles_the_field_of_view() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, (chase_camera, clear_just_pressed).chain());
+
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: NORMAL_FOV,
+                    ..default()
+                }),
+                ChaseCamera,
+            ))
+            .id();
+
+        let fov_of = |app: &App| match app.world().get::<Projection>(camera).unwrap() {
+            Projection::Perspective(perspective) => perspective.fov,
+            _ => unreachable!("the chase camera is a perspective camera"),
+        };
+        let run = |app: &mut App, frames: usize| {
+            for _ in 0..frames {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(std::time::Duration::from_secs_f32(0.05));
+                app.update();
+            }
+        };
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Right);
+        run(&mut app, 80);
+        assert!(
+            fov_of(&app) < NORMAL_FOV * 0.7,
+            "a tap should zoom in, got {}",
+            fov_of(&app)
+        );
+        assert!(app.world().resource::<ZoomState>().active);
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.release(MouseButton::Right);
+            mouse.clear();
+            mouse.press(MouseButton::Right);
+        }
+        run(&mut app, 120);
+        assert!(
+            (fov_of(&app) - NORMAL_FOV).abs() < 0.05,
+            "a second tap should zoom out, got {}",
+            fov_of(&app)
+        );
+        assert!(!app.world().resource::<ZoomState>().active);
+    }
+
+    #[test]
+    fn the_camera_follows_the_aim_direction() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+
+        {
+            let mut aim = app.world_mut().resource_mut::<MouseAim>();
+            aim.engaged = true;
+            aim.target = Quat::from_rotation_y(-0.85) * Vec3::NEG_Z;
+        }
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+
+        let rotation = app.world().get::<Transform>(camera).unwrap().rotation;
+        let forward = rotation * Vec3::NEG_Z;
+        assert!(
+            forward.x > 0.7,
+            "the camera should align immediately with the aim, got {forward:?}"
+        );
+    }
+
+    #[test]
+    fn the_camera_stays_level_with_the_horizon() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0))
+                .with_rotation(Quat::from_rotation_z(1.2)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+        {
+            let mut aim = app.world_mut().resource_mut::<MouseAim>();
+            aim.engaged = true;
+            aim.target = Vec3::NEG_Z;
+        }
+
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+
+        let rotation = app.world().get::<Transform>(camera).unwrap().rotation;
+        let up = rotation * Vec3::Y;
+        assert!(
+            up.dot(Vec3::Y) > 0.99,
+            "the camera should stay level with the horizon, got up {up:?}"
+        );
+    }
+
+    #[test]
+    fn camera_orientation_is_continuous_across_the_old_steep_pitch_switch() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+
+        let above = Vec3::new(0.0, -0.94, -0.341).normalize();
+        let below = Vec3::new(0.0, -0.96, -0.28).normalize();
+        {
+            let mut aim = app.world_mut().resource_mut::<MouseAim>();
+            aim.engaged = true;
+            aim.target = above;
+        }
+        app.update();
+        let q_above = app.world().get::<Transform>(camera).unwrap().rotation;
+
+        app.world_mut().resource_mut::<MouseAim>().target = below;
+        app.update();
+        let q_below = app.world().get::<Transform>(camera).unwrap().rotation;
+
+        let rotation_jump = q_above.angle_between(q_below).to_degrees();
+        let direction_change = above.angle_between(below).to_degrees();
+        assert!(
+            rotation_jump < direction_change + 1.0,
+            "camera rolled abruptly across the steep pitch region: {rotation_jump:.1} deg jump for a {direction_change:.1} deg change"
+        );
+    }
+
+    #[test]
+    fn camera_sweeping_across_top_or_bottom_near_vertical_is_monotonic() {
+        use openthunder::keybinds::Keybinds;
+
+        for pitch_deg in [-79.0_f32, 79.0] {
+            let mut app = App::new();
+            app.insert_resource(Time::<()>::default())
+                .init_resource::<ButtonInput<KeyCode>>()
+                .init_resource::<ButtonInput<MouseButton>>()
+                .init_resource::<FreeLook>()
+                .init_resource::<ZoomState>()
+                .init_resource::<MouseAim>()
+                .insert_resource(Bindings::from_config(&Keybinds::default()))
+                .add_systems(Update, chase_camera);
+            app.world_mut().spawn((
+                Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+                test_aircraft(),
+                PlayerControlled,
+            ));
+            let camera = app
+                .world_mut()
+                .spawn((
+                    Transform::default(),
+                    Projection::Perspective(PerspectiveProjection::default()),
+                    ChaseCamera,
+                ))
+                .id();
+            let dir_at = |az: f32| {
+                Quat::from_rotation_y(az) * Quat::from_rotation_x(pitch_deg.to_radians()) * Vec3::NEG_Z
+            };
+            let yaw_of = |app: &App| {
+                let f = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+                (-f.x).atan2(-f.z)
+            };
+
+            {
+                let mut aim = app.world_mut().resource_mut::<MouseAim>();
+                aim.engaged = true;
+                aim.target = dir_at(0.0);
+            }
+            app.update();
+
+            let mut prev_yaw = yaw_of(&app);
+            let mut total = 0.0_f32;
+            let mut biggest_backward = 0.0_f32;
+            for step in 1..=20 {
+                let az = 0.7 * (step as f32 / 20.0);
+                app.world_mut().resource_mut::<MouseAim>().target = dir_at(az);
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(std::time::Duration::from_secs_f32(0.02));
+                app.update();
+                let yaw = yaw_of(&app);
+                let delta = wrap_angle(yaw - prev_yaw);
+                total += delta;
+                biggest_backward = biggest_backward.max(-delta);
+                prev_yaw = yaw;
+            }
+            assert!(
+                total > 0.65 && total < 0.75,
+                "pitch {pitch_deg}: camera yaw should match sweep, got {total:.3} rad"
+            );
+            assert!(
+                biggest_backward < 0.001,
+                "pitch {pitch_deg}: camera reversed direction (backward {biggest_backward:.4} rad)"
+            );
+        }
+    }
+
+    #[test]
+    fn the_camera_centres_the_desired_direction() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+
+        let target = Quat::from_rotation_y(-0.3) * Vec3::NEG_Z;
+        {
+            let mut aim = app.world_mut().resource_mut::<MouseAim>();
+            aim.engaged = true;
+            aim.target = target;
+        }
+        app.update();
+
+        let rotation = app.world().get::<Transform>(camera).unwrap().rotation;
+        let forward = rotation * Vec3::NEG_Z;
+        assert!(
+            forward.angle_between(target) < 1e-4,
+            "the camera should look along the desired direction, got {forward:?}"
+        );
+    }
+
+    #[test]
+    fn cockpit_orbit_keeps_consistent_framing_when_looking_steeply_up_or_down() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+
+        let aircraft = test_aircraft();
+        let plane_tf = Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0));
+        let pivot = cockpit_pivot(&plane_tf, &aircraft.spec);
+        app.world_mut()
+            .spawn((plane_tf, aircraft, PlayerControlled));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+
+        for pitch_deg in [-80.0_f32, 0.0, 80.0] {
+            {
+                let mut aim = app.world_mut().resource_mut::<MouseAim>();
+                aim.engaged = true;
+                aim.target = dir_from_angles(0.0, pitch_deg.to_radians());
+            }
+            app.update();
+            let cam_tf = *app.world().get::<Transform>(camera).unwrap();
+            let to_pivot = pivot - cam_tf.translation;
+            let cam_fwd = cam_tf.rotation * Vec3::NEG_Z;
+            let cam_up = cam_tf.rotation * Vec3::Y;
+            let depth = to_pivot.dot(cam_fwd);
+            let vertical = to_pivot.dot(cam_up);
+            assert!(
+                (depth - 18.0).abs() < 0.2,
+                "pitch {pitch_deg}: orbit depth should stay constant ~18m, got {depth:.2}"
+            );
+            assert!(
+                (vertical + 2.6).abs() < 0.2,
+                "pitch {pitch_deg}: cockpit should stay framed ~2.6m below screen centre, got {vertical:.2}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_camera_pulls_back_under_acceleration() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, chase_camera);
+
+        let mut aircraft = test_aircraft();
+        aircraft.velocity = Vec3::NEG_Z * 100.0;
+        let plane = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+                aircraft,
+                PlayerControlled,
+            ))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+
+        for _ in 0..60 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(0.05));
+            app.world_mut().get_mut::<Aircraft>(plane).unwrap().velocity += Vec3::NEG_Z;
+            app.update();
+        }
+
+        let plane_pos = app.world().get::<Transform>(plane).unwrap().translation;
+        let camera_pos = app.world().get::<Transform>(camera).unwrap().translation;
+        let distance = (camera_pos - plane_pos).length();
+        assert!(
+            distance > 19.0,
+            "the camera should pull back under acceleration, got {distance:.1} m"
+        );
+    }
+}

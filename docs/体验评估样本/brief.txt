@@ -1,0 +1,44 @@
+
+=== WWII EUROPE SQUADRON ROGUELIKE BENCHMARK (5000 runs in 10.96s) ===
+P-36A Hawk timeout=249 first_fail=118
+  P-36A Hawk         | Clear: 147/1000 ( 14.7%) | Combats: 2.7 Evts:0.9 | Kills: 6.4 | WinCombat: 7.4m | Spaded: 0
+He 112 B-0 timeout=157 first_fail=416
+  He 112 B-0         | Clear: 28/1000 (  2.8%) | Combats: 1.5 Evts:0.5 | Kills: 4.0 | WinCombat: 9.0m | Spaded: 0
+Ki-27 otsu timeout=131 first_fail=7
+  Ki-27 otsu         | Clear: 531/1000 ( 53.1%) | Combats: 5.2 Evts:1.2 | Kills:11.7 | WinCombat: 6.8m | Spaded: 0
+Hurricane Mk I/L timeout=143 first_fail=340
+  Hurricane Mk I/L   | Clear: 91/1000 (  9.1%) | Combats: 1.7 Evts:0.5 | Kills: 4.4 | WinCombat: 8.6m | Spaded: 0
+I-153 M-62 timeout=214 first_fail=8
+  I-153 M-62         | Clear: 179/1000 ( 17.9%) | Combats: 3.1 Evts:0.9 | Kills: 7.3 | WinCombat: 6.9m | Spaded: 0
+
+OVERALL CLEAR RATE: 976/5000 (19.5%) | Avg Win Combat Time: 7.1 min (est total w/ UI: ~10.1 min)
+KILL MECHANIC BREAKDOWN: Pilot Snipes 19.7% (6685) | Active Bailouts 75.3% (25493) | Airframe/Crash 5.0% (1680)
+Deaths by Col [0..11]: [889, 882, 367, 313, 308, 9, 370, 102, 98, 0, 686, 0] | Reasons: {"TIMEOUT": 894, "BAIL_ENGINE": 2, "PILOT_SNIPED": 15, "KILLED": 82, "BAIL_WING_TAIL": 3001, "BAIL_DIVE": 29, "CRASH": 1}
+Top Killer Encounters:
+  1609x  Act I: Biplane & Featherweight Flight
+  445x  Act I: Fast Scout Interceptor Pair
+  267x  Act I: Channel Defense Pair
+  254x  Act II: Emil & Warhawk Intercept
+  245x  BERLIN BOSS: Griffon Crown Supreme Wing
+  175x  BERLIN BOSS: Hayate & Red Tempest Dual Superprops
+
+--- Sample Full 11-Stop Europe Run (P-36A Hawk -> F8F-1B Bearcat, won=true, kills=17, combat=7.3m, mods=3) ---
+  Opening Blessing -> Precision Air-Target Belts
+  Stop 00 [Ireland (Shannon)] Act I: Fast Scout Interceptor Pair -> WIN (39.1s, HP=99%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +53G & Collected F2A-3 Buffalo [Rank 1 · BR 2.3] (Squadron: 2, Gold: 83G)
+  Stop 01 [Irish Sea] Act I: Channel Defense Pair -> WIN (70.4s, HP=99%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +56G & Collected P-36C Hawk [Rank 1 · BR 1.7] (Squadron: 3, Gold: 139G)
+  Stop 02 [Midlands UK] Event: Master Mechanic Field Tune-Up -> Harmonize Squadron Guns
+  Stop 03 [Dover Strait] Act I: Early Monoplane Patrol Pair -> WIN (30.7s, HP=99%, kills=2 [snipe=1 bail=1 hull=0])
+     -> +62G & Collected P-36C Hawk [Rank 1 · BR 1.7] (Squadron: 4, Gold: 201G)
+  Stop 04 [Normandy] ACT I MINI-BOSS: Black Eagle Bf 109 E-4 -> WIN (32.9s, HP=90%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +106G & MINI-BOSS DIRECT PROMOTION: F2A-3 Buffalo -> F4U-4 Corsair [Rank 2] (Squadron: 5, Gold: 307G)
+  Stop 05 [Pas-de-Calais] Black Market -> TierUp F4U-4 Corsair->T1(65G) + TierUp F4U-4 Corsair->T2(90G) (gold left: 152G)
+  Stop 06 [Ardennes] Act II: Friedrich & Mustang Patrol -> WIN (111.6s, HP=97%, kills=2 [snipe=0 bail=2 hull=0])
+     -> +46G & Collected P-51C-10 Mustang [Rank 2 · BR 3.7] (Squadron: 6, Gold: 198G)
+  Stop 07 [Ruhr Valley] ACT II MINI-BOSS: Kurfurst Bf 109 K-4 Ace -> WIN (29.7s, HP=93%, kills=2 [snipe=2 bail=0 hull=0])
+     -> +123G & MINI-BOSS DIRECT PROMOTION: F4U-4 Corsair -> F4U-4B Corsair [Rank 3] (Squadron: 7, Gold: 321G)
+  Stop 08 [Hanover Line] Act III: Corsair & Thunderbolt Flight -> WIN (89.4s, HP=98%, kills=2 [snipe=1 bail=1 hull=0])
+     -> +66G & Collected F8F-1B Bearcat [Rank 3 · BR 6.3] (Squadron: 8, Gold: 387G)
+  Stop 09 [Elbe Strip] Repair Hangar -> Full Mod Tier (F8F-1B Bearcat -> Tier I (1/4))
+  Stop 10 [BERLIN] BERLIN BOSS: Hayate & Red Tempest Dual Superprops -> WIN (35.9s, HP=93%, kills=3 [snipe=2 bail=1 hull=0])

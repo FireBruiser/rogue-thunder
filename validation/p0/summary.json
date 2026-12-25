@@ -1,0 +1,94 @@
+{
+  "generated_at": "2026-12-24T00:31:00+08:00",
+  "reference_machine": "Reference-R 锁定规格见 docs/验收口径.md；P0 实测均在更高配开发机（Ryzen 7 9800X3D / 32GB / RTX 5090 D / NVMe）完成",
+  "gates": {
+    "G1_feel": {
+      "status": "NOT_PASSED (P1 gate)",
+      "static_authoritative_baseline": "DELIVERED: validation/p0/baseline/wt_static_baseline.json",
+      "dynamic_WT_capture": "DEFERRED_TO_P1-02",
+      "route_b_first_pass_speed_error_pct_range": [
+        -16.1,
+        -7.8
+      ],
+      "route_b_first_pass_low_alt_climb_error_pct": -30.6
+    },
+    "G2_zero_account_zero_front": {
+      "route_a": "FAIL: normal entry needs local account/login; dev arg bypass still shows account qwe123456 and tank hangar/store/battle-pass UI",
+      "route_b": "PASS (graybox --p0-probe): no account/login/server/menu; P1-01 makes direct-to-battle the default path"
+    },
+    "G3_launch_to_playable_10s": {
+      "route_a": {
+        "status": "FAIL",
+        "hangar_loaded_s": 15.89,
+        "hangar_model_ready_s": 22.22,
+        "still_in_hangar_at_s": 30.5
+      },
+      "route_b": {
+        "status": "PASS_ON_DEV_MACHINE_PROVISIONAL",
+        "run1_control_armed_ms": 2027.7,
+        "run2_control_armed_ms": 1046.2,
+        "regression_20": {
+          "min_ms": 990.3,
+          "p50_ms": 1006,
+          "p95_ms": 1046.9,
+          "max_ms": 1267.2
+        },
+        "reference_r_cold_start": "PENDING_P1_07_P4"
+      },
+      "note": "P0 回归为同一会话连续启动；Reference-R 重启冷启动 3 次 + 清缓存 20 次在 P1/P4 执行"
+    },
+    "ai_next_action": {
+      "route_a": "NOT_DEMONSTRATED: original AI runtime branch opaque; no next-action interface",
+      "route_b": "PASS_MINIMAL: next_action planned ahead and executed; smoke run shows 5 AI_PLAN and 2 AI_EXECUTE"
+    },
+    "deliverability": {
+      "route_a": "FAIL_PROJECT_POLICY (90.9GB proprietary client)",
+      "route_b": "VIABLE (GPL-3.0-or-later client; extracted WT data local-only reference only)"
+    }
+  },
+  "p0_tasks": {
+    "P0-01": {
+      "status": "DONE",
+      "evidence": "docs/验收口径.md"
+    },
+    "P0-02": {
+      "status": "DONE_STATIC_BASELINE_DYNAMIC_P1-02",
+      "evidence": "validation/p0/baseline/README.md"
+    },
+    "P0-03": {
+      "status": "DONE",
+      "evidence": [
+        "validation/p0/route-a/README.md",
+        "validation/p0/route-b/README.md"
+      ]
+    },
+    "P0-04": {
+      "status": "DONE",
+      "decision": "Route B selected; Route A rejected",
+      "evidence": "docs/底座选型决策.md"
+    },
+    "P0-05": {
+      "status": "DONE",
+      "evidence": [
+        "game/",
+        "tools/p0/verify_p0.ps1",
+        "tools/p0/regression.ps1",
+        "validation/p0/skeleton/README.md"
+      ],
+      "cargo_tests": "79 passed"
+    }
+  },
+  "feedback_fixes_after_first_playtest": [
+    "default keys: W/S pitch, Shift throttle+WEP, Ctrl throttle down, A/D/Q/E preserved, arrows alt pitch",
+    "mouse aim rotated around world-horizontal basis so horizontal motion cannot add elevation drift; camera follow 8 -> 14; aim snap assist default off",
+    "P-40E has_wep=true, wep_multiplier=1.278"
+  ],
+  "remaining_open_for_P1": [
+    "G1 dynamic WT P-40E capture and tuning/blind test",
+    "Reference-R cold start test",
+    "P-40E exterior glTF import",
+    "P1-01 default path direct-to-battle without --p0-probe",
+    "P1-02/03 feel, instructor, stall/spin, gun/damage gaps",
+    "user retest of aim/keybind fixes pending"
+  ]
+}
