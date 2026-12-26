@@ -1,4 +1,4 @@
-//! Plane definitions.
+﻿//! Plane definitions.
 //!
 //! A plane is a directory on the server (`planes/<id>/plane.conf`) holding its
 //! flight-model configuration and its (procedural) model parameters. The same
@@ -47,6 +47,8 @@ pub struct PlaneConfig {
     pub id: String,
     /// Display name (also the id used on the wire).
     pub name: String,
+    /// True for turbojet / turbofan / rocket aircraft (direct thrust + supersonic wave-drag model).
+    pub is_jet: bool,
 
     // --- Flight model ---
     pub mass: f32,
@@ -131,6 +133,7 @@ impl Default for PlaneConfig {
         Self {
             id: "plane".to_string(),
             name: "Plane".to_string(),
+            is_jet: false,
             mass: 3_000.0,
             wing_area: 20.0,
             wing_span: 10.0,
@@ -317,6 +320,7 @@ impl PlaneConfig {
 
             match key {
                 "name" => plane.name = value.to_string(),
+                "is_jet" => plane.is_jet = parse_bool(value).unwrap_or(plane.is_jet),
                 "mass" => plane.mass = parse_f32(value).unwrap_or(plane.mass),
                 "wing_area" => plane.wing_area = parse_f32(value).unwrap_or(plane.wing_area),
                 "wing_span" => plane.wing_span = parse_f32(value).unwrap_or(plane.wing_span),
@@ -451,6 +455,9 @@ impl PlaneConfig {
         let mut out = String::new();
         let _ = writeln!(out, "# {} ({})", self.name, self.id);
         let _ = writeln!(out, "name = {}", self.name);
+        if self.is_jet {
+            let _ = writeln!(out, "is_jet = true");
+        }
         let _ = writeln!(out, "mass = {}", self.mass);
         let _ = writeln!(out, "wing_area = {}", self.wing_area);
         let _ = writeln!(out, "wing_span = {}", self.wing_span);
@@ -567,6 +574,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "f4u-4-corsair".to_string(),
             name: "F4U-4 Corsair".to_string(),
+            is_jet: false,
             mass: 5_173.0,
             wing_area: 30.01,
             wing_span: 12.49,
@@ -650,6 +658,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "bf-109-g6".to_string(),
             name: "Bf 109 G-6".to_string(),
+            is_jet: false,
             mass: 3_003.0,
             wing_area: 16.20,
             wing_span: 9.86,
@@ -738,6 +747,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "spitfire-f-mk-ixc".to_string(),
             name: "Spitfire F Mk IXc".to_string(),
+            is_jet: false,
             mass: 3_217.0,
             wing_area: 22.48,
             wing_span: 11.25,
@@ -827,6 +837,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "p-40e-warhawk".to_string(),
             name: "P-40E Warhawk".to_string(),
+            is_jet: false,
             mass: 3_650.0,
             wing_area: 21.93,
             wing_span: 11.3665,
@@ -910,6 +921,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "a6m3-zero".to_string(),
             name: "A6M3 Zero".to_string(),
+            is_jet: false,
             mass: 2_423.0,
             wing_area: 22.40,
             wing_span: 11.00,
@@ -990,12 +1002,13 @@ pub fn default_planes() -> Vec<PlaneConfig> {
             ],
         },
         // ====================================================================
-        // RANK I STARTER PROPS (BR 1.3 - 2.3) — Calibrated from WT 2.61.0.11
+        // RANK I STARTER PROPS (BR 1.3 - 2.3) 鈥?Calibrated from WT 2.61.0.11
         // ====================================================================
         // P-36A Hawk (BR 1.3, P&W R-1830-13, 1025 hp mil / 1190 hp WEP).
         PlaneConfig {
             id: "p-36a-hawk".to_string(),
             name: "P-36A Hawk".to_string(),
+            is_jet: false,
             mass: 2_340.0,
             wing_area: 21.93,
             wing_span: 11.38,
@@ -1079,6 +1092,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "he-112-b0".to_string(),
             name: "He 112 B-0".to_string(),
+            is_jet: false,
             mass: 1_860.0,
             wing_area: 16.98,
             wing_span: 9.10,
@@ -1162,6 +1176,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "ki-27-otsu".to_string(),
             name: "Ki-27 otsu".to_string(),
+            is_jet: false,
             mass: 1_355.0,
             wing_area: 18.54,
             wing_span: 11.31,
@@ -1233,6 +1248,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "hurricane-mk1".to_string(),
             name: "Hurricane Mk I/L".to_string(),
+            is_jet: false,
             mass: 2_825.0,
             wing_area: 23.93,
             wing_span: 12.19,
@@ -1313,6 +1329,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "i-153-m62".to_string(),
             name: "I-153 M-62".to_string(),
+            is_jet: false,
             mass: 1_660.0,
             wing_area: 22.14,
             wing_span: 10.00,
@@ -1386,12 +1403,13 @@ pub fn default_planes() -> Vec<PlaneConfig> {
             }],
         },
         // ====================================================================
-        // RANK II MID-WAR WORKHORSES (BR 3.0 - 3.7) — Calibrated from WT 2.61
+        // RANK II MID-WAR WORKHORSES (BR 3.0 - 3.7) 鈥?Calibrated from WT 2.61
         // ====================================================================
         // Bf 109 E-4 (BR 3.0, DB 601Aa, 1020 hp mil / 1134 hp WEP, 2x 20mm MG FF/M + 2x MG 17).
         PlaneConfig {
             id: "bf-109-e4".to_string(),
             name: "Bf 109 E-4".to_string(),
+            is_jet: false,
             mass: 2_320.0,
             wing_area: 16.20,
             wing_span: 9.87,
@@ -1475,6 +1493,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "yak-1b".to_string(),
             name: "Yak-1B".to_string(),
+            is_jet: false,
             mass: 2_605.0,
             wing_area: 17.14,
             wing_span: 10.00,
@@ -1558,6 +1577,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "spitfire-mk-vb".to_string(),
             name: "Spitfire Mk Vb".to_string(),
+            is_jet: false,
             mass: 2_805.0,
             wing_area: 22.48,
             wing_span: 11.23,
@@ -1643,11 +1663,12 @@ pub fn default_planes() -> Vec<PlaneConfig> {
             ],
         },
         // ====================================================================
-        // RANK III ADDITIONAL ICONIC ACE (BR 4.3) — Fw 190 A-5 Butcher Bird
+        // RANK III ADDITIONAL ICONIC ACE (BR 4.3) 鈥?Fw 190 A-5 Butcher Bird
         // ====================================================================
         PlaneConfig {
             id: "fw-190-a5".to_string(),
             name: "Fw 190 A-5".to_string(),
+            is_jet: false,
             mass: 3_610.0,
             wing_area: 18.30,
             wing_span: 10.51,
@@ -1728,12 +1749,13 @@ pub fn default_planes() -> Vec<PlaneConfig> {
             ],
         },
         // ====================================================================
-        // RANK IV LEGENDARY SUPERPROPS (BR 6.0 - 6.7) — Calibrated from WT 2.61
+        // RANK IV LEGENDARY SUPERPROPS (BR 6.0 - 6.7) 鈥?Calibrated from WT 2.61
         // ====================================================================
         // Ta 152 H-1 (BR 6.0, Jumo 213E-1 MW-50, 1730 hp mil / 2050 hp WEP, 14.44m super-span!).
         PlaneConfig {
             id: "ta-152-h1".to_string(),
             name: "Ta 152 H-1".to_string(),
+            is_jet: false,
             mass: 4_515.0,
             wing_area: 23.50,
             wing_span: 14.44,
@@ -1817,6 +1839,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "la-9".to_string(),
             name: "La-9".to_string(),
+            is_jet: false,
             mass: 3_030.0,
             wing_area: 17.72,
             wing_span: 9.80,
@@ -1893,6 +1916,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "p-51h-5-na".to_string(),
             name: "P-51H-5-NA".to_string(),
+            is_jet: false,
             mass: 3_785.0,
             wing_area: 21.93,
             wing_span: 11.28,
@@ -1971,6 +1995,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "ki-84-hei".to_string(),
             name: "Ki-84 Hei".to_string(),
+            is_jet: false,
             mass: 3_100.0,
             wing_area: 21.00,
             wing_span: 11.24,
@@ -2054,6 +2079,7 @@ pub fn default_planes() -> Vec<PlaneConfig> {
         PlaneConfig {
             id: "spitfire-f-mk-24".to_string(),
             name: "Spitfire F Mk 24".to_string(),
+            is_jet: false,
             mass: 3_795.0,
             wing_area: 22.68,
             wing_span: 11.25,
@@ -2129,6 +2155,11 @@ pub fn default_planes() -> Vec<PlaneConfig> {
     ];
     let mut planes = base;
     planes.extend(crate::plane_roster_ext::extended_planes());
+    planes.extend(crate::ussr_tree_data::ussr_extra_configs());
+    planes.extend(crate::usa_tree_data::usa_extra_configs());
+    planes.extend(crate::gbr_tree_data::gbr_extra_configs());
+    planes.extend(crate::jpn_tree_data::jpn_extra_configs());
+    planes.extend(crate::ger_tree_data::ger_extra_configs());
     planes
 }
 

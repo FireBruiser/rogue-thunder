@@ -558,19 +558,23 @@ fn step_death_replay(
                     }
                 }
 
-                // 4. Pooled tracer streak meshes (40 reusable tracer bolts)
-                let t_mesh = meshes.add(Cuboid::new(0.42, 0.42, 11.0));
+                // 4. Pooled War Thunder crossed-quad textured HDR tracer bolts (40 reusable slots)
+                let t_mesh = meshes.add(crate::combat::build_wt_tracer_mesh());
                 let t_mat = materials.add(StandardMaterial {
-                    base_color: Color::srgb(1.0, 0.45, 0.22),
-                    emissive: LinearRgba::rgb(5.0, 1.4, 0.35),
+                    base_color: Color::srgba(1.0, 0.45, 0.22, 0.96),
+                    emissive: LinearRgba::rgb(8.0, 1.8, 0.45),
                     unlit: true,
+                    double_sided: true,
+                    cull_mode: None,
+                    alpha_mode: AlphaMode::Add,
                     ..default()
                 });
                 for i in 0..40 {
                     commands.spawn((
                         Mesh3d(t_mesh.clone()),
                         MeshMaterial3d(t_mat.clone()),
-                        Transform::default(),
+                        Transform::from_scale(Vec3::new(0.42, 0.42, 11.0)),
+                        bevy::light::NotShadowCaster,
                         Visibility::Hidden,
                         ReplayGhost,
                         ReplayTracerVisual(i),

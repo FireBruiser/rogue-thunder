@@ -8,6 +8,7 @@ license = "GPL-3.0-or-later"
 default-run = "openthunder"
 
 [dependencies]
+tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 # Bevy 0.19. We use an explicit feature list instead of the `3d`/`ui` umbrella
 # features so that we can drop `bevy_gilrs` (gamepad support). gilrs needs the
 # system `libudev` development package, which is not required for this prototype.
@@ -34,6 +35,8 @@ bevy = { version = "0.19", default-features = false, features = [
     "bevy_pbr",
     "bevy_render",
     "bevy_core_pipeline",
+    "bevy_anti_alias",
+    "bevy_post_process",
     "bevy_mikktspace",
     # glTF/GLB models (custom aircraft + mission objects).
     "bevy_gltf",
@@ -41,6 +44,7 @@ bevy = { version = "0.19", default-features = false, features = [
     "png",
     "ktx2",
     "zstd_rust",
+    "smaa_luts",
     "tonemapping_luts",
     # UI + text (HUD)
     "bevy_text",
@@ -51,6 +55,16 @@ bevy = { version = "0.19", default-features = false, features = [
 
 # Used by the TUI launcher for raw terminal mode and terminal sizing.
 libc = "0.2"
+
+# Direct native War Thunder `.grp` aircraft (skeleton + PBR + ACL animations) and `levels/*.bin` map unpacker.
+wt-unpack = { path = "../third_party/wt-unpack", features = ["bridge"] }
+rewrite-bridge = "0.4"
+
+[features]
+default = []
+# Optional native NVIDIA DLSS Super Resolution via Bevy 0.19 `dlss_wgpu`.
+# Requires NVIDIA DLSS SDK (`DLSS_SDK`), Vulkan SDK (`VULKAN_SDK`), and `clang` at build time.
+dlss = ["bevy/dlss"]
 
 # Bevy is extremely slow in a fully unoptimized debug build. Optimize the
 # dependencies while keeping our own crate fast to recompile and link.

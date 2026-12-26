@@ -23,7 +23,7 @@
 //!      accounting for target velocity, turn-G acceleration, bullet drag & drop.
 //! 3. **Truthful Plan-Before-Execute Intent & 3D Overhead Nameplate**:
 //!    Every tactical switch queues a real [`PlannedMove`] displayed directly
-//!    under the enemy's callsign in 3D space (with off-screen directional edge
+//!    above the enemy's callsign in 3D space (with off-screen directional edge
 //!    arrow). Both live play and headless self-play call [`step_fighter_ai`].
 
 use std::collections::{HashMap, HashSet};
@@ -37,6 +37,7 @@ use crate::combat::{DRAG as COMBAT_DRAG, GRAVITY, Projectile};
 use crate::damage::DamageModel;
 use crate::flight::{FlightSet, instructor_fly_toward};
 use crate::p0_probe::AiControlled;
+use crate::spotting::contacts::{AirframeSize, Contact, ContactDot};
 use crate::world::Ground;
 
 /// Number of continuous genes in [`AiPolicyParams`].
@@ -248,6 +249,16 @@ impl AiPolicyParams {
             p.sustained_aoa_frac = 0.76;
             p.gun_fire_range = 750.0;
             p.gun_fire_err_deg = 2.40;
+            p
+        // --- Cold War & Modern Soviet Jets ---
+        } else if openthunder::planes::is_jet(plane_key) {
+            let mut p = Self::f4u4_champion();
+            p.corner_ias = 168.0;
+            p.min_fight_ias = 95.0;
+            p.zoom_exit_ias = 235.0;
+            p.gun_enter_range = 1450.0;
+            p.gun_fire_range = 1050.0;
+            p.gun_fire_err_deg = 2.60;
             p
         // --- Rank III Iconic Aces (BR 4.0 - 5.3) ---
         } else if k.contains("f4u") || k.contains("corsair") || k.contains("f2a") || k.contains("p-39") {
@@ -1081,8 +1092,6 @@ struct AiNameplateRoot;
 struct AiNameplateTitle;
 #[derive(Component)]
 struct AiNameplateIntent;
-#[derive(Component)]
-struct AiNameplateLink;
 
 #[derive(Resource, Default)]
 struct AiNameplates(HashMap<Entity, (Entity, Entity, Entity, Entity)>);
@@ -2243,18 +2252,19 @@ fn fighter_ai_step(
     }
 }
 
-/// Spawn a 2-line 3D nameplate for every `FighterAi` entity, and despawn stale ones.
+/// Keep one reusable contact ribbon per enemy aircraft.
 fn sync_ai_nameplates(
     mut commands: Commands,
     font: Res<NameplateFont>,
     mut plates: ResMut<AiNameplates>,
+    paper: Option<Res<crate::roguelike_ui::air_art::Stationery>>,
     bots: Query<Entity, With<FighterAi>>,
 ) {
     let live: HashSet<Entity> = bots.iter().collect();
 
     for entity in &live {
         if !plates.0.contains_key(entity) {
-            let mut link_id = Entity::PLACEHOLDER;
+            let mut dot_id = Entity::PLACEHOLDER;
             let mut title_id = Entity::PLACEHOLDER;
             let mut intent_id = Entity::PLACEHOLDER;
             let root = commands
@@ -2262,36 +2272,57 @@ fn sync_ai_nameplates(
                     Node {
                         position_type: PositionType::Absolute,
                         display: Display::None,
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::FlexStart,
-                        padding: UiRect::axes(px(6), px(3)),
-                        row_gap: px(1),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
                         ..default()
                     },
-                    BackgroundColor(Color::srgba(0.05, 0.07, 0.10, 0.76)),
-                    GlobalZIndex(7),
+                    ImageNode {
+                        image_mode: bevy::ui::widget::NodeImageMode::Stretch,
+                        ..default()
+                    },
+                    GlobalZIndex(4),
                     AiNameplateRoot,
                 ))
                 .with_children(|col| {
                     title_id = col
                         .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                top: percent(0.),
+                                left: percent(0.),
+                                width: percent(100.),
+                                height: percent(68.),
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
                             Text::new(""),
+                            TextLayout::justify(Justify::Center),
                             TextFont {
-                                font: font.source.clone(),
+                                font: paper
+                                    .as_deref()
+                                    .and_then(|p| p.bold.clone())
+                                    .unwrap_or_else(|| font.source.clone()),
                                 font_size: FontSize::Px(15.0),
                                 ..default()
                             },
                             TextColor(Color::srgb(1.0, 0.36, 0.36)),
+                            crate::hud::instruments::ink_shadow(),
                             AiNameplateTitle,
                         ))
                         .id();
-                    link_id = col.spawn((
-                        Node { position_type: PositionType::Absolute, height: px(1.5), ..default() },
-                        BackgroundColor(Color::WHITE), AiNameplateLink,
-                    )).id();
+                    dot_id = col.spawn(ContactDot::bundle()).id();
                     intent_id = col
                         .spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                bottom: percent(102.),
+                                padding: UiRect::axes(px(5.), px(2.)),
+                                ..default()
+                            },
                             Text::new(""),
+                            TextLayout::no_wrap(),
+                            BackgroundColor(crate::ui_theme::HUD_PANEL_BG),
+                            crate::hud::instruments::ink_shadow(),
                             TextFont {
                                 font: font.source.clone(),
                                 font_size: FontSize::Px(14.0),
@@ -2303,7 +2334,9 @@ fn sync_ai_nameplates(
                         .id();
                 })
                 .id();
-            plates.0.insert(*entity, (root, title_id, intent_id, link_id));
+            plates
+                .0
+                .insert(*entity, (root, title_id, intent_id, dot_id));
         }
     }
 
@@ -2317,36 +2350,33 @@ fn sync_ai_nameplates(
     });
 }
 
-/// Place labels close to their target without covering the sight, telemetry or
-/// another label. Try the nearest free row, then a neighbouring column.
-fn place_nameplate(anchor: Vec2, size: Vec2, used: &mut Vec<Rect>) -> Vec2 {
-    let bounds = Vec2::new(258., 48.);
-    let max = (size - bounds - Vec2::splat(8.)).max(Vec2::splat(8.));
-    let sight = Rect::from_center_size(size * 0.5, Vec2::new(140., 110.));
-    let base = (anchor - Vec2::new(96., 56.)).clamp(Vec2::splat(8.), max);
-    let mut pos = base;
-    let mut cost = f32::INFINITY;
-    for dx in [0., -210., 210.] {
-        for dy in [0., -52., 52., -104., 104., -156., 156., -208., 208., -260., 260.] {
-            let p = (base + Vec2::new(dx,dy)).clamp(Vec2::splat(8.), max);
-            let r = Rect::from_corners(p, p + bounds);
-            if r.intersect(sight).is_empty()
-                && !(r.min.x < 320. && r.min.y < 201.)
-                && !(r.max.x > size.x - 242. && r.min.y < 240.)
-                && !(r.min.x < size.x * 0.5 + 240. && r.max.x > size.x * 0.5 - 240. && r.min.y < 175.)
-                && !(r.max.y > size.y - 112. && r.min.x < size.x * 0.5 + 285.)
-                && used.iter().all(|prev| prev.intersect(r).is_empty())
-                && p.distance_squared(base) < cost
-            {
-                pos = p;
-                cost = pos.distance_squared(base);
-                if cost == 0. { break; }
-            }
+/// Cross-fade overlapping labels by attention without sorting or moving
+/// them. The aircraft closer to the middle of the view stays legible.
+fn label_opacity(
+    id: Entity,
+    contact: Contact,
+    view: Vec2,
+    scale: f32,
+    contacts: &[(Entity, Contact)],
+) -> f32 {
+    let focus = view * 0.5;
+    let radius = contact.center.distance(focus);
+    let mut fade: f32 = 0.;
+    for &(other_id, other) in contacts {
+        if id == other_id {
+            continue;
         }
-        if cost == 0. { break; }
+        let delta = (contact.above(scale) - other.above(scale)).abs() / scale;
+        // Fade most of the secondary ribbon while its text crosses the
+        // primary one. A stable tie-break keeps coincident names readable.
+        let overlap =
+            (1. - (delta.x / 175.).powi(4)).max(0.) * (1. - (delta.y / 38.).powi(4)).max(0.);
+        let margin = (radius - other.center.distance(focus)) / scale;
+        let tie = if id < other_id { -1. } else { 1. };
+        let behind = margin / 12. + tie * (1. - margin.abs() / 12.).max(0.);
+        fade = fade.max(overlap * behind.clamp(0., 1.));
     }
-    used.push(Rect::from_corners(pos, pos + bounds));
-    pos
+    contact.opacity(view) * (1. - 0.97 * fade)
 }
 
 /// Project each enemy AI fighter's nameplate directly above the aircraft using
@@ -2357,23 +2387,55 @@ fn update_ai_nameplates(
     font: Res<NameplateFont>,
     plates: Res<AiNameplates>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
-    player_q: Query<&Transform, (With<PlayerControlled>, Without<ChaseCamera>, Without<FighterAi>)>,
+    player_q: Query<
+        &Transform,
+        (
+            With<PlayerControlled>,
+            Without<ChaseCamera>,
+            Without<FighterAi>,
+        ),
+    >,
     camera_q: Query<(&Camera, Option<&Transform>, &GlobalTransform), With<ChaseCamera>>,
     bots: Query<(Entity, &Transform, &DamageModel, &FighterAi)>,
-    mut roots: Query<&mut Node, With<AiNameplateRoot>>,
-    mut links: Query<
-        (&mut Node, &mut UiTransform, &mut BackgroundColor),
-        (With<AiNameplateLink>, Without<AiNameplateRoot>, Without<AiNameplateIntent>),
+    art: Option<Res<crate::hud::instruments::Instruments>>,
+    planes: Query<&Aircraft>,
+    mut roots: Query<(&mut Node, &mut ImageNode), With<AiNameplateRoot>>,
+    mut dots: Query<&mut Node, (With<ContactDot>, Without<AiNameplateRoot>)>,
+    mut titles: Query<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut TextFont,
+            &mut Node,
+            &mut TextShadow,
+        ),
+        (
+            With<AiNameplateTitle>,
+            Without<AiNameplateIntent>,
+            Without<AiNameplateRoot>,
+            Without<ContactDot>,
+        ),
     >,
-    mut titles: Query<(&mut Text, &mut TextColor), (With<AiNameplateTitle>, Without<AiNameplateIntent>)>,
     mut intents: Query<
-        (&mut Text, &mut TextColor, &mut Node),
-        (With<AiNameplateIntent>, Without<AiNameplateRoot>, Without<AiNameplateTitle>),
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut Node,
+            &mut TextFont,
+            &mut TextShadow,
+            &mut BackgroundColor,
+        ),
+        (
+            With<AiNameplateIntent>,
+            Without<AiNameplateRoot>,
+            Without<AiNameplateTitle>,
+            Without<ContactDot>,
+        ),
     >,
 ) {
     let ui_open = run.as_deref().is_some_and(|r| r.is_ui_open());
     if ui_open {
-        for mut r in &mut roots {
+        for (mut r, _) in &mut roots {
             r.display = Display::None;
         }
         return;
@@ -2381,29 +2443,53 @@ fn update_ai_nameplates(
     let Ok((camera, cam_tf, cam_global_fallback)) = camera_q.single() else {
         return;
     };
-    let cam_global = cam_tf.map(|t| GlobalTransform::from(*t)).unwrap_or(*cam_global_fallback);
+    let cam_global = cam_tf
+        .map(|t| GlobalTransform::from(*t))
+        .unwrap_or(*cam_global_fallback);
     let cam_pos = cam_global.translation();
-    let cam_fwd = cam_global.forward().as_vec3();
     let cam_right = cam_global.right().as_vec3();
     let cam_up = cam_global.up().as_vec3();
     let Some(size) = camera.logical_viewport_size() else {
         return;
     };
+    if size.min_element() <= 0. {
+        return;
+    }
     let player_pos = player_q.single().map(|t| t.translation).unwrap_or(cam_pos);
     let cjk = font.supports_cjk;
 
-    let mut occupied = Vec::with_capacity(3);
+    let scale = crate::hud::instruments::scale(size);
+    let contacts: Vec<_> = bots
+        .iter()
+        .filter_map(|(id, tf, _, ai)| {
+            if ai.downed {
+                return None;
+            }
+            let dimensions = planes.get(id).ok().map(|ac| AirframeSize::from(&ac.spec));
+            Contact::project(camera, &cam_global, tf, dimensions).map(|contact| (id, contact))
+        })
+        .collect();
+
     for (entity, bot_tf, damage, ai) in &bots {
-        let Some(&(root_e, title_e, intent_e, link_e)) = plates.0.get(&entity) else {
+        let Some(&(root_e, title_e, intent_e, dot_e)) = plates.0.get(&entity) else {
             continue;
         };
-        let Ok(mut root_node) = roots.get_mut(root_e) else {
+        let Ok((mut root_node, mut plate)) = roots.get_mut(root_e) else {
             continue;
         };
-        let Ok((mut title_text, mut title_color)) = titles.get_mut(title_e) else {
+        let Ok((mut title_text, mut title_color, mut title_font, mut title_node, mut title_shadow)) =
+            titles.get_mut(title_e)
+        else {
             continue;
         };
-        let Ok((mut intent_text, mut intent_color, mut intent_node)) = intents.get_mut(intent_e)
+        let Ok((
+            mut intent_text,
+            mut intent_color,
+            mut intent_node,
+            mut intent_font,
+            mut intent_shadow,
+            mut intent_bg,
+        )) = intents.get_mut(intent_e)
         else {
             continue;
         };
@@ -2416,111 +2502,48 @@ fn update_ai_nameplates(
         };
         let hp_pct = (damage.overall_integrity() * 100.0).round() as i32;
 
-        let anchor = bot_tf.translation + Vec3::Y * 4.5;
-        let to_anchor = anchor - cam_pos;
-        let in_front = to_anchor.dot(cam_fwd) > 0.0;
-
-        let margin_x = 18.0;
-        let margin_y = 18.0;
-        let on_screen = if in_front {
-            camera.world_to_viewport(&cam_global, anchor).ok().filter(|p| {
-                p.x >= margin_x
-                    && p.x <= size.x - margin_x
-                    && p.y >= margin_y
-                    && p.y <= size.y - margin_y
-            })
+        use crate::ui_theme::{ACCENT_GOLD, PAPER};
+        let leader = ai.callsign.contains('★')
+            || ai.callsign.contains("LEAD")
+            || ai.callsign.contains("ACE")
+            || ai.callsign.contains("BOSS")
+            || ai.callsign.contains("旗舰");
+        let model = planes
+            .get(entity)
+            .map_or(ai.callsign.as_str(), |ac| ac.spec.name.as_str());
+        let star = if leader && !model.starts_with('★') {
+            if cjk { "★ " } else { "* " }
         } else {
-            None
+            ""
         };
-
-        if let Ok((mut link, _, _)) = links.get_mut(link_e) {
-            link.display = Display::None;
-        }
-        if let Some(screen) = on_screen {
-            let label = place_nameplate(screen, size, &mut occupied);
-            // Use a short leader line when the label is displaced. Stop short
-            // of the aircraft so the nose and the lead pip remain visible.
-            if !ai.downed && let Ok((mut link, mut rotation, mut bg)) = links.get_mut(link_e) {
-                let target = screen - label;
-                let start = Vec2::new(target.x.clamp(8., 120.), if target.y < 0. { 0. } else { 40. });
-                let delta = target - start;
-                let len = delta.length() - 18.;
-                if len > 8. {
-                    let mid = start + delta.normalize() * len * 0.5;
-                    link.display = Display::Flex;
-                    link.width = px(len);
-                    link.left = px(mid.x - len * 0.5);
-                    link.top = px(mid.y);
-                    *rotation = UiTransform::from_rotation(Rot2::radians(delta.to_angle()));
-                    bg.0 = if ai.callsign.starts_with('★') || ai.callsign.starts_with("* LEAD") {
-                        Color::srgba(1., 0.8, 0.26, 0.85)
-                    } else {
-                        Color::srgba(1., 0.58, 0.52, 0.70)
-                    };
-                }
-            }
-            root_node.left = px(label.x);
-            root_node.top = px(label.y);
-            root_node.display = Display::Flex;
-
-            if ai.downed {
-                let reason = if damage.bailout_reason != crate::damage::BailoutReason::None {
-                    if cjk {
-                        damage.bailout_reason.label_zh()
-                    } else {
-                        damage.bailout_reason.label_ascii()
-                    }
-                } else if cjk {
-                    "已击落"
-                } else {
-                    "DOWN"
-                };
-                **title_text = if cjk {
-                    format!("× {}  {reason} ({dist_str})", ai.callsign)
-                } else {
-                    format!("X {}  {reason} ({dist_str})", ai.callsign)
-                };
-                *title_color = TextColor(if damage.bailed_out {
-                    Color::srgb(0.95, 0.78, 0.34)
-                } else {
-                    Color::srgb(0.68, 0.70, 0.74)
-                });
-                intent_node.display = Display::None;
-                **intent_text = String::new();
+        let width =
+            (126. + model.len() as f32 * 4.5 + if leader { 10. } else { 0. }).min(208.) * scale;
+        root_node.width = px(width);
+        root_node.height = px(38. * scale);
+        if let Some(art) = &art {
+            plate.image = if leader {
+                art.leader.clone()
             } else {
-                let hp_suffix = if hp_pct < 99 {
-                    format!("  {hp_pct}%")
-                } else {
-                    String::new()
-                };
-                let is_big_boss = ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS");
-                let is_mini_boss = ai.callsign.contains('★') || ai.callsign.contains("ACE");
-                **title_text = if cjk {
-                    format!("{}  {dist_str}{hp_suffix}", ai.callsign)
-                } else {
-                    format!("* {}  {dist_str}{hp_suffix}", ai.callsign)
-                };
-                *title_color = if is_big_boss {
-                    TextColor(Color::srgb(1.0, 0.24, 0.42))
-                } else if is_mini_boss {
-                    TextColor(Color::srgb(1.0, 0.80, 0.22))
-                } else {
-                    TextColor(Color::srgb(1.0, 0.36, 0.36))
-                };
-
-                if let Some((line, color)) = ai.intent_line(cjk) {
-                    **intent_text = line;
-                    *intent_color = TextColor(color);
-                    intent_node.display = Display::Flex;
-                } else {
-                    intent_node.display = Display::None;
-                }
-            }
+                art.tag.clone()
+            };
+        }
+        let contact = if ai.downed {
+            Contact::project(camera, &cam_global, bot_tf, None)
+        } else {
+            contacts
+                .iter()
+                .find(|(id, _)| *id == entity)
+                .map(|(_, c)| *c)
+        };
+        let (origin, opacity, arrow) = if let Some(c) = contact {
+            let origin = c.above(scale) - Vec2::new(width * 0.5, 38. * scale);
+            (origin, label_opacity(entity, c, size, scale, &contacts), "")
         } else if !ai.downed {
+            let to_anchor = bot_tf.translation - cam_pos;
             let dx = to_anchor.dot(cam_right);
             let dy = -to_anchor.dot(cam_up);
             let dir2 = Vec2::new(dx, dy).try_normalize().unwrap_or(Vec2::Y);
-            let half = size * 0.5 - Vec2::new(105.0, 36.0);
+            let half = size * 0.5 - Vec2::new(width * 0.5 + 6., 43. * scale);
             let tx = if dir2.x.abs() > 1e-4 {
                 half.x / dir2.x.abs()
             } else {
@@ -2547,24 +2570,84 @@ fn update_ai_nameplates(
             } else {
                 "^"
             };
-            let label = place_nameplate(pos, size, &mut occupied);
-            root_node.left = px(label.x);
-            root_node.top = px(label.y);
-            root_node.display = Display::Flex;
-
-            **title_text = format!("{arrow} {}  {dist_str}", ai.callsign);
-            *title_color = TextColor(Color::srgb(1.0, 0.38, 0.38));
-
-            if let Some((line, color)) = ai.intent_line(cjk) {
-                **intent_text = line;
-                *intent_color = TextColor(color);
-                intent_node.display = Display::Flex;
-            } else {
-                intent_node.display = Display::None;
-            }
+            (pos - Vec2::new(width * 0.5, 19. * scale), 0.48, arrow)
         } else {
             root_node.display = Display::None;
+            continue;
+        };
+        root_node.left = px(origin.x);
+        root_node.top = px(origin.y);
+        root_node.display = Display::Flex;
+        if let Ok(mut dot) = dots.get_mut(dot_e) {
+            ContactDot::place(&mut dot, contact, origin);
         }
+        plate.color = Color::WHITE.with_alpha(opacity * if ai.downed { 0.58 } else { 0.88 });
+        title_shadow.color.set_alpha(0.85 * opacity);
+        if ai.downed {
+            let reason = if damage.bailout_reason != crate::damage::BailoutReason::None {
+                if cjk {
+                    damage.bailout_reason.label_zh()
+                } else {
+                    damage.bailout_reason.label_ascii()
+                }
+            } else if cjk {
+                "已击落"
+            } else {
+                "DOWN"
+            };
+            **title_text = if cjk {
+                format!("× {}  {reason} ({dist_str})", ai.callsign)
+            } else {
+                format!("X {}  {reason} ({dist_str})", ai.callsign)
+            };
+            *title_color = TextColor(if damage.bailed_out {
+                Color::srgb(0.95, 0.78, 0.34)
+            } else {
+                Color::srgb(0.68, 0.70, 0.74)
+            });
+        } else {
+            let hp = if hp_pct < 99 {
+                format!("  {hp_pct}%")
+            } else {
+                String::new()
+            };
+            let prefix = if arrow.is_empty() { "" } else { " " };
+            **title_text = format!("{arrow}{prefix}{star}{model}  {dist_str}{hp}");
+            *title_color = TextColor(if leader { ACCENT_GOLD } else { PAPER });
+        }
+        title_color.0.set_alpha(opacity);
+
+        // The optional maneuver line grows upwards, leaving the name in place.
+        intent_font.font_size = FontSize::Px(12. * scale);
+        if (distance < 1350. || ai.planned.is_some() && distance < 2400.)
+            && let Some((line, color)) = ai.intent_line(cjk)
+        {
+            **intent_text = line;
+            *intent_color = TextColor(color.with_alpha(opacity));
+            intent_shadow.color.set_alpha(0.85 * opacity);
+            intent_bg.0 = crate::ui_theme::HUD_PANEL_BG.with_alpha(0.74 * opacity);
+            intent_node.display = Display::Flex;
+        } else {
+            intent_node.display = Display::None;
+            intent_text.0.clear();
+        }
+
+        let units = title_text
+            .0
+            .chars()
+            .map(|c| {
+                if c == ' ' {
+                    0.3
+                } else if c.is_ascii() {
+                    0.56
+                } else {
+                    1.
+                }
+            })
+            .sum::<f32>();
+        let size = (width * 0.81 / units.max(1.)).min(16. * scale);
+        title_font.font_size = FontSize::Px(size);
+        title_node.top = px((26. * scale - size * 1.24) * 0.5);
     }
 }
 
@@ -2575,13 +2658,42 @@ mod tests {
     use bevy::camera::{CameraProjection, PerspectiveProjection, RenderTargetInfo};
 
     #[test]
-    fn contact_labels_do_not_overlap_sight_or_each_other() {
-        for size in [Vec2::new(1280.,720.), Vec2::new(1920.,1080.)] {
-            let mut used = Vec::new();
-            for _ in 0..3 { place_nameplate(size * 0.5, size, &mut used); }
-            for (i, r) in used.iter().enumerate() {
-                assert!(r.intersect(Rect::from_center_size(size * 0.5, Vec2::new(140.,110.))).is_empty());
-                assert!(used[..i].iter().all(|other| other.intersect(*r).is_empty()));
+    fn overlapping_contacts_keep_their_anchors_and_follow_the_view_center() {
+        let view = Vec2::new(1280., 720.);
+        let mut camera = Camera::default();
+        camera.computed.clip_from_view = PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_2,
+            aspect_ratio: view.x / view.y,
+            ..default()
+        }
+        .get_clip_from_view();
+        camera.computed.target_info = Some(RenderTargetInfo {
+            physical_size: view.as_uvec2(),
+            scale_factor: 1.,
+        });
+        let [a, b] = [Entity::from_bits(1), Entity::from_bits(2)];
+        let scale = crate::hud::instruments::scale(view);
+        for dx in [0., -36.] {
+            let project = |x| {
+                Contact::project(
+                    &camera,
+                    &GlobalTransform::IDENTITY,
+                    &Transform::from_xyz(x, 0., -360.),
+                    None,
+                )
+                .unwrap()
+            };
+            let first = project(dx);
+            let second = project(dx + 36.);
+            let contacts = [(a, first), (b, second)];
+            let alpha_a = label_opacity(a, first, view, scale, &contacts);
+            let alpha_b = label_opacity(b, second, view, scale, &contacts);
+            assert_eq!(alpha_a > alpha_b, dx == 0.);
+            assert!(alpha_a.max(alpha_b) > 0.95 && alpha_a.min(alpha_b) < 0.1);
+            for (_, contact) in contacts {
+                let label = contact.above(scale);
+                assert_eq!(label.x, contact.center.x);
+                assert!((0.0..10.).contains(&(contact.center.y - label.y)));
             }
         }
     }

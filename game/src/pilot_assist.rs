@@ -1,5 +1,5 @@
 //! Novice-Friendly 3-Mode AI Flight Assist, Target-Tracking Autopilot Camera,
-//! Curved Ballistic Lead Reticle, and Forza Horizon-Style Dynamic Stunt Prompts:
+//! curved ballistic lead reticle, energy gauge and maneuver guidance.
 //!
 //! * **`Off` (无 AI)**: Pure manual War Thunder Air RB experience with zero AI overlays.
 //! * **`Advisor` (AI 提示 — default in Roguelike)**:
@@ -7,9 +7,7 @@
 //!     aircraft (zero interference with manual controls).
 //!   - Projects a bold **2nd-order curved ballistic lead circle** connected to the
 //!     enemy's fuselage by a crisp **dashed line** (same-frame zero-lag projection).
-//!   - Displays a **Forza Horizon-inspired upper-center dynamic maneuver banner**
-//!     with stunt/milestone combo popups (`×2`, `×3`, ...) AND a bold bottom-center
-//!     **visual Boyd Energy tug-of-war bar** + situational alerts.
+//!   - Combines maneuver guidance, energy and alerts in one bottom strip.
 //! * **`Autopilot` (AI 接管)**:
 //!   - Hands full 6-DoF flight, throttle/WEP/flaps, BFM maneuvering, and disciplined
 //!     gunnery over to the trained Champion AI with target-stickiness (no 1v2 thrashing).
@@ -35,8 +33,12 @@ use crate::spawn_menu::SpawnState;
 use crate::ui_theme::*;
 use crate::world::Ground;
 
-/// Number of bold dash segments rendered between enemy fuselage center and ballistic lead pip.
-const LEAD_DASH_COUNT: usize = 14;
+/// Maximum range (m) at which the 3D ballistic lead pip & dashed lead line render.
+/// Beyond this distance, guns cannot hit reliably and extra rings would obscure distant silhouettes.
+const LEAD_OVERLAY_MAX_RANGE_M: f32 = 1350.0;
+
+/// Number of white semi-transparent dash segments rendered between enemy fuselage and ballistic lead pip.
+const LEAD_DASH_COUNT: usize = 22;
 
 /// Three freely switchable pilot AI assist levels (`Tab` anytime in combat).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -73,11 +75,11 @@ impl PilotAssistMode {
     pub fn short_tag(self, cjk: bool) -> &'static str {
         match (self, cjk) {
             (PilotAssistMode::Off, true) => "AI:关闭",
-            (PilotAssistMode::Advisor, true) => "AI提示",
-            (PilotAssistMode::Autopilot, true) => "★AI接管中",
+            (PilotAssistMode::Advisor, true) => "教练",
+            (PilotAssistMode::Autopilot, true) => "代飞",
             (PilotAssistMode::Off, false) => "AI:OFF",
-            (PilotAssistMode::Advisor, false) => "AI HINT",
-            (PilotAssistMode::Autopilot, false) => "* AUTOPILOT",
+            (PilotAssistMode::Advisor, false) => "Coach",
+            (PilotAssistMode::Autopilot, false) => "Auto",
         }
     }
 }
@@ -232,36 +234,75 @@ struct LeadTargetAnchor;
 #[derive(Component)]
 struct LeadDash(usize);
 
-// Forza Horizon-Style Top-Center Dynamic Maneuver Callout + Stunt Chain Banner
+use crate::hud::instruments::{
+    COACH_DOCK, Dock, Instruments, PointSize, at, bar, block, field, fill, panel, readout, scale,
+    sprite,
+};
 #[derive(Component)]
-struct HorizonBannerRoot;
+enum CoachPanel {
+    Main,
+    Stunt,
+    Toast,
+}
 #[derive(Component)]
-struct HorizonBannerPanel;
-#[derive(Component)]
-struct HorizonActionTitle;
-#[derive(Component)]
-struct HorizonActionSub;
-#[derive(Component)]
-struct HorizonStuntBadgeNode;
-#[derive(Component)]
-struct HorizonStuntBadgeText;
-
-// Generous Bottom-Center Visual Energy Bar & Tactical Status Strip
-#[derive(Component)]
-struct CoachCardRoot;
-#[derive(Component)]
-struct CoachCardPanel;
-#[derive(Component)]
-struct CoachLineHeader;
+enum CoachField {
+    Mode,
+    Action,
+    Energy,
+    Delta,
+    Tip,
+    Alert,
+    Stunt,
+    Toast,
+}
 #[derive(Component)]
 struct EnergyBarFill;
-#[derive(Component)]
-struct CoachLineDetail;
 
-#[derive(Component)]
-struct ModeToastNode;
-#[derive(Component)]
-struct ModeToastText;
+fn spawn_coach(
+    mut cmd: Commands,
+    art: Res<Instruments>,
+    paper: Res<crate::roguelike_ui::air_art::Stationery>,
+    font: Res<NameplateFont>,
+) {
+    let bold = paper.bold.as_ref().unwrap_or(&font.source);
+    cmd.spawn((
+        at(0., 0., 0., 0.),
+        COACH_DOCK,
+        GlobalZIndex(7),
+        panel(&art.coach),
+        CoachPanel::Main,
+    ))
+    .with_children(|p| {
+        p.spawn((
+            at(3., 13., 20., 73.),
+            sprite(&paper.brush, RED.with_alpha(0.84)),
+        ));
+        field(p, at(3., 13., 20., 73.), bold, 20., CoachField::Mode);
+        for x in [22.5, 45.45] {
+            p.spawn((at(x, 19., 1.28, 62.), sprite(&art.slash, PAPER)));
+        }
+        field(p, at(24., 4., 21.5, 91.), bold, 30., CoachField::Action);
+        field(p, at(47.3, 7., 9.8, 39.), bold, 13., CoachField::Energy);
+        bar(p, at(57.5, 16., 13., 18.), &art, EnergyBarFill);
+        field(p, at(71.2, 7., 24., 39.), bold, 13., CoachField::Delta);
+        block(p, at(48., 48.6, 46.6, 1.8), PAPER.with_alpha(0.8));
+        field(p, at(47., 51., 24.6, 39.), bold, 13.4, CoachField::Tip);
+        field(p, at(71.8, 51., 22.4, 39.), bold, 13.4, CoachField::Alert);
+    });
+    for (banner, kind, y) in [
+        (CoachPanel::Stunt, CoachField::Stunt, 58.),
+        (CoachPanel::Toast, CoachField::Toast, 96.),
+    ] {
+        cmd.spawn((
+            at(0., 0., 0., 0.),
+            Dock(0., y, 315., 32.),
+            GlobalZIndex(8),
+            panel(&art.tape),
+            banner,
+        ))
+        .with_children(|p| field(p, at(3., 0., 94., 100.), bold, 15., kind));
+    }
+}
 
 pub struct PilotAssistPlugin;
 
@@ -269,13 +310,14 @@ impl Plugin for PilotAssistPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PilotAssistState>()
             .add_systems(Startup, spawn_assist_ui)
+            .add_systems(PostStartup, spawn_coach)
             .add_systems(
                 Update,
                 (
                     toggle_assist_mode_input,
                     step_player_assist.before(FlightSet),
                     update_lead_indicator.after(CameraSet),
-                    update_horizon_and_coach_ui,
+                    update_coach.after(step_player_assist),
                 ),
             );
     }
@@ -295,271 +337,70 @@ fn spawn_assist_ui(mut commands: Commands) {
             LeadOverlayRoot,
         ))
         .with_children(|layer| {
-            // Bold dashed segments connecting enemy fuselage -> ballistic lead circle
+            // White semi-transparent dashed line segments connecting enemy fuselage -> ballistic lead circle
             for i in 0..LEAD_DASH_COUNT {
                 layer.spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        width: px(6.0),
-                        height: px(6.0),
+                        width: px(8.0),
+                        height: px(1.5),
                         display: Display::None,
                         ..default()
                     },
-                    BackgroundColor(ACCENT_GOLD.with_alpha(0.90)),
+                    UiTransform::default(),
+                    BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.42)),
                     LeadDash(i),
                 ));
             }
 
-            // Crisp fuselage anchor marker on the enemy aircraft
+            // Hollow circular target frame around the enemy aircraft (leaves fuselage unobstructed!)
             layer.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    width: px(8.0),
-                    height: px(8.0),
+                    width: px(26.0),
+                    height: px(26.0),
+                    border: UiRect::all(px(1.2)),
+                    border_radius: BorderRadius::MAX,
                     display: Display::None,
                     ..default()
                 },
-                BackgroundColor(ACCENT_RED),
+                BorderColor::all(Color::srgba(1.0, 0.42, 0.38, 0.42)),
+                BackgroundColor(Color::NONE),
                 LeadTargetAnchor,
             ));
 
-            // Bold Ballistic Lead Aim Circle (30 x 30 ring + 6 x 6 center pip)
+            // Clean hollow ballistic lead aim ring (22 x 22 ring + subtle 3 x 3 center pip)
             layer
                 .spawn((
                     Node {
                         position_type: PositionType::Absolute,
-                        width: px(30.0),
-                        height: px(30.0),
-                        border: UiRect::all(px(2.5)),
+                        width: px(22.0),
+                        height: px(22.0),
+                        border: UiRect::all(px(1.8)),
+                        border_radius: BorderRadius::MAX,
                         justify_content: JustifyContent::Center,
                         align_items: AlignItems::Center,
                         display: Display::None,
                         ..default()
                     },
                     BorderColor::all(ACCENT_GOLD),
-                    BackgroundColor(Color::srgba(0.05, 0.08, 0.12, 0.22)),
+                    BackgroundColor(Color::NONE),
                     LeadPipRing,
                 ))
                 .with_children(|ring| {
                     ring.spawn((
                         Node {
-                            width: px(6.0),
-                            height: px(6.0),
+                            width: px(3.0),
+                            height: px(3.0),
+                            border_radius: BorderRadius::MAX,
                             ..default()
                         },
-                        BackgroundColor(ACCENT_GOLD),
+                        BackgroundColor(ACCENT_GOLD.with_alpha(0.80)),
                         LeadPipDot,
                     ));
                 });
         });
 
-    // === 2. FORZA HORIZON-STYLE UPPER-CENTER DYNAMIC MANEUVER & STUNT BANNER ===
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(76.0),
-                width: percent(100),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                row_gap: px(6),
-                display: Display::None,
-                ..default()
-            },
-            GlobalZIndex(7),
-            HorizonBannerRoot,
-        ))
-        .with_children(|wrap| {
-            // Main Bold Maneuver Callout Card (slanted/framed Horizon aesthetic)
-            wrap.spawn((
-                Node {
-                    min_width: px(280.0),
-                    max_width: px(620.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: px(3),
-                    padding: UiRect::axes(px(16), px(5)),
-                    border: UiRect {
-                        left: px(5.0),
-                        right: px(5.0),
-                        top: px(1.5),
-                        bottom: px(2.5),
-                    },
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.06, 0.10, 0.74)),
-                BorderColor::all(ACCENT_GOLD),
-                HorizonBannerPanel,
-            ))
-            .with_children(|card| {
-                card.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(19.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Center),
-                    TextColor(ACCENT_GOLD),
-                    HorizonActionTitle,
-                ));
-                card.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(15.5),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Center),
-                    TextColor(TEXT_PRIMARY),
-                    HorizonActionSub,
-                ));
-            });
-
-            // Dynamic Skill/Stunt Event Pill (pops on maneuvers, energy flip, six-lock, hits, kills!)
-            wrap.spawn((
-                Node {
-                    padding: UiRect::axes(px(18), px(5)),
-                    border: UiRect::all(px(1.5)),
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.14, 0.10, 0.02, 0.88)),
-                BorderColor::all(ACCENT_GOLD),
-                HorizonStuntBadgeNode,
-            ))
-            .with_children(|pill| {
-                pill.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(16.0),
-                        ..default()
-                    },
-                    TextColor(ACCENT_GOLD),
-                    HorizonStuntBadgeText,
-                ));
-            });
-        });
-
-    // === 3. GENEROUS BOTTOM-CENTER VISUAL ENERGY TUG-OF-WAR & TACTICAL STRIP ===
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: px(14.0),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                display: Display::None,
-                ..default()
-            },
-            GlobalZIndex(7),
-            CoachCardRoot,
-        ))
-        .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    width: px(560.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(5),
-                    padding: UiRect::axes(px(18), px(10)),
-                    border: UiRect::top(px(3.0)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.07, 0.11, 0.80)),
-                BorderColor::all(ACCENT_CYAN),
-                CoachCardPanel,
-            ))
-            .with_children(|card| {
-                card.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(16.0),
-                        ..default()
-                    },
-                    TextColor(ACCENT_CYAN),
-                    CoachLineHeader,
-                ));
-
-                // Visual Boyd Energy Tug-of-War Meter (`0% = Enemy Edge`, `50% = Even`, `100% = Our Edge`)
-                card.spawn((
-                    Node {
-                        width: percent(100),
-                        height: px(9.0),
-                        position_type: PositionType::Relative,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.10, 0.05, 0.07, 0.92)),
-                ))
-                .with_children(|track| {
-                    track.spawn((
-                        Node {
-                            width: percent(50.0),
-                            height: percent(100),
-                            ..default()
-                        },
-                        BackgroundColor(ACCENT_GREEN),
-                        EnergyBarFill,
-                    ));
-                    // Center neutral equilibrium tick
-                    track.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: percent(50.0),
-                            top: px(-1.0),
-                            width: px(2.0),
-                            height: px(11.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::WHITE),
-                    ));
-                });
-
-                card.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_PRIMARY),
-                    CoachLineDetail,
-                ));
-            });
-        });
-
-    // === 4. Mode-Switch Confirmation Toast ===
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(230.0),
-                width: percent(100),
-                justify_content: JustifyContent::Center,
-                display: Display::None,
-                ..default()
-            },
-            GlobalZIndex(10),
-            ModeToastNode,
-        ))
-        .with_children(|wrap| {
-            wrap.spawn((
-                Node {
-                    padding: UiRect::axes(px(22), px(8)),
-                    border: UiRect::all(px(2.0)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                BorderColor::all(ACCENT_GOLD),
-            ))
-            .with_children(|box_n| {
-                box_n.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(17.0),
-                        ..default()
-                    },
-                    TextColor(ACCENT_GOLD),
-                    ModeToastText,
-                ));
-            });
-        });
 }
 
 /// Press `Tab` anytime during combat to cycle freely:
@@ -1043,7 +884,7 @@ fn update_lead_indicator(
         ),
     >,
     mut dashes_q: Query<
-        (&LeadDash, &mut Node, &mut BackgroundColor),
+        (&LeadDash, &mut Node, &mut UiTransform, &mut BackgroundColor),
         (
             Without<LeadOverlayRoot>,
             Without<LeadPipRing>,
@@ -1055,7 +896,11 @@ fn update_lead_indicator(
     let ui_blocked = menu.open
         || spawn_state.as_deref().is_some_and(|s| s.choosing)
         || run.as_deref().is_some_and(|r| r.is_ui_open());
-    let hide_all = assist.mode == PilotAssistMode::Off || ui_blocked || assist.lead.is_none();
+    let hide_all = assist.mode == PilotAssistMode::Off
+        || ui_blocked
+        || assist
+            .lead
+            .is_none_or(|l| l.range_m > LEAD_OVERLAY_MAX_RANGE_M);
 
     if let Ok(mut root) = root_q.single_mut() {
         root.display = if hide_all { Display::None } else { Display::Flex };
@@ -1108,24 +953,33 @@ fn update_lead_indicator(
 
     if let Ok((mut ring_node, mut ring_border)) = ring_q.single_mut() {
         if let Some(p) = aim_screen {
-            ring_node.left = px(p.x - 15.0);
-            ring_node.top = px(p.y - 15.0);
-            ring_node.border = UiRect::all(px(if lead.in_fire_window { 3.5 } else { 2.5 }));
+            ring_node.left = px(p.x - 11.0);
+            ring_node.top = px(p.y - 11.0);
+            ring_node.border = UiRect::all(px(if lead.in_fire_window { 2.4 } else { 1.8 }));
             ring_node.display = Display::Flex;
-            *ring_border = BorderColor::all(pip_col);
+            *ring_border = BorderColor::all(pip_col.with_alpha(if lead.in_fire_window {
+                0.90
+            } else {
+                0.72
+            }));
         } else {
             ring_node.display = Display::None;
         }
     }
+    let sep_px = enemy_screen
+        .zip(aim_screen)
+        .map_or(0.0, |(ep, ap)| ep.distance(ap));
     if let Ok(mut dot_bg) = dot_q.single_mut() {
-        *dot_bg = BackgroundColor(pip_col);
+        *dot_bg = BackgroundColor(pip_col.with_alpha(if sep_px < 16.0 { 0.30 } else { 0.78 }));
     }
 
-    let show_line = enemy_screen.is_some() && aim_screen.is_some();
+    // Only draw the hollow fuselage ring when the lead pip has separated from the plane,
+    // avoiding concentric stacked rings over head-on or distant targets.
+    let show_anchor = enemy_screen.is_some() && aim_screen.is_some() && sep_px >= 24.0;
     if let Ok(mut anc) = anchor_q.single_mut() {
-        if let Some(ep) = enemy_screen.filter(|_| show_line) {
-            anc.left = px(ep.x - 4.0);
-            anc.top = px(ep.y - 4.0);
+        if let Some(ep) = enemy_screen.filter(|_| show_anchor) {
+            anc.left = px(ep.x - 13.0);
+            anc.top = px(ep.y - 13.0);
             anc.display = Display::Flex;
         } else {
             anc.display = Display::None;
@@ -1135,26 +989,30 @@ fn update_lead_indicator(
     if let (Some(ep), Some(ap)) = (enemy_screen, aim_screen) {
         let vec = ap - ep;
         let dist_px = vec.length();
-        let usable = (dist_px - 24.0).max(0.0);
+        // Start outside the hollow fuselage frame and stop at the lead ring edge.
+        let usable = (dist_px - 31.0).max(0.0);
         let desired_dashes = ((usable / 14.0).floor() as usize).min(LEAD_DASH_COUNT);
         let dir = if dist_px > 1e-3 { vec / dist_px } else { Vec2::X };
-        let start = ep + dir * 8.0;
-        let end = ap - dir * 16.0;
+        let angle = dir.to_angle();
+        let start = ep + dir * 18.0;
+        let end = ap - dir * 13.0;
+        let line_color = Color::srgba(1.0, 1.0, 1.0, if lead.in_fire_window { 0.48 } else { 0.38 });
 
-        for (dash, mut d_node, mut d_bg) in &mut dashes_q {
+        for (dash, mut d_node, mut d_tf, mut d_bg) in &mut dashes_q {
             if desired_dashes > 0 && dash.0 < desired_dashes {
                 let t = (dash.0 as f32 + 0.5) / (desired_dashes as f32);
                 let pt = start.lerp(end, t);
-                d_node.left = px(pt.x - 3.0);
-                d_node.top = px(pt.y - 3.0);
+                d_node.left = px(pt.x - 4.0);
+                d_node.top = px(pt.y - 0.75);
                 d_node.display = Display::Flex;
-                *d_bg = BackgroundColor(pip_col.with_alpha(0.90));
+                *d_tf = UiTransform::from_rotation(Rot2::radians(angle));
+                *d_bg = BackgroundColor(line_color);
             } else {
                 d_node.display = Display::None;
             }
         }
     } else {
-        for (_, mut d_node, _) in &mut dashes_q {
+        for (_, mut d_node, _, _) in &mut dashes_q {
             d_node.display = Display::None;
         }
     }
@@ -1207,405 +1065,153 @@ pub fn maneuver_coach(action: AiAction, cjk: bool) -> (&'static str, &'static st
     }
 }
 
-/// Bundled UI queries for the Horizon maneuver banner & bottom tactical bar so
-/// the update system stays cleanly under Bevy's 16-parameter limit.
-#[derive(bevy::ecs::system::SystemParam)]
-#[allow(clippy::type_complexity)]
-struct AssistHudQueries<'w, 's> {
-    horizon_root: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<HorizonBannerRoot>,
-            Without<CoachCardRoot>,
-            Without<ModeToastNode>,
-            Without<HorizonStuntBadgeNode>,
-            Without<EnergyBarFill>,
-        ),
-    >,
-    horizon_panel: Query<
-        'w,
-        's,
-        &'static mut BorderColor,
-        (
-            With<HorizonBannerPanel>,
-            Without<CoachCardPanel>,
-            Without<HorizonStuntBadgeNode>,
-        ),
-    >,
-    horizon_title: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
-        (
-            With<HorizonActionTitle>,
-            Without<HorizonActionSub>,
-            Without<HorizonStuntBadgeText>,
-            Without<CoachLineHeader>,
-            Without<CoachLineDetail>,
-            Without<ModeToastText>,
-        ),
-    >,
-    horizon_sub: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont),
-        (
-            With<HorizonActionSub>,
-            Without<HorizonActionTitle>,
-            Without<HorizonStuntBadgeText>,
-            Without<CoachLineHeader>,
-            Without<CoachLineDetail>,
-            Without<ModeToastText>,
-        ),
-    >,
-    stunt_node: Query<
-        'w,
-        's,
-        (&'static mut Node, &'static mut BorderColor),
-        (
-            With<HorizonStuntBadgeNode>,
-            Without<HorizonBannerRoot>,
-            Without<CoachCardRoot>,
-            Without<ModeToastNode>,
-            Without<EnergyBarFill>,
-            Without<HorizonBannerPanel>,
-            Without<CoachCardPanel>,
-        ),
-    >,
-    stunt_text: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
-        (
-            With<HorizonStuntBadgeText>,
-            Without<HorizonActionTitle>,
-            Without<HorizonActionSub>,
-            Without<CoachLineHeader>,
-            Without<CoachLineDetail>,
-            Without<ModeToastText>,
-        ),
-    >,
-    card_root: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<CoachCardRoot>,
-            Without<HorizonBannerRoot>,
-            Without<ModeToastNode>,
-            Without<HorizonStuntBadgeNode>,
-            Without<EnergyBarFill>,
-        ),
-    >,
-    card_panel: Query<
-        'w,
-        's,
-        &'static mut BorderColor,
-        (
-            With<CoachCardPanel>,
-            Without<HorizonBannerPanel>,
-            Without<HorizonStuntBadgeNode>,
-        ),
-    >,
-    header_q: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
-        (
-            With<CoachLineHeader>,
-            Without<HorizonActionTitle>,
-            Without<HorizonActionSub>,
-            Without<HorizonStuntBadgeText>,
-            Without<CoachLineDetail>,
-            Without<ModeToastText>,
-        ),
-    >,
-    energy_bar: Query<
-        'w,
-        's,
-        (&'static mut Node, &'static mut BackgroundColor),
-        (
-            With<EnergyBarFill>,
-            Without<HorizonBannerRoot>,
-            Without<CoachCardRoot>,
-            Without<ModeToastNode>,
-            Without<HorizonStuntBadgeNode>,
-        ),
-    >,
-    detail_q: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
-        (
-            With<CoachLineDetail>,
-            Without<HorizonActionTitle>,
-            Without<HorizonActionSub>,
-            Without<HorizonStuntBadgeText>,
-            Without<CoachLineHeader>,
-            Without<ModeToastText>,
-        ),
-    >,
-    toast_node: Query<
-        'w,
-        's,
-        &'static mut Node,
-        (
-            With<ModeToastNode>,
-            Without<HorizonBannerRoot>,
-            Without<CoachCardRoot>,
-            Without<HorizonStuntBadgeNode>,
-            Without<EnergyBarFill>,
-        ),
-    >,
-    toast_text: Query<
-        'w,
-        's,
-        (&'static mut Text, &'static mut TextFont, &'static mut TextColor),
-        (
-            With<ModeToastText>,
-            Without<HorizonActionTitle>,
-            Without<HorizonActionSub>,
-            Without<HorizonStuntBadgeText>,
-            Without<CoachLineHeader>,
-            Without<CoachLineDetail>,
-        ),
-    >,
-}
-
-/// Update the Forza Horizon-style maneuver banner, stunt chain popup, visual
-/// Boyd energy tug-of-war bar, and mode-switch toast.
-fn update_horizon_and_coach_ui(
+/// A single low strip leaves the upper hemisphere clear for the pilot.
+fn update_coach(
     assist: Res<PilotAssistState>,
-    font: Option<Res<NameplateFont>>,
+    font: Res<NameplateFont>,
     menu: Res<GameMenu>,
     spawn_state: Option<Res<SpawnState>>,
     run: Option<Res<RoguelikeRun>>,
-    mut ui: AssistHudQueries,
+    camera: Query<&Camera, With<ChaseCamera>>,
+    mut panels: Query<(&CoachPanel, &mut Node), Without<EnergyBarFill>>,
+    mut fields: Query<(
+        &CoachField,
+        &mut Text,
+        &mut TextColor,
+        &mut TextFont,
+        &PointSize,
+    )>,
+    mut gauge: Query<(&mut Node, &mut ImageNode), With<EnergyBarFill>>,
 ) {
-    let cjk = font.as_ref().is_some_and(|f| f.supports_cjk);
-    let set_font = |tf: &mut TextFont| {
-        if let Some(ref f) = font {
-            if tf.font != f.source {
-                tf.font = f.source.clone();
-            }
-        }
-    };
-    let ui_blocked = menu.open
+    let cjk = font.supports_cjk;
+    let blocked = menu.open
         || spawn_state.as_deref().is_some_and(|s| s.choosing)
         || run.as_deref().is_some_and(|r| r.is_ui_open());
-
-    // 1. Mode Switch Toast
-    if let Ok(mut tn) = ui.toast_node.single_mut() {
-        let show_toast = !ui_blocked && assist.switch_toast_timer > 0.0;
-        tn.display = if show_toast { Display::Flex } else { Display::None };
-        if show_toast {
-            if let Ok((mut t, mut tf, mut col)) = ui.toast_text.single_mut() {
-                set_font(&mut tf);
-                **t = if cjk {
-                    format!("已切换辅助档位 → {}  [按 Tab 随时切换]", assist.mode.label(true))
-                } else {
-                    format!("Assist Mode -> {}  [Tab to cycle]", assist.mode.label(false))
-                };
-                *col = TextColor(match assist.mode {
-                    PilotAssistMode::Autopilot => ACCENT_GOLD,
-                    PilotAssistMode::Advisor => ACCENT_CYAN,
-                    PilotAssistMode::Off => TEXT_SECONDARY,
-                });
+    let visible = !blocked && assist.mode != PilotAssistMode::Off && assist.situation.is_some();
+    let toast = !blocked && assist.switch_toast_timer > 0.;
+    for (id, mut n) in &mut panels {
+        let show = match id {
+            CoachPanel::Main => visible,
+            CoachPanel::Toast => toast,
+            CoachPanel::Stunt => visible && assist.active_stunt.is_some(),
+        };
+        n.display = if show { Display::Flex } else { Display::None };
+    }
+    if toast {
+        for (id, mut t, mut col, _, _) in &mut fields {
+            if matches!(id, CoachField::Toast) {
+                readout(
+                    &mut t,
+                    &mut col,
+                    format!("{}    /    Tab", assist.mode.label(cjk)),
+                    PAPER,
+                );
             }
         }
     }
-
-    let show_assist = !ui_blocked
-        && assist.mode != PilotAssistMode::Off
-        && assist.situation.is_some();
-
-    if let Ok(mut hn) = ui.horizon_root.single_mut() {
-        hn.display = if show_assist { Display::Flex } else { Display::None };
-    }
-    if let Ok(mut cn) = ui.card_root.single_mut() {
-        cn.display = if show_assist { Display::Flex } else { Display::None };
-    }
-    if !show_assist {
+    if !visible {
         return;
     }
     let Some(ref sit) = assist.situation else {
         return;
     };
-
-    // === 2. FORZA HORIZON-STYLE DYNAMIC MANEUVER BANNER ===
-    let (act_name, act_tip) = maneuver_coach(sit.action, cjk);
-    let banner_col = if sit.action == AiAction::TerrainPullUp || sit.incoming_fire {
-        ACCENT_RED
-    } else if sit.in_fire_window || sit.action == AiAction::GunAttack {
-        ACCENT_GREEN
-    } else if sit.action.is_defensive() {
-        ACCENT_ORANGE
-    } else if assist.is_autopilot() {
-        ACCENT_GOLD
-    } else {
-        ACCENT_CYAN
-    };
-
-    if let Ok(mut border) = ui.horizon_panel.single_mut() {
-        *border = BorderColor::all(banner_col);
-    }
-    if let Ok((mut t, mut tf, mut col)) = ui.horizon_title.single_mut() {
-        set_font(&mut tf);
-        let prefix = if assist.is_autopilot() {
-            if cjk { "★ AI代飞 · " } else { "* AUTO: " }
+    let (action, tip) = maneuver_coach(sit.action, cjk);
+    let action_col =
+        if sit.action == AiAction::TerrainPullUp || sit.incoming_fire || sit.agl_m < 290. {
+            ACCENT_RED
         } else if sit.in_fire_window {
-            if cjk { "★ 开火窗口 · " } else { "* FIRE: " }
+            ACCENT_GREEN
         } else if sit.action.is_defensive() {
-            if cjk { "◆ 机动规避 · " } else { "! EVADE: " }
-        } else if cjk {
-            "◆ 推荐机动 · "
+            ACCENT_ORANGE
+        } else if assist.is_autopilot() {
+            ACCENT_GOLD
         } else {
-            "> MOVE: "
+            PAPER
         };
-        **t = format!("{prefix}{act_name}");
-        *col = TextColor(banner_col);
-    }
-    if let Ok((mut t, mut tf)) = ui.horizon_sub.single_mut() {
-        set_font(&mut tf);
-        **t = act_tip.to_owned();
-    }
-
-    // Dynamic Horizon Stunt / Event Chain Popup Pill
-    if let Ok((mut snode, mut sborder)) = ui.stunt_node.single_mut() {
-        if let Some(ref pop) = assist.active_stunt {
-            snode.display = Display::Flex;
-            *sborder = BorderColor::all(pop.color);
-            if let Ok((mut t, mut tf, mut col)) = ui.stunt_text.single_mut() {
-                set_font(&mut tf);
-                let combo = if assist.stunt_combo > 1 {
-                    format!("   ×{} 连击态势", assist.stunt_combo)
-                } else {
-                    String::new()
-                };
-                **t = if cjk {
-                    format!("{}{combo}", pop.text_zh)
-                } else {
-                    format!("{}{combo}", pop.text_ascii)
-                };
-                *col = TextColor(pop.color);
-            }
-        } else {
-            snode.display = Display::None;
-        }
-    }
-
-    // === 3. BOTTOM-CENTER VISUAL BOYD ENERGY TUG-OF-WAR & TACTICAL STRIP ===
     let (energy_lbl, energy_col) = if sit.energy_diff_m > 140.0 {
         (if cjk { "能量占优" } else { "E-ADV" }, ACCENT_GREEN)
     } else if sit.energy_diff_m < -140.0 {
         (if cjk { "能量劣势" } else { "E-LOW" }, ACCENT_RED)
     } else {
-        (if cjk { "能量均势" } else { "E-EVEN" }, ACCENT_GOLD)
-    };
-
-    let posture_lbl = if sit.incoming_fire {
-        if cjk { "来袭火力" } else { "! UNDER FIRE !" }
-    } else if sit.enemy_aim_at_us_deg < 32.0 && sit.off_nose_deg > 95.0 && sit.range_m < 1100.0 {
-        if cjk { "六点受威胁!" } else { "SIX THREAT!" }
-    } else if sit.action == AiAction::Disengage {
-        if cjk { "正在突围" } else { "EXITING" }
-    } else if sit.aspect_deg < 48.0 && sit.off_nose_deg < 45.0 {
-        if cjk { "咬尾压制" } else { "ON SIX" }
-    } else if sit.aspect_deg > 135.0 && sit.off_nose_deg < 40.0 {
-        if cjk { "迎头交汇" } else { "HEAD-ON" }
-    } else if sit.range_m < 520.0 && sit.aspect_deg > 70.0 {
-        if cjk { "近距缠斗" } else { "SCISSORS" }
-    } else if cjk {
-        "侧向周旋"
-    } else {
-        "NEUTRAL"
-    };
-
-    if let Ok(mut border) = ui.card_panel.single_mut() {
-        *border = BorderColor::all(if sit.incoming_fire || sit.agl_m < 290.0 {
-            ACCENT_RED
-        } else if assist.is_autopilot() {
-            ACCENT_GOLD
-        } else {
-            energy_col
-        });
-    }
-
-    if let Ok((mut t, mut tf, mut col)) = ui.header_q.single_mut() {
-        set_font(&mut tf);
-        **t = if cjk {
-            format!(
-                "[Tab] {}  |  {}  高{:+.0}m  速{:+.0}km/h  |  {}",
-                assist.mode.short_tag(true),
-                energy_lbl,
-                sit.alt_diff_m,
-                sit.speed_diff_kmh,
-                posture_lbl
-            )
-        } else {
-            format!(
-                "[Tab] {} | {} (Alt {:+.0}m / Spd {:+.0}) | {}",
-                assist.mode.short_tag(false),
-                energy_lbl,
-                sit.alt_diff_m,
-                sit.speed_diff_kmh,
-                posture_lbl
-            )
-        };
-        *col = TextColor(if assist.is_autopilot() {
-            ACCENT_GOLD
-        } else {
-            energy_col
-        });
-    }
-
-    // Visual Boyd Specific Energy Tug-of-War Fill (`-600m..+600m` -> `8%..92%`)
-    if let Ok((mut bar_node, mut bar_bg)) = ui.energy_bar.single_mut() {
-        let pct = (50.0 + (sit.energy_diff_m / 600.0) * 44.0).clamp(6.0, 96.0);
-        bar_node.width = percent(pct);
-        *bar_bg = BackgroundColor(energy_col);
-    }
-
-    let closure_txt = match (sit.closure_mps, cjk) {
-        (v, true) if v >= 1. => format!("靠近 {:.0}m/s", v),
-        (v, true) if v <= -1. => format!("拉开 {:.0}m/s", -v),
-        (v, false) if v >= 1. => format!("closing {:.0}m/s", v),
-        (v, false) if v <= -1. => format!("opening {:.0}m/s", -v),
-        (_, true) => "间距稳定".into(),
-        _ => "steady".into(),
+        (if cjk { "能量均势" } else { "E-EVEN" }, PAPER)
     };
 
     let (alert_txt, alert_col) = if sit.agl_m < 290.0 {
         (
-            if cjk { "警戒: 高度过低，立刻拉起！".into() } else { "LOW ALT - PULL UP!".into() },
+            if cjk {
+                "高度过低，立刻拉起！".into()
+            } else {
+                "LOW ALT - PULL UP!".into()
+            },
             ACCENT_RED,
         )
-    } else if matches!(sit.action, AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight) {
-        (if cjk { "先避撞，停止对头射击".into() } else { "Break away to avoid collision".into() }, ACCENT_ORANGE)
+    } else if matches!(
+        sit.action,
+        AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight
+    ) {
+        (
+            if cjk {
+                "先避撞，停止对头射击".into()
+            } else {
+                "Break away to avoid collision".into()
+            },
+            ACCENT_ORANGE,
+        )
     } else if sit.incoming_fire {
         (
-            if cjk { "避开弹线，先保住速度".into() } else { "Evade fire and keep speed".into() },
+            if cjk {
+                "避开弹线，先保住速度".into()
+            } else {
+                "Evade fire and keep speed".into()
+            },
             ACCENT_RED,
         )
     } else if sit.action == AiAction::Disengage {
         let remaining = (crate::roguelike::Objective::EXIT_DISTANCE - sit.range_m).max(0.);
         if sit.enemy_aim_at_us_deg < 32. && sit.range_m < 600. {
-            (if cjk { "追兵瞄准，侧滚规避！".into() } else { "Threat behind - break!".into() }, ACCENT_RED)
+            (
+                if cjk {
+                    "追兵瞄准，侧滚规避！".into()
+                } else {
+                    "Threat behind - break!".into()
+                },
+                ACCENT_RED,
+            )
         } else if sit.closure_mps > 1. {
-            (if cjk { "追兵逼近，保持加力".into() } else { "Losing ground - use WEP".into() }, ACCENT_ORANGE)
+            (
+                if cjk {
+                    "追兵逼近，保持加力".into()
+                } else {
+                    "Losing ground - use WEP".into()
+                },
+                ACCENT_ORANGE,
+            )
         } else {
-            (if cjk { format!("再拉开 {remaining:.0} 米即可返航") } else { format!("{remaining:.0} m left to safety") }, ACCENT_CYAN)
+            (
+                if cjk {
+                    format!("再拉开 {remaining:.0} 米即可返航")
+                } else {
+                    format!("{remaining:.0} m left to safety")
+                },
+                ACCENT_CYAN,
+            )
         }
     } else if sit.gun_overheated {
         (
-            if cjk { "枪管过热卡壳，松扳机冷却".into() } else { "GUN JAMMED - COOLING".into() },
+            if cjk {
+                "枪管过热卡壳，松扳机冷却".into()
+            } else {
+                "GUN JAMMED - COOLING".into()
+            },
             ACCENT_RED,
         )
     } else if sit.in_fire_window {
         (
-            if cjk { "★ 瞄准绿圈短点开火！".into() } else { "* FIRE WINDOW - SHOOT LEAD! *".into() },
+            if cjk {
+                "★ 瞄准绿圈短点开火！".into()
+            } else {
+                "* FIRE WINDOW - SHOOT LEAD! *".into()
+            },
             ACCENT_GREEN,
         )
     } else if sit.player_ias_kmh < sit.min_fight_ias_kmh {
@@ -1617,38 +1223,100 @@ fn update_horizon_and_coach_ui(
             },
             ACCENT_ORANGE,
         )
-    } else if sit.target_plane.contains("Zero") && sit.player_ias_kmh < 335.0 && sit.range_m < 900.0 {
+    } else if sit.target_plane.contains("Zero") && sit.player_ias_kmh < 335.0 && sit.range_m < 900.0
+    {
         (
-            if cjk { "对手为零战：切勿低速绕圈，增速拉距！".into() } else { "VS ZERO: DO NOT TURN SLOW!".into() },
+            if cjk {
+                "对抗零战，增速拉距！".into()
+            } else {
+                "VS ZERO: DO NOT TURN SLOW!".into()
+            },
             ACCENT_ORANGE,
         )
     } else if sit.gun_heat > 0.72 {
         (
-            if cjk { "枪管接近过热，注意短点".into() } else { "Barrel hot - short bursts".into() },
+            if cjk {
+                "枪管接近过热，注意短点".into()
+            } else {
+                "Barrel hot - short bursts".into()
+            },
             ACCENT_ORANGE,
         )
     } else if sit.player_ias_kmh > sit.aileron_lock_kmh * 1.15 {
         (
-            if cjk { "高速副翼变沉，可拉高悠悠控速".into() } else { "Roll stiffening - High Yo-Yo".into() },
+            if cjk {
+                "高速副翼变沉，可拉高悠悠控速".into()
+            } else {
+                "Roll stiffening - High Yo-Yo".into()
+            },
             ACCENT_CYAN,
         )
     } else {
         (
             if cjk {
-                format!("最佳角速 ~{:.0}km/h · 盯紧虚线提前圈", sit.corner_ias_kmh)
+                format!("最佳角速 {:.0} km/h", sit.corner_ias_kmh)
             } else {
-                format!("Corner ~{:.0} km/h | Track lead pip", sit.corner_ias_kmh)
+                format!("Corner {:.0} km/h", sit.corner_ias_kmh)
             },
             TEXT_SECONDARY,
         )
     };
 
-    if let Ok((mut t, mut tf, mut col)) = ui.detail_q.single_mut() {
-        set_font(&mut tf);
-        **t = format!(
-            "{:.0}m ({closure_txt})  |  {alert_txt}", sit.range_m
+    if let Ok((mut n, mut image)) = gauge.single_mut() {
+        fill(
+            &mut n,
+            &mut image,
+            (0.5 + sit.energy_diff_m / 600. * 0.44).clamp(0.06, 0.96),
+            energy_col,
         );
-        *col = TextColor(alert_col);
+    }
+    let s = camera
+        .single()
+        .ok()
+        .and_then(Camera::logical_viewport_size)
+        .map(scale)
+        .unwrap_or(1.);
+    for (id, mut t, mut col, mut face, base) in &mut fields {
+        let (value, tint, width) = match id {
+            CoachField::Mode => (format!("{} [Tab]", assist.mode.short_tag(cjk)), PAPER, 127.),
+            CoachField::Action => (action.into(), action_col, 164.),
+            CoachField::Tip => (tip.into(), PAPER, 199.),
+            CoachField::Energy => (energy_lbl.into(), energy_col, 76.),
+            CoachField::Delta => {
+                let v = if cjk {
+                    format!(
+                        "高{:+.0} m   速{:+.0} km/h",
+                        sit.alt_diff_m, sit.speed_diff_kmh
+                    )
+                } else {
+                    format!("{:+.0} m   {:+.0} km/h", sit.alt_diff_m, sit.speed_diff_kmh)
+                };
+                (v, PAPER, 183.)
+            }
+            CoachField::Alert => (alert_txt.clone(), alert_col, 184.),
+            CoachField::Stunt => {
+                let Some(pop) = &assist.active_stunt else {
+                    continue;
+                };
+                let text = if cjk { &pop.text_zh } else { &pop.text_ascii };
+                (
+                    if assist.stunt_combo > 1 {
+                        format!("{text}  ×{}", assist.stunt_combo)
+                    } else {
+                        text.to_string()
+                    },
+                    pop.color,
+                    275.,
+                )
+            }
+            CoachField::Toast => continue,
+        };
+        let units = value
+            .chars()
+            .map(|ch| if ch.is_ascii() { 0.55 } else { 1. })
+            .sum::<f32>();
+        face.font_size = FontSize::Px(base.0.min(width / units.max(1.)) * s);
+        readout(&mut t, &mut col, value, tint);
     }
 }
 
@@ -1790,5 +1458,80 @@ mod tests {
             cam_after.dot(Vec3::NEG_Z) > 0.99,
             "Exiting Autopilot must align MouseAim cleanly to nose, got {cam_after:?}"
         );
+    }
+
+    #[test]
+    fn lead_line_is_white_semitransparent_and_anchor_is_hollow() {
+        use bevy::camera::{CameraProjection, PerspectiveProjection, RenderTargetInfo};
+
+        let mut app = App::new();
+        app.init_resource::<GameMenu>()
+            .insert_resource(PilotAssistState {
+                mode: PilotAssistMode::Advisor,
+                lead: Some(LeadSolution {
+                    enemy_world: Vec3::new(-90.0, 1000.0, -900.0),
+                    aim_world: Vec3::new(110.0, 1000.0, -900.0),
+                    range_m: 905.0,
+                    in_fire_window: false,
+                }),
+                ..default()
+            })
+            .add_systems(Startup, spawn_assist_ui)
+            .add_systems(Update, update_lead_indicator);
+
+        let proj = PerspectiveProjection {
+            fov: std::f32::consts::FRAC_PI_4,
+            aspect_ratio: 1280.0 / 720.0,
+            ..default()
+        };
+        let mut cam = Camera::default();
+        cam.computed.clip_from_view = proj.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(1280, 720),
+            scale_factor: 1.0,
+        });
+        let cam_tf = Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0));
+        app.world_mut()
+            .spawn((cam, cam_tf, GlobalTransform::from(cam_tf), ChaseCamera));
+
+        app.update();
+
+        // Hollow target ring never fills over the aircraft silhouette.
+        let mut anc_q = app
+            .world_mut()
+            .query_filtered::<(&Node, &BackgroundColor), With<LeadTargetAnchor>>();
+        let (anc_node, anc_bg) = anc_q.single(app.world()).unwrap();
+        assert_eq!(anc_node.display, Display::Flex);
+        assert_eq!(anc_bg.0, Color::NONE);
+
+        // Visible lead dashes must be pure white and semi-transparent.
+        let mut dash_q = app
+            .world_mut()
+            .query_filtered::<(&Node, &BackgroundColor), With<LeadDash>>();
+        let mut visible_dashes = 0;
+        for (node, bg) in dash_q.iter(app.world()) {
+            if node.display == Display::Flex {
+                let srgba = bg.0.to_srgba();
+                assert!((srgba.red - 1.0).abs() < 1e-4);
+                assert!((srgba.green - 1.0).abs() < 1e-4);
+                assert!((srgba.blue - 1.0).abs() < 1e-4);
+                assert!((0.25..=0.60).contains(&srgba.alpha), "alpha={}", srgba.alpha);
+                visible_dashes += 1;
+            }
+        }
+        assert!(visible_dashes >= 4, "expected visible white lead dashes, got {visible_dashes}");
+
+        // Beyond LEAD_OVERLAY_MAX_RANGE_M (long range), hide the lead overlay so rings never obscure distant planes.
+        app.world_mut().resource_mut::<PilotAssistState>().lead = Some(LeadSolution {
+            enemy_world: Vec3::new(-90.0, 1000.0, -2500.0),
+            aim_world: Vec3::new(40.0, 1000.0, -2500.0),
+            range_m: 2500.0,
+            in_fire_window: false,
+        });
+        app.update();
+        let mut root_q = app
+            .world_mut()
+            .query_filtered::<&Node, With<LeadOverlayRoot>>();
+        assert_eq!(root_q.single(app.world()).unwrap().display, Display::None);
     }
 }

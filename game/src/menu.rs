@@ -7,6 +7,10 @@ use bevy::prelude::*;
 use bevy::time::Virtual;
 use bevy::window::{PrimaryWindow, Window};
 
+use crate::roguelike_ui::{
+    air_art::{Print, Stationery, painting},
+    poster::{Tint, at, block, sprite},
+};
 use crate::ui_theme::*;
 
 /// Open/closed state and current selection for the in-game menu.
@@ -25,6 +29,8 @@ struct MenuRoot;
 
 #[derive(Component)]
 struct MenuTitle;
+#[derive(Component)]
+struct MenuArt;
 
 #[derive(Component)]
 struct MenuSubtitle;
@@ -41,12 +47,18 @@ struct MenuAssistButton;
 #[derive(Component)]
 struct MenuAssistLabel;
 
+#[derive(Component)]
+struct MenuMapButton;
+
+#[derive(Component)]
+struct MenuMapLabel;
+
 pub struct GameMenuPlugin;
 
 impl Plugin for GameMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameMenu>()
-            .add_systems(Startup, spawn_menu)
+            .add_systems(PostStartup, spawn_menu)
             .add_systems(
                 Update,
                 (toggle_menu, menu_input, menu_mouse_click, update_menu_ui).chain(),
@@ -61,111 +73,104 @@ impl Plugin for GameMenuPlugin {
     }
 }
 
-fn spawn_menu(mut commands: Commands) {
+fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
     commands
         .spawn((
             Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
                 display: Display::None,
-                ..default()
+                ..at(0., 0., 100., 100.)
             },
-            BackgroundColor(BG_OVERLAY_DARK),
+            BackgroundColor(INK),
             GlobalZIndex(26),
             MenuRoot,
         ))
-        .with_children(|parent| {
-            parent
-                .spawn((
-                    Node {
-                        width: px(420.0),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        padding: UiRect::all(px(26)),
-                        row_gap: px(12),
-                        border: UiRect::all(px(2)),
+        .with_children(|p| {
+            p.spawn((
+                at(0., 0., 100., 100.),
+                painting(crate::roguelike::STARTER_PLANES[0]),
+                MenuArt,
+            ));
+            block(p, at(0., 0., 100., 100.), INK.with_alpha(0.28));
+            p.spawn((at(0., 0., 61., 100.), sprite(&art.veil, INK)));
+            p.spawn((at(3.9, 4., 23., 15.), sprite(&art.title, Color::WHITE)));
+            p.spawn((
+                at(4.6, 20., 20., 9.),
+                Text::new("PAUSED"),
+                TextFont {
+                    font_size: FontSize::Vw(3.15),
+                    ..default()
+                },
+                TextColor(PAPER),
+                MenuTitle,
+            ));
+            p.spawn((
+                at(4.6, 30., 36., 7.),
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Vw(1.17),
+                    ..default()
+                },
+                TextColor(TEXT_SECONDARY),
+                MenuSubtitle,
+            ));
+            for (i, label) in ITEMS.iter().enumerate() {
+                p.spawn((
+                    Button,
+                    at(1.7, 39. + i as f32 * 9.1, 37., 9.),
+                    sprite(&art.brush, RED),
+                    MenuItemButton(i),
+                ))
+                .with_children(|b| {
+                    block(b, at(9., 98., 80., 1.4), BORDER_SUBTLE);
+                    b.spawn((
+                        Text::new(*label),
+                        TextFont {
+                            font_size: FontSize::Vw(1.68),
+                            ..default()
+                        },
+                        TextColor(PAPER),
+                        MenuItemLabel(i),
+                    ));
+                });
+            }
+            p.spawn((
+                Button,
+                at(3., 72., 36., 7.6),
+                sprite(&art.tab, INK),
+                Tint(INK),
+                MenuAssistButton,
+            ))
+            .with_children(|b| {
+                b.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
+                b.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.25),
                         ..default()
                     },
-                    BackgroundColor(PANEL_BG),
-                    BorderColor::all(ACCENT_GOLD),
-                ))
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new("战斗暂停"),
-                        TextFont {
-                            font_size: FontSize::Px(26.0),
-                            ..default()
-                        },
-                        TextColor(ACCENT_GOLD),
-                        MenuTitle,
-                    ));
-                    panel.spawn((
-                        Text::new("虚拟飞行物理已冻结，随时可继续接战。"),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_SECONDARY),
-                        MenuSubtitle,
-                    ));
-                    for (index, label) in ITEMS.iter().enumerate() {
-                        panel
-                            .spawn((
-                                Button,
-                                Node {
-                                    width: percent(100),
-                                    justify_content: JustifyContent::Center,
-                                    padding: UiRect::axes(px(16), px(11)),
-                                    border: UiRect::all(px(1.5)),
-                                    ..default()
-                                },
-                                BackgroundColor(CARD_BG),
-                                BorderColor::all(BORDER_SUBTLE),
-                                MenuItemButton(index),
-                            ))
-                            .with_children(|btn| {
-                                btn.spawn((
-                                    Text::new(*label),
-                                    TextFont {
-                                        font_size: FontSize::Px(18.0),
-                                        ..default()
-                                    },
-                                    TextColor(TEXT_PRIMARY),
-                                    MenuItemLabel(index),
-                                ));
-                            });
-                    }
-                    // Quick clickable 3-tier AI assist toggle right inside Pause Menu!
-                    panel
-                        .spawn((
-                            Button,
-                            Node {
-                                width: percent(100),
-                                justify_content: JustifyContent::Center,
-                                padding: UiRect::axes(px(14), px(9)),
-                                margin: UiRect::top(px(6)),
-                                border: UiRect::all(px(1.5)),
-                                ..default()
-                            },
-                            BackgroundColor(BTN_SECONDARY_BG),
-                            BorderColor::all(ACCENT_CYAN),
-                            MenuAssistButton,
-                        ))
-                        .with_children(|btn| {
-                            btn.spawn((
-                                Text::new("AI 辅助档位 [Tab / 点击切换]"),
-                                TextFont {
-                                    font_size: FontSize::Px(15.0),
-                                    ..default()
-                                },
-                                TextColor(ACCENT_CYAN),
-                                MenuAssistLabel,
-                            ));
-                        });
-                });
+                    TextColor(PAPER),
+                    MenuAssistLabel,
+                ));
+            });
+            p.spawn((
+                Button,
+                at(3., 81., 36., 7.6),
+                sprite(&art.tab, INK),
+                Tint(INK),
+                MenuMapButton,
+            ))
+            .with_children(|b| {
+                b.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
+                b.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.2),
+                        ..default()
+                    },
+                    TextColor(PAPER),
+                    MenuMapLabel,
+                ));
+            });
         });
 }
 
@@ -176,7 +181,11 @@ pub(crate) fn toggle_menu(
     windows: Query<&Window, With<PrimaryWindow>>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
     mut menu: ResMut<GameMenu>,
+    maps: Option<Res<crate::wt_maps::WtMapManager>>,
 ) {
+    if maps.is_some_and(|m| m.picker_open) {
+        return;
+    }
     if let Ok(window) = windows.single() {
         if !window.focused {
             return;
@@ -214,9 +223,11 @@ fn activate_menu_item(
             // In Roguelike mode return cleanly to the Hangar Ready Room (with 3D showcase + AI dossier);
             // otherwise open the classic SpawnMenu (preserving unit tests!).
             if let Some(r) = run.filter(|r| r.active) {
-                let plane = crate::roguelike::STARTER_PLANES.iter()
+                let plane = crate::roguelike::STARTER_PLANES
+                    .iter()
                     .find(|p| crate::roguelike::plane_nation(p) == r.nation)
-                    .unwrap_or(&crate::roguelike::STARTER_PLANES[0]).to_string();
+                    .unwrap_or(&crate::roguelike::STARTER_PLANES[0])
+                    .to_string();
                 let seed = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_nanos() as u64)
@@ -280,12 +291,44 @@ fn menu_mouse_click(
     mut spawn: ResMut<crate::spawn_menu::SpawnState>,
     mut run: Option<ResMut<crate::roguelike::RoguelikeRun>>,
     mut assist: Option<ResMut<crate::pilot_assist::PilotAssistState>>,
+    mut wt_maps: Option<ResMut<crate::wt_maps::WtMapManager>>,
     mut exit: MessageWriter<AppExit>,
-    buttons: Query<(&Interaction, &MenuItemButton), (Changed<Interaction>, Without<MenuAssistButton>)>,
-    assist_btn: Query<&Interaction, (With<MenuAssistButton>, Changed<Interaction>)>,
+    buttons: Query<
+        (&Interaction, &MenuItemButton),
+        (
+            Changed<Interaction>,
+            Without<MenuAssistButton>,
+            Without<MenuMapButton>,
+        ),
+    >,
+    assist_btn: Query<
+        &Interaction,
+        (
+            With<MenuAssistButton>,
+            Changed<Interaction>,
+            Without<MenuMapButton>,
+        ),
+    >,
+    map_btn: Query<
+        &Interaction,
+        (
+            With<MenuMapButton>,
+            Changed<Interaction>,
+            Without<MenuAssistButton>,
+        ),
+    >,
 ) {
     if !menu.open {
         return;
+    }
+    for interaction in &map_btn {
+        if *interaction == Interaction::Pressed {
+            if let Some(ref mut mgr) = wt_maps {
+                mgr.picker_open = true;
+                menu.open = false;
+            }
+            return;
+        }
     }
     for interaction in &assist_btn {
         if *interaction == Interaction::Pressed {
@@ -313,13 +356,62 @@ fn update_menu_ui(
     menu: Res<GameMenu>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
     assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
+    wt_maps: Option<Res<crate::wt_maps::WtMapManager>>,
     font: Option<Res<crate::ai::NameplateFont>>,
     mut root: Query<&mut Node, With<MenuRoot>>,
-    mut title: Query<(&mut Text, &mut TextFont), (With<MenuTitle>, Without<MenuSubtitle>, Without<MenuItemLabel>, Without<MenuAssistLabel>)>,
-    mut sub: Query<(&mut Text, &mut TextFont), (With<MenuSubtitle>, Without<MenuTitle>, Without<MenuItemLabel>, Without<MenuAssistLabel>)>,
-    mut btns: Query<(&MenuItemButton, &mut BackgroundColor, &mut BorderColor)>,
-    mut labels: Query<(&MenuItemLabel, &mut Text, &mut TextColor, &mut TextFont), (Without<MenuTitle>, Without<MenuSubtitle>, Without<MenuAssistLabel>)>,
-    mut assist_lbl: Query<(&mut Text, &mut TextColor, &mut TextFont), (With<MenuAssistLabel>, Without<MenuTitle>, Without<MenuSubtitle>, Without<MenuItemLabel>)>,
+    mut title: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<MenuTitle>,
+            Without<MenuSubtitle>,
+            Without<MenuItemLabel>,
+            Without<MenuAssistLabel>,
+            Without<MenuMapLabel>,
+        ),
+    >,
+    mut sub: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<MenuSubtitle>,
+            Without<MenuTitle>,
+            Without<MenuItemLabel>,
+            Without<MenuAssistLabel>,
+            Without<MenuMapLabel>,
+        ),
+    >,
+    mut btns: Query<(&MenuItemButton, &mut ImageNode)>,
+    mut picture: Query<&mut Print, With<MenuArt>>,
+    art: Res<Stationery>,
+    mut labels: Query<
+        (&MenuItemLabel, &mut Text, &mut TextColor, &mut TextFont),
+        (
+            Without<MenuTitle>,
+            Without<MenuSubtitle>,
+            Without<MenuAssistLabel>,
+            Without<MenuMapLabel>,
+        ),
+    >,
+    mut assist_lbl: Query<
+        (&mut Text, &mut TextColor, &mut TextFont),
+        (
+            With<MenuAssistLabel>,
+            Without<MenuTitle>,
+            Without<MenuSubtitle>,
+            Without<MenuItemLabel>,
+            Without<MenuMapLabel>,
+        ),
+    >,
+    mut map_lbl: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<MenuMapLabel>,
+            Without<MenuTitle>,
+            Without<MenuSubtitle>,
+            Without<MenuItemLabel>,
+            Without<MenuAssistLabel>,
+        ),
+    >,
+    mut map_btn_node: Query<&mut Node, (With<MenuMapButton>, Without<MenuRoot>)>,
 ) {
     if let Ok(mut node) = root.single_mut() {
         node.display = if menu.open {
@@ -333,33 +425,52 @@ fn update_menu_ui(
     }
     let cjk = font.as_ref().is_some_and(|f| f.supports_cjk);
     let in_rl = run.as_deref().is_some_and(|r| r.active);
+    if let Some(m) = run
+        .as_deref()
+        .and_then(|r| openthunder::planes::find(&r.player_plane))
+        && let Ok(mut print) = picture.single_mut()
+        && print.0 != m.id
+    {
+        print.0 = m.id;
+    }
     let set_font = |tf: &mut TextFont| {
         if let Some(ref f) = font {
-            if tf.font != f.source {
-                tf.font = f.source.clone();
+            let family = art.bold.as_ref().unwrap_or(&f.source);
+            if tf.font != *family {
+                tf.font = family.clone();
             }
         }
     };
 
     if let Ok((mut t, mut tf)) = title.single_mut() {
         set_font(&mut tf);
-        **t = if cjk { "战术暂停".into() } else { "PAUSED".into() };
+        **t = if cjk {
+            "战术暂停".into()
+        } else {
+            "PAUSED".into()
+        };
     }
     if let Ok((mut t, mut tf)) = sub.single_mut() {
         set_font(&mut tf);
         **t = if menu.confirm_exit.is_some() {
-            if cjk { "本局进度将丢失。再次确认放弃，Esc 取消".into() } else { "Run will be lost. Confirm again or Esc to cancel".into() }
+            if cjk {
+                "本局进度将丢失。再次确认放弃，Esc 取消".into()
+            } else {
+                "Run will be lost. Confirm again or Esc to cancel".into()
+            }
         } else if cjk {
-            "飞行与空战模拟已冻结  |  点击按钮或按 ↑/↓ + Enter 选择".into()
+            "↑ / ↓   选择       Enter   确认       Esc   继续".into()
         } else {
             "Flight simulation paused | Click or press Enter".into()
         };
     }
 
-    for (btn, mut bg, mut border) in &mut btns {
-        let sel = btn.0 == menu.selected;
-        *bg = BackgroundColor(if sel { CARD_SELECTED } else { CARD_BG });
-        *border = BorderColor::all(if sel { ACCENT_GOLD } else { BORDER_SUBTLE });
+    for (btn, mut image) in &mut btns {
+        image.color = if btn.0 == menu.selected {
+            RED
+        } else {
+            Color::NONE
+        };
     }
 
     let items_zh = [
@@ -385,11 +496,7 @@ fn update_menu_ui(
         } else {
             ITEMS[item.0].to_string()
         };
-        *color = if item.0 == menu.selected {
-            TextColor(ACCENT_GOLD)
-        } else {
-            TextColor(TEXT_PRIMARY)
-        };
+        *color = TextColor(PAPER);
     }
 
     if let Ok((mut t, mut col, mut tf)) = assist_lbl.single_mut() {
@@ -399,7 +506,7 @@ fn update_menu_ui(
             .map(|a| a.mode)
             .unwrap_or(crate::pilot_assist::PilotAssistMode::Advisor);
         **t = if cjk {
-            format!("AI 辅助档位: {}  (点击或按 Tab 切换)", mode.label(true))
+            format!("飞行辅助      /      {}       Tab", mode.label(true))
         } else {
             format!("AI Assist: {} (Click or Tab)", mode.label(false))
         };
@@ -409,6 +516,23 @@ fn update_menu_ui(
             crate::pilot_assist::PilotAssistMode::Off => TEXT_SECONDARY,
         });
     }
+
+    if let Ok(mut node) = map_btn_node.single_mut() {
+        node.display = if wt_maps.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+    }
+    if let (Some(mgr), Ok((mut t, mut tf))) = (wt_maps.as_deref(), map_lbl.single_mut()) {
+        set_font(&mut tf);
+        let label = mgr.display_label(cjk);
+        **t = if cjk {
+            format!("战区地图     /     {label}      L")
+        } else {
+            format!("WT Map: {label} (Click or L)")
+        };
+    }
 }
 
 /// Pause virtual flight physics while ESC pause menu, SpawnMenu, or any
@@ -417,12 +541,14 @@ fn sync_menu_pause(
     menu: Res<GameMenu>,
     spawn: Option<Res<crate::spawn_menu::SpawnState>>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
+    wt_maps: Option<Res<crate::wt_maps::WtMapManager>>,
     mut time: ResMut<Time<Virtual>>,
 ) {
     let rl_ui = run
         .as_ref()
         .is_some_and(|r| r.is_ui_open() && !r.is_death_replay());
-    let should_pause = menu.open || spawn.is_some_and(|s| s.choosing) || rl_ui;
+    let map_open = wt_maps.as_deref().is_some_and(|m| m.picker_open);
+    let should_pause = menu.open || map_open || spawn.is_some_and(|s| s.choosing) || rl_ui;
     if should_pause {
         if !time.is_paused() {
             time.pause();
@@ -503,19 +629,30 @@ mod tests {
     fn campaign_exit_needs_confirmation_and_escape_cancels_it() {
         use crate::roguelike::{RoguelikeRun, RunPhase, STARTER_PLANES};
         let mut app = menu_app();
-        app.insert_resource(RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 3, RunPhase::InCombat));
+        app.insert_resource(RoguelikeRun::new_campaign(
+            true,
+            STARTER_PLANES[0].into(),
+            3,
+            RunPhase::InCombat,
+        ));
         step(&mut app, &[KeyCode::Escape]);
         step(&mut app, &[KeyCode::ArrowDown]);
         step(&mut app, &[KeyCode::Enter]);
         assert_eq!(app.world().resource::<GameMenu>().confirm_exit, Some(1));
-        assert_eq!(app.world().resource::<RoguelikeRun>().phase, RunPhase::InCombat);
+        assert_eq!(
+            app.world().resource::<RoguelikeRun>().phase,
+            RunPhase::InCombat
+        );
         step(&mut app, &[KeyCode::Escape]);
         assert!(app.world().resource::<GameMenu>().open);
         assert_eq!(app.world().resource::<GameMenu>().confirm_exit, None);
         step(&mut app, &[KeyCode::ArrowDown]);
         step(&mut app, &[KeyCode::Enter]);
         step(&mut app, &[KeyCode::Enter]);
-        assert_eq!(app.world().resource::<RoguelikeRun>().phase, RunPhase::Hangar);
+        assert_eq!(
+            app.world().resource::<RoguelikeRun>().phase,
+            RunPhase::Hangar
+        );
     }
 
     #[test]
@@ -542,7 +679,11 @@ mod tests {
             .resource_mut::<crate::spawn_menu::SpawnState>()
             .choosing = false;
         step(&mut app, &[KeyCode::Enter]);
-        assert!(app.world().resource::<crate::spawn_menu::SpawnState>().choosing);
+        assert!(
+            app.world()
+                .resource::<crate::spawn_menu::SpawnState>()
+                .choosing
+        );
         assert!(!app.world().resource::<GameMenu>().open);
     }
 

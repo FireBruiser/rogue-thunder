@@ -108,20 +108,27 @@ pub(super) fn build(plot: &mut ChildSpawnerCommands, font: &FontSource, cjk: boo
             text(
                 help,
                 font,
-                lang("金线为后续航线", "Gold shows next legs"),
+                lang("红线为后续航线", "Red shows next legs"),
                 14.,
                 ACCENT_GOLD,
             );
         });
         bar.spawn(group()).with_children(|group| {
             let control = |parent: &mut ChildSpawnerCommands, command, label: &str| {
-                button(
-                    parent,
-                    font,
-                    UiAction::MapView(command),
-                    BtnStyle::Secondary,
-                    label,
-                );
+                parent
+                    .spawn((
+                        Button,
+                        UiAction::MapView(command),
+                        BtnStyle::Control,
+                        Node {
+                            padding: UiRect::axes(px(10), px(5)),
+                            border: UiRect::all(px(1)),
+                            ..default()
+                        },
+                        BackgroundColor(SHADE),
+                        BorderColor::all(BORDER_SUBTLE),
+                    ))
+                    .with_children(|b| text(b, font, label, 14., PAPER));
             };
             control(group, Control::Out, "-");
             group.spawn((
@@ -171,6 +178,7 @@ pub fn update(
     mut board: Query<&mut Node, With<Board>>,
     mut readout: Query<&mut Text, With<Readout>>,
     texture: Option<Res<EuropeMapTexture>>,
+    maps: Option<Res<crate::wt_maps::WtMapManager>>,
     font: Res<NameplateFont>,
 ) {
     let scroll: f32 = wheel
@@ -224,7 +232,10 @@ pub fn update(
         view.size = size;
         view.clamp_pan();
     }
-    let blocked = menu.open || overlay.open || overlay.confirm.is_some();
+    let blocked = menu.open
+        || maps.is_some_and(|m| m.picker_open)
+        || overlay.open
+        || overlay.confirm.is_some();
     if blocked {
         view.drag = None;
     } else {
@@ -407,12 +418,12 @@ fn dot(map: &mut ChildSpawnerCommands, at: Vec2, diameter: f32, ink: Color) {
 
 fn tier_ink(tier: RoomTier) -> Color {
     match tier {
-        RoomTier::Event => Color::srgb(0.84, 0.68, 1.),
+        RoomTier::Event => Color::srgb_u8(250, 193, 155),
         RoomTier::RepairHangar => ACCENT_GREEN,
         RoomTier::BlackMarket => ACCENT_ORANGE,
         RoomTier::MiniBoss => ACCENT_GOLD,
         RoomTier::BigBoss => Color::srgb(1., 0.44, 0.41),
-        RoomTier::Skirmish => Color::srgb(0.63, 0.83, 0.93),
+        RoomTier::Skirmish => PAPER,
     }
 }
 
@@ -567,7 +578,7 @@ fn labels(
         let ink = if n.cleared {
             ACCENT_GREEN
         } else if n.id == chosen {
-            ACCENT_GOLD
+            PAPER
         } else if active {
             TEXT_PRIMARY
         } else {
@@ -643,7 +654,11 @@ fn draw(
                 f,
                 copy(cjk, zh, en),
                 16.,
-                Color::srgba(0.73, 0.86, 0.88, 0.62),
+                if matches!(en, "ATLANTIC" | "MEDITERRANEAN" | "NORTH SEA") {
+                    PAPER.with_alpha(0.68)
+                } else {
+                    INK.with_alpha(0.53)
+                },
             )
         });
     }
@@ -662,15 +677,15 @@ fn draw(
                 let flown = n.cleared && next.cleared;
                 let bridge = n.id % 3 != to % 3 && next.tier != RoomTier::BigBoss;
                 let (color, width) = if selected {
-                    (ACCENT_GOLD, 2.6)
+                    (RED, 3.2)
                 } else if current {
-                    (ACCENT_CYAN, 2.4)
+                    (Color::srgb_u8(14, 100, 112), 2.6)
                 } else if flown {
-                    (ACCENT_GREEN, 2.2)
+                    (SHADE, 2.6)
                 } else if bridge {
-                    (Color::srgba(0.73, 0.83, 0.88, 0.32), 1.2)
+                    (INK.with_alpha(0.5), 1.2)
                 } else {
-                    (Color::srgba(0.80, 0.88, 0.93, 0.78), 1.8)
+                    (INK.with_alpha(0.86), 1.8)
                 };
                 if bridge && !highlighted && !flown {
                     let count = ((b - a).length() / 15.).ceil().clamp(2., 30.);
@@ -895,7 +910,7 @@ mod tests {
         let base = campaign(1);
         let berlin = base.map.nodes.last().unwrap();
         assert_eq!(uv(berlin), chart_uv(13.4, 52.52));
-        assert_eq!(uv(&base.map.nodes[1]), chart_uv(9.1, 42.12));
+        assert_eq!(uv(&base.map.nodes[1]), chart_uv(-3.30, 44.15));
         for seed in (3..1000).step_by(2) {
             let run = campaign(seed);
             for (a, b) in run.map.nodes.iter().zip(&base.map.nodes) {

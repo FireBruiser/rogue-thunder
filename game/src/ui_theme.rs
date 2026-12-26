@@ -1,48 +1,55 @@
-//! Unified military-aviation UI design tokens & reusable widget helpers.
-//!
-//! Warm gunmetal-slate surfaces, aviation brass/amber accents, clear hierarchy,
-//! and crisp hover/active colors inspired by War Thunder Hangar & tactical
-//! operations briefings.
-
+//! Aviation print palette shared by the menus, chart and flight instruments.
 use bevy::prelude::*;
+use bevy::ui_render::{ExtractedUiItem, ExtractedUiNodes, RenderUiSystems};
 
-// --- Surface & Panel Palette ---
-pub const BG_OVERLAY_DARK: Color = Color::srgba(0.03, 0.05, 0.08, 0.84);
-pub const BG_OVERLAY_LIGHT: Color = Color::srgba(0.03, 0.05, 0.08, 0.52);
-pub const PANEL_BG: Color = Color::srgba(0.07, 0.10, 0.14, 0.93);
-#[allow(dead_code)]
-pub const PANEL_ALT: Color = Color::srgba(0.09, 0.13, 0.19, 0.94);
-pub const CARD_BG: Color = Color::srgba(0.10, 0.14, 0.20, 0.95);
-pub const CARD_HOVER: Color = Color::srgba(0.15, 0.21, 0.30, 0.97);
-pub const CARD_SELECTED: Color = Color::srgba(0.19, 0.24, 0.31, 0.98);
-pub const HUD_PANEL_BG: Color = Color::srgba(0.04, 0.07, 0.10, 0.72);
+/// Apply the same rightward slant to CJK, Latin, numbers and their shadows.
+/// The bundled fonts do not all have an italic face. Shear glyph quads around
+/// their individual centers so line breaks and button hit areas stay intact.
+pub(crate) fn install_type_style(app: &mut App) {
+    use bevy::render::{ExtractSchedule, RenderApp};
+    if let Some(render) = app.get_sub_app_mut(RenderApp) {
+        render.add_systems(
+            ExtractSchedule,
+            slant_type.after(RenderUiSystems::ExtractText),
+        );
+    }
+}
 
-// --- Borders ---
-pub const BORDER_SUBTLE: Color = Color::srgba(0.32, 0.42, 0.54, 0.42);
-pub const BORDER_ACTIVE: Color = Color::srgba(0.95, 0.72, 0.24, 0.95);
-pub const BORDER_HOVER: Color = Color::srgba(0.68, 0.82, 0.96, 0.82);
+fn slant_type(mut ui: ResMut<ExtractedUiNodes>) {
+    let slope = 12_f32.to_radians().tan();
+    let ExtractedUiNodes { uinodes, glyphs } = &mut *ui;
+    for node in uinodes {
+        let ExtractedUiItem::Glyphs { range } = &node.item else {
+            continue;
+        };
+        let x = node.transform.matrix2.x_axis;
+        node.transform.matrix2.y_axis -= slope * x;
+        for glyph in &mut glyphs[range.clone()] {
+            glyph.translation.x += slope * glyph.translation.y;
+        }
+    }
+}
 
-// --- Semantic Accents ---
-pub const ACCENT_GOLD: Color = Color::srgb(0.96, 0.74, 0.26);
-pub const ACCENT_CYAN: Color = Color::srgb(0.42, 0.82, 0.98);
-pub const ACCENT_GREEN: Color = Color::srgb(0.36, 0.92, 0.56);
-pub const ACCENT_ORANGE: Color = Color::srgb(0.98, 0.58, 0.22);
-pub const ACCENT_RED: Color = Color::srgb(0.96, 0.32, 0.34);
-pub const ACCENT_CRIMSON: Color = Color::srgb(1.0, 0.22, 0.36);
-
-// --- Text Hierarchy ---
-pub const TEXT_PRIMARY: Color = Color::srgb(0.94, 0.96, 0.98);
-pub const TEXT_SECONDARY: Color = Color::srgb(0.72, 0.78, 0.86);
-pub const TEXT_MUTED: Color = Color::srgb(0.50, 0.56, 0.64);
-
-// --- Primary Action Buttons ---
-pub const BTN_PRIMARY_BG: Color = Color::srgba(0.78, 0.54, 0.14, 0.95);
-pub const BTN_PRIMARY_HOVER: Color = Color::srgba(0.94, 0.68, 0.20, 0.98);
-#[allow(dead_code)]
-pub const BTN_PRIMARY_TEXT: Color = Color::srgb(0.06, 0.07, 0.09);
-
-pub const BTN_SECONDARY_BG: Color = Color::srgba(0.13, 0.18, 0.26, 0.94);
-pub const BTN_SECONDARY_HOVER: Color = Color::srgba(0.20, 0.27, 0.38, 0.96);
+pub const PAPER: Color = Color::srgb_u8(255, 235, 193);
+pub const INK: Color = Color::srgb_u8(7, 29, 40);
+pub const RED: Color = Color::srgb_u8(201, 45, 24);
+pub const SHADE: Color = Color::srgb_u8(19, 62, 73);
+pub const BG_OVERLAY_DARK: Color = Color::srgba_u8(4, 23, 33, 221);
+pub const BG_OVERLAY_LIGHT: Color = Color::srgba_u8(4, 23, 33, 161);
+pub const PANEL_BG: Color = Color::srgba_u8(6, 30, 42, 245);
+pub const CARD_HOVER: Color = Color::srgb_u8(26, 83, 93);
+pub const HUD_PANEL_BG: Color = Color::srgba_u8(5, 29, 42, 188);
+pub const BORDER_SUBTLE: Color = Color::srgba_u8(255, 226, 175, 109);
+pub const ACCENT_GOLD: Color = Color::srgb_u8(255, 192, 98);
+pub const ACCENT_CYAN: Color = Color::srgb_u8(158, 215, 208);
+pub const ACCENT_GREEN: Color = Color::srgb_u8(145, 216, 165);
+pub const ACCENT_ORANGE: Color = Color::srgb_u8(255, 161, 83);
+pub const ACCENT_RED: Color = Color::srgb_u8(255, 112, 79);
+pub const ACCENT_CRIMSON: Color = Color::srgb_u8(255, 75, 50);
+pub const TEXT_PRIMARY: Color = PAPER;
+pub const TEXT_SECONDARY: Color = Color::srgb_u8(221, 210, 185);
+pub const TEXT_MUTED: Color = Color::srgb_u8(157, 173, 166);
+pub const BTN_PRIMARY_HOVER: Color = Color::srgb_u8(229, 66, 30);
 
 /// Color representing a part's structural integrity `0.0..=1.0`.
 pub fn integrity_color(integrity: f32) -> Color {

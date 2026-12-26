@@ -93,11 +93,18 @@ pub(crate) fn terrain_height(kind: WorldKind, x: f32, z: f32) -> f32 {
 pub struct Ground {
     pub kind: WorldKind,
     pub terrain: openthunder::map_doc::Terrain,
+    /// Exact terrain height grid unpacked directly from War Thunder `levels/*.bin`, when active.
+    pub wt_elevation: Option<std::sync::Arc<wt_unpack::scene::TerrainElevation>>,
+    /// Highest terrain peak near the center combat zone (`[-4.5km, +4.5km]`) for safe spawn clearance.
+    pub wt_safe_floor_m: f32,
 }
 
 impl Ground {
     /// Terrain height at a world position.
     pub fn height_at(&self, x: f32, z: f32) -> f32 {
+        if let Some(wt) = &self.wt_elevation {
+            return wt.height_at_bridge_xz(x, z);
+        }
         if self.terrain.heightmap.is_some() {
             self.terrain.height_at(x, z)
         } else {
@@ -107,16 +114,28 @@ impl Ground {
 
     /// Height where the runway / ground targets sit.
     pub fn ground_level(&self) -> f32 {
+        if let Some(wt) = &self.wt_elevation {
+            return wt.center_ground_level();
+        }
         match &self.terrain.heightmap {
             Some(map) => map.sample(0.0, 0.0),
             None => self.kind.ground_level(),
+        }
+    }
+
+    /// Safe baseline terrain clearance near map center (prevents spawning inside peaks on Alps/Ireland/Zhangjiajie).
+    pub fn safe_combat_floor(&self) -> f32 {
+        if self.wt_elevation.is_some() {
+            self.wt_safe_floor_m.max(self.ground_level())
+        } else {
+            self.ground_level()
         }
     }
 }
 
 /// Marks everything the world builder spawned, so it can be rebuilt.
 #[derive(Component)]
-struct WorldEntity;
+pub(crate) struct WorldEntity;
 
 fn setup_world(
     mut commands: Commands,
@@ -125,19 +144,55 @@ fn setup_world(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // --- Warm Golden Afternoon Sun (shared across maps) ---
+    // --- Physically-calibrated War Thunder Sun (4-cascade 4096px shadows + SunDisk) ---
+    let sun_dir = Vec3::new(0.45, 0.56, 0.69).normalize();
     commands.spawn((
         DirectionalLight {
-            color: Color::srgb(1.0, 0.94, 0.85),
-            illuminance: 21_000.0,
+            color: Color::srgb(1.0, 0.96, 0.90),
+            illuminance: bevy::light::light_consts::lux::RAW_SUNLIGHT,
             shadow_maps_enabled: true,
+            shadow_depth_bias: 0.03,
+            shadow_normal_bias: 1.4,
             ..default()
         },
-        Transform::from_xyz(6000.0, 9500.0, 3500.0).looking_at(Vec3::ZERO, Vec3::Y),
+        bevy::light::SunDisk::EARTH,
+        bevy::light::CascadeShadowConfigBuilder {
+            num_cascades: 4,
+            minimum_distance: 0.5,
+            first_cascade_far_bound: 42.0,
+            maximum_distance: 2600.0,
+            overlap_proportion: 0.25,
+        }
+        .build(),
+        Transform::from_translation(sun_dir * 20_000.0).looking_at(Vec3::ZERO, Vec3::Y),
+        crate::wt_lighting::WtSunLight,
     ));
 
-    // Use scenic Pacific Archipelago in Roguelike air-combat mode, flat Training
-    // field in `--p0-probe` / `--free-flight` for deterministic benchmarks.
+    // When local War Thunder maps are active (and not in `--p0-probe`), skip building
+    // the legacy low-poly green-sphere Islands mounds completely! Show only a clean
+    // sunlit ocean horizon for the ~1s while `levels/britain.bin` unpacks asynchronously.
+    if crate::wt_assets::wt_assets_available() && !crate::p0_probe::enabled() {
+        ground.kind = WorldKind::Training;
+        built.kind = WorldKind::Training;
+        let water_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.06, 0.16, 0.26),
+            perceptual_roughness: 0.22,
+            metallic: 0.12,
+            reflectance: 0.65,
+            ..default()
+        });
+        commands.spawn((
+            Mesh3d(meshes.add(Plane3d::default().mesh().size(180_000.0, 180_000.0))),
+            MeshMaterial3d(water_mat),
+            crate::lithograph::SeaSurface,
+            Transform::from_xyz(0.0, -1.0, 0.0),
+            WorldEntity,
+        ));
+        return;
+    }
+
+    // Use scenic Pacific Archipelago in Roguelike air-combat mode without WT assets,
+    // or flat Training field in `--p0-probe` / `--free-flight` for deterministic benchmarks.
     let initial_kind = if crate::p0_probe::instant_combat_enabled() && !crate::p0_probe::enabled() {
         WorldKind::Islands
     } else {
@@ -218,13 +273,29 @@ fn build_world(
     build_cloud_deck(commands, meshes, materials);
 }
 
-/// High-altitude sunlit volumetric-style cloud clusters (1,500–3,200 m) giving
-/// unmistakable spatial depth, speed sensation, and War Thunder sky drama!
+/// High-altitude sunlit volumetric-style cloud clusters giving unmistakable
+/// spatial depth, speed sensation, and War Thunder sky drama!
 fn build_cloud_deck(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
+    build_cloud_deck_above(commands, meshes, materials, 0.0);
+}
+
+pub(crate) fn build_cloud_deck_above(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    terrain_floor_m: f32,
+) {
+    // When War Thunder volumetric textured weather & clouds are active (`wt_weather.rs`),
+    // NEVER spawn the legacy low-poly icosphere clouds!
+    if crate::wt_assets::wt_assets_available() {
+        return;
+    }
+    let cloud_base = (terrain_floor_m + 1450.0).max(1650.0);
+    let cloud_top = cloud_base + 1600.0;
     let cloud_mesh = meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap());
     let cloud_sunlit = materials.add(StandardMaterial {
         base_color: Color::srgba(0.97, 0.96, 0.94, 0.88),
@@ -245,7 +316,7 @@ fn build_cloud_deck(
         let dist = rng.range(900.0, 14_500.0);
         let cx = angle.cos() * dist;
         let cz = angle.sin() * dist;
-        let cy = rng.range(1650.0, 3250.0);
+        let cy = rng.range(cloud_base, cloud_top);
         let base_r = rng.range(140.0, 340.0);
 
         // Multi-lobe cumulus cluster (3-4 overlapping flattened puffs)
@@ -266,6 +337,7 @@ fn build_cloud_deck(
                 Mesh3d(cloud_mesh.clone()),
                 MeshMaterial3d(mat),
                 Transform::from_xyz(cx + ox, cy + oy, cz + oz).with_scale(Vec3::new(sx, sy, sz)),
+                bevy::light::NotShadowCaster,
                 WorldEntity,
             ));
         }
@@ -356,6 +428,7 @@ fn build_islands(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(120_000.0, 120_000.0))),
         MeshMaterial3d(water),
+        crate::lithograph::SeaSurface,
         WorldEntity,
     ));
 
@@ -493,6 +566,7 @@ fn build_map(
         commands.spawn((
             Mesh3d(meshes.add(Plane3d::default().mesh().size(size * 3.0, size * 3.0))),
             MeshMaterial3d(water),
+            crate::lithograph::SeaSurface,
             Transform::from_xyz(0.0, terrain.water_level, 0.0),
             WorldEntity,
         ));

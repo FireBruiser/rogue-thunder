@@ -1,4 +1,4 @@
-//! OpenThunder — a War Thunder "Air Realistic Battle"-style flight prototype.
+//! ROGUE THUNDER 肉鸽雷霆 — a War Thunder "Air Realistic Battle"-style flight prototype.
 //!
 //! A small flight prototype: several aircraft, a simple map, a physical flight
 //! model with stalls, and a per-section damage model. There is no combat yet.
@@ -17,6 +17,7 @@ mod death_replay;
 mod europe_briefing;
 mod flight;
 mod hud;
+mod lithograph;
 mod match_client;
 mod menu;
 mod models;
@@ -32,7 +33,16 @@ mod targets;
 mod ui_theme;
 mod vfx;
 mod world;
+mod wt_aircraft_anim;
+mod wt_assets;
+mod wt_audio;
+mod wt_lighting;
+mod wt_map_ui;
+mod wt_maps;
+mod wt_vfx;
+mod wt_weather;
 
+use bevy::light::DirectionalLightShadowMap;
 use bevy::prelude::*;
 use bevy::window::WindowMode;
 
@@ -56,15 +66,18 @@ fn main() {
         WindowMode::Windowed
     };
 
-    App::new()
+    let mut app = App::new();
+    #[cfg(feature = "dlss")]
+    app.insert_resource(bevy::anti_alias::dlss::DlssProjectId(
+        bevy::asset::uuid::uuid!("a73b81f0-4c9a-41b2-9a3e-6c0e442f1945"),
+    ));
+    app
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: if p0_probe::enabled() {
-                    "Flight Roguelike - P0 Probe".to_string()
-                } else if p0_probe::instant_combat_enabled() {
-                    "Flight Roguelike".to_string()
+                    "ROGUE THUNDER 肉鸽雷霆 - P0".to_string()
                 } else {
-                    "OpenThunder — Air RB Prototype".to_string()
+                    "ROGUE THUNDER 肉鸽雷霆".to_string()
                 },
                 resolution: (1280, 720).into(),
                 mode,
@@ -72,11 +85,13 @@ fn main() {
             }),
             ..default()
         }))
-        // Warm sunlit Pacific sky colour, matching distance fog in `camera.rs`.
+        // Physically-calibrated sky ambient fill complementing Bevy 0.19 Atmosphere + IBL,
+        // plus crisp 4096x4096 4-cascade War Thunder shadow maps.
         .insert_resource(ClearColor(Color::srgb(0.42, 0.64, 0.88)))
+        .insert_resource(DirectionalLightShadowMap { size: 4096 })
         .insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.76, 0.84, 0.96),
-            brightness: 620.0,
+            color: Color::srgb(0.68, 0.80, 0.98),
+            brightness: 1200.0,
             ..default()
         })
         .add_plugins((
@@ -96,6 +111,7 @@ fn main() {
             spotting::SpottingPlugin,
             targets::TargetsPlugin,
         ))
+        .add_plugins(lithograph::LithographPlugin)
         .add_plugins(vfx::VfxPlugin)
         .add_plugins(audio::FlightAudioPlugin)
         .add_plugins(ai::FighterAiPlugin)
@@ -106,5 +122,13 @@ fn main() {
         .add_plugins(roguelike_ui::RoguelikeUiPlugin)
         .add_plugins(p0_probe::P0Plugin)
         .add_plugins(models::ModelsPlugin)
+        .add_plugins((
+            wt_assets::WtAssetsPlugin,
+            wt_maps::WtMapsPlugin,
+            wt_map_ui::WtMapUiPlugin,
+            wt_vfx::WtVfxPlugin,
+            wt_lighting::WtLightingPlugin,
+            wt_weather::WtWeatherPlugin,
+        ))
         .run();
 }

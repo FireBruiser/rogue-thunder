@@ -7,6 +7,9 @@
 //!
 //! Fire with the left mouse button or the `fire` key (default `Space`).
 
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use openthunder::keybinds::FIRE;
 use openthunder::protocol::ClientMessage;
@@ -17,6 +20,7 @@ use crate::flight::Bindings;
 use crate::menu::GameMenu;
 use crate::net::{NetClient, RemotePlayer};
 use crate::p0_probe::AiControlled;
+use crate::wt_vfx::WtVfxLibrary;
 
 /// Gravity applied to projectiles, m/s^2.
 pub(crate) const GRAVITY: f32 = 9.81;
@@ -34,11 +38,52 @@ pub(crate) const GUN_CONVERGENCE_M: f32 = 400.0;
 pub struct Projectile {
     pub velocity: Vec3,
     pub damage: f32,
+    pub caliber_mm: f32,
     /// Shooter, so you cannot shoot yourself.
     pub owner: Entity,
     pub life: f32,
     /// Ensures each enemy near-miss round only triggers a supersonic flyby crack once.
     pub whizzed: bool,
+    /// Accumulator for emitting wispy cannon smoke puffs behind 20mm+ HEI rounds.
+    pub smoke_acc: f32,
+}
+
+/// Builds a War Thunder-style 3-plane crossed tapered tracer streak mesh along `-Z`
+/// (head at `z = -0.5`, tapered incandescent tail to `z = +0.5`, UV-mapped for WT `tracer_tail`).
+pub fn build_wt_tracer_mesh() -> Mesh {
+    let mut positions = Vec::with_capacity(12);
+    let mut normals = Vec::with_capacity(12);
+    let mut uvs = Vec::with_capacity(12);
+    let mut indices = Vec::with_capacity(18);
+
+    // 3 intersecting planes at 0°, 60°, 120° around Z so the bolt looks volumetric from EVERY camera angle!
+    for k in 0..3 {
+        let ang = (k as f32) * std::f32::consts::FRAC_PI_3;
+        let (s, c) = ang.sin_cos();
+        let hw_head = 0.50;
+        let hw_tail = 0.16;
+        let nx = -s;
+        let ny = c;
+        let base = positions.len() as u32;
+        positions.push([-c * hw_head, -s * hw_head, -0.5]);
+        positions.push([c * hw_head, s * hw_head, -0.5]);
+        positions.push([c * hw_tail, s * hw_tail, 0.5]);
+        positions.push([-c * hw_tail, -s * hw_tail, 0.5]);
+        for _ in 0..4 {
+            normals.push([nx, ny, 0.0]);
+        }
+        uvs.push([0.0, 0.0]);
+        uvs.push([1.0, 0.0]);
+        uvs.push([1.0, 1.0]);
+        uvs.push([0.0, 1.0]);
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 /// Shared tracer mesh/materials (created once, not per shot).
@@ -46,6 +91,7 @@ pub struct Projectile {
 struct CombatAssets {
     mesh: Handle<Mesh>,
     player_material: Handle<StandardMaterial>,
+    player_cannon_material: Handle<StandardMaterial>,
     enemy_material: Handle<StandardMaterial>,
 }
 
@@ -107,18 +153,33 @@ fn setup_combat_assets(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.insert_resource(CombatAssets {
-        // Sleek, luminous tracer streaks: gold-white for player, crimson-orange for enemy.
-        mesh: meshes.add(Cuboid::new(0.32, 0.32, 7.5)),
+        // War Thunder 3-plane crossed tapered tracer bolt (upgraded with WT `tracer_tail` once loaded).
+        mesh: meshes.add(build_wt_tracer_mesh()),
         player_material: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.94, 0.56),
-            emissive: LinearRgba::rgb(4.2, 3.3, 1.0),
+            base_color: Color::srgba(1.0, 0.94, 0.60, 0.92),
+            emissive: LinearRgba::rgb(7.0, 5.0, 1.4),
             unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            alpha_mode: AlphaMode::Add,
+            ..default()
+        }),
+        player_cannon_material: materials.add(StandardMaterial {
+            base_color: Color::srgba(1.0, 0.80, 0.34, 0.95),
+            emissive: LinearRgba::rgb(9.2, 4.5, 0.95),
+            unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            alpha_mode: AlphaMode::Add,
             ..default()
         }),
         enemy_material: materials.add(StandardMaterial {
-            base_color: Color::srgb(1.0, 0.44, 0.28),
-            emissive: LinearRgba::rgb(4.5, 1.1, 0.35),
+            base_color: Color::srgba(1.0, 0.44, 0.24, 0.92),
+            emissive: LinearRgba::rgb(8.0, 1.8, 0.45),
             unlit: true,
+            double_sided: true,
+            cull_mode: None,
+            alpha_mode: AlphaMode::Add,
             ..default()
         }),
     });
@@ -150,6 +211,8 @@ fn fire_guns(
     menu: Res<GameMenu>,
     assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
     assets: Res<CombatAssets>,
+    wt_vfx: Option<Res<WtVfxLibrary>>,
+    mut vfx: Option<ResMut<crate::vfx::VfxQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioEventQueue>>,
     cam_q: Query<&Transform, With<crate::camera::ChaseCamera>>,
     mut rng: ResMut<CombatRng>,
@@ -195,6 +258,18 @@ fn fire_guns(
             continue;
         }
 
+        // Empty ammo dry click when trigger held with 0 rounds left
+        let total_ammo: u32 = aircraft.ammo.iter().copied().sum();
+        if player.is_some() && firing && total_ammo == 0 && aircraft.fire_timer.iter().all(|&t| t <= 0.0) {
+            if let Some(ref mut a) = audio {
+                a.push_out_of_ammo();
+            }
+            for timer in &mut aircraft.fire_timer {
+                *timer = 0.85;
+            }
+            continue;
+        }
+
         // Clone the gun list so we can mutate the aircraft's ammo/timers below.
         let guns = aircraft.spec.guns.clone();
         let rotation = transform.rotation;
@@ -202,6 +277,7 @@ fn fire_guns(
         let right = rotation * Vec3::X;
         let up = rotation * Vec3::Y;
         let base_velocity = aircraft.velocity;
+        let wt = wt_vfx.as_deref().filter(|w| w.ready);
 
         for (index, gun) in guns.iter().enumerate() {
             if aircraft.fire_timer[index] > 0.0 || aircraft.ammo[index] == 0 {
@@ -209,6 +285,16 @@ fn fire_guns(
             }
             let mut fired_count = 0usize;
             let mut muzzle_x_sum = 0.0_f32;
+            // Caliber-scaled War Thunder tracer geometry (sleek 7.7mm -> blazing 20/30/37mm shells!)
+            let (bolt_w, bolt_len) = if gun.caliber_mm >= 28.0 {
+                (0.68, 12.5)
+            } else if gun.caliber_mm >= 18.0 {
+                (0.48, 10.2)
+            } else if gun.caliber_mm >= 11.0 {
+                (0.32, 8.2)
+            } else {
+                (0.22, 6.4)
+            };
             for muzzle in &gun.muzzles {
                 if aircraft.ammo[index] == 0 {
                     break;
@@ -225,30 +311,46 @@ fn fire_guns(
                 let velocity = base_velocity + direction * gun.muzzle_velocity;
 
                 let tracer_mat = if player.is_some() {
-                    assets.player_material.clone()
+                    if gun.caliber_mm >= 18.0 {
+                        wt.and_then(|w| w.player_cannon_tracer_mat.clone())
+                            .unwrap_or_else(|| assets.player_cannon_material.clone())
+                    } else {
+                        wt.and_then(|w| w.player_tracer_mat.clone())
+                            .unwrap_or_else(|| assets.player_material.clone())
+                    }
                 } else {
-                    assets.enemy_material.clone()
+                    wt.and_then(|w| w.enemy_tracer_mat.clone())
+                        .unwrap_or_else(|| assets.enemy_material.clone())
                 };
                 commands.spawn((
                     Mesh3d(assets.mesh.clone()),
                     MeshMaterial3d(tracer_mat),
-                    Transform::from_translation(origin).looking_to(direction, up),
+                    Transform::from_translation(origin)
+                        .looking_to(direction, up)
+                        .with_scale(Vec3::new(bolt_w, bolt_w, bolt_len)),
+                    NotShadowCaster,
                     Projectile {
                         velocity,
                         damage: gun.damage,
+                        caliber_mm: gun.caliber_mm,
                         owner: entity,
                         life: MAX_LIFE,
                         whizzed: false,
+                        smoke_acc: 0.0,
                     },
                 ));
+                if let Some(ref mut vfx_q) = vfx {
+                    vfx_q.push_muzzle_flash(origin, direction, base_velocity, gun.caliber_mm);
+                }
             }
             if fired_count > 0 {
+                let gun_bank = crate::wt_audio::WtGunBank::for_gun(&gun.name, gun.caliber_mm);
                 if let Some(ref mut a) = audio {
                     if player.is_some() {
                         let avg_x = muzzle_x_sum / (fired_count as f32);
                         let pan = (avg_x / 4.5).clamp(-0.30, 0.30);
                         let bank_boost = (0.58 + (fired_count as f32).sqrt() * 0.14).min(0.88);
-                        a.push_gunshot(gun.caliber_mm, pan, bank_boost, true);
+                        a.push_gunshot(gun.caliber_mm, gun_bank, pan, bank_boost, true);
                     } else if let Some(ctf) = cam_tf {
                         let (pan, dist_g) = crate::audio::spatial_pan_and_gain(
                             ctf,
@@ -256,7 +358,7 @@ fn fire_guns(
                             210.0,
                             1350.0,
                         );
-                        a.push_gunshot(gun.caliber_mm, pan, dist_g * 0.65, false);
+                        a.push_gunshot(gun.caliber_mm, gun_bank, pan, dist_g * 0.65, false);
                     }
                 }
             }
@@ -311,11 +413,28 @@ fn update_projectiles(
                 .rotation;
         }
 
+        // Heavy 20mm/30mm/37mm autocannon rounds trail wispy War Thunder cordite smoke!
+        if projectile.caliber_mm >= 19.0 {
+            projectile.smoke_acc += dt;
+            if projectile.smoke_acc >= 0.045 {
+                projectile.smoke_acc = 0.0;
+                if let Some(ref mut vfx_q) = vfx {
+                    vfx_q.push_cannon_trail(p1, projectile.caliber_mm);
+                }
+            }
+        }
+
         projectile.life -= dt;
         let life = projectile.life;
         let damage_amount = projectile.damage;
         let owner = projectile.owner;
         if life <= 0.0 || p1.y < 0.0 {
+            if p1.y < 0.0 && life > 0.0 {
+                if let Some(ref mut vfx_q) = vfx {
+                    let splash_pos = Vec3::new(p1.x, 0.2, p1.z);
+                    vfx_q.push_water_splash(splash_pos, (0.6 + damage_amount * 0.05).clamp(0.6, 1.8));
+                }
+            }
             commands.entity(entity).despawn();
             continue;
         }
@@ -396,7 +515,10 @@ fn update_projectiles(
                 feedback.last_hit_was_player = true;
                 feedback.last_player_attacker = Some(owner);
                 if let Some(ref mut a) = audio {
-                    a.push_player_hit(damage_amount >= 8.0 || is_crit);
+                    a.push_player_hit(
+                        damage_amount >= 8.0 || is_crit,
+                        hit_section == AircraftPart::Pilot,
+                    );
                 }
             } else {
                 feedback.enemy_hit = if is_kill { 1.45 } else { 0.55 };
@@ -573,9 +695,11 @@ mod tests {
             Projectile {
                 velocity: Vec3::new(0.0, 0.0, -800.0),
                 damage: 5.0,
+                caliber_mm: 20.0,
                 owner: shooter,
                 life: 1.0,
                 whizzed: false,
+                smoke_acc: 0.0,
             },
         ));
 

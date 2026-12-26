@@ -7,10 +7,9 @@
 //!   real European geography — choose starting bases in **Ireland**, **Corsica**,
 //!   or **North Africa**, fighting through **uniform 10-POI routes** toward
 //!   **Berlin (Final Boss)**!
-//! * **God's-Eye Pre-Combat Briefing & Energy Hemisphere (`BriefingPlan`)**:
-//!   Select any aircraft from your Squadron top-row bar, inspect enemy count &
-//!   formation positions, and pick approach altitude + azimuth on an aerodynamic
-//!   energy hemisphere (high = slower + farther, low = faster + closer).
+//! * **Pre-combat briefing**: Choose an aircraft in the squadron list, inspect
+//!   the opposing formation and select an entry on the approach chart. Higher
+//!   entries trade speed and closing distance for altitude.
 //! * **Nation-Locked Post-Combat Drops & Gold (`PostCombatReward`)**: Every combat
 //!   awards random Gold + 3 same-nation aircraft choices (`±1.0 BR` after Skirmish,
 //!   guaranteed `+2.0+ BR` slot after Mini-Boss).
@@ -188,10 +187,10 @@ impl RoomTier {
     pub fn briefing_intel(self, cjk: bool) -> &'static str {
         match (self, cjk) {
             (RoomTier::Skirmish, true) => {
-                "雷达特征: 常规巡逻/拦截编队\n进入后先开启【上帝视角飞行简报】，查看对向机场爬升椭球与敌机预估高度\n战利品: 随机金币 + 科技树同线下一架 / 平行线同级战机（不可跨级，战后不自动维修）"
+                "敌情  常规巡逻或拦截编队\n在出击简报的地图上点选进场方案，比较双方高度和接敌距离。\n战利品  随机金币和同线下一架或平行线同级战机（不可跨级，战后不自动维修）"
             }
             (RoomTier::Skirmish, false) => {
-                "Radar: Standard hostile flight\nOpens 3D Tactical Briefing to pick aircraft & climb trajectory\nSpoils: Gold + Tech Tree same-line next / parallel-line aircraft (rank-locked)"
+                "Standard hostile flight\nChoose an aircraft and mark your approach on the briefing chart.\nEarn gold and the next aircraft in line or a parallel aircraft of the same rank."
             }
             (RoomTier::Event, true) => {
                 "雷达特征: 未知无线电/气象异常信号\n事件性质: ??? (可能为有利奇遇、军费空投、风雪风暴或敌军伏击)\n提示: 进入后可根据中队耐久与金币灵活抉择！"
@@ -472,9 +471,12 @@ impl EncounterEnemy {
     pub fn ai_params(&self, plane_name: &str) -> crate::ai::AiPolicyParams {
         let mut p = crate::ai::AiPolicyParams::for_plane(plane_name);
         let s = self.ai_skill.clamp(0.0, 1.0);
+        if (1.0 - s).abs() < 1e-5 {
+            return p;
+        }
         p.accel_lead_gain *= 0.14 + 0.86 * s;
         p.lead_track_ff *= 0.14 + 0.86 * s;
-        p.gun_fire_range *= 0.50 + 0.44 * s;
+        p.gun_fire_range *= 0.50 + 0.50 * s;
         p.gun_fire_err_deg *= 0.72 + 0.28 * s;
         p.sustained_aoa_frac *= 0.48 + 0.52 * s;
         p.high_yoyo_off_nose_deg += (1.0 - s) * 46.0;
@@ -482,36 +484,23 @@ impl EncounterEnemy {
         p.def_threat_range *= 0.28 + 0.72 * s;
         p.def_threat_cone_deg *= 0.45 + 0.55 * s;
         p.overshoot_trap_range *= 0.30 + 0.70 * s;
-        p.bnz_energy_adv += (1.0 - s) * 340.0 + 150.0;
-        p.plan_lead_secs = (p.plan_lead_secs + (1.0 - s) * 0.90).clamp(0.65, 1.90);
+        p.bnz_energy_adv += (1.0 - s) * 340.0;
+        p.plan_lead_secs = (p.plan_lead_secs + (1.0 - s) * 0.70).min(1.80);
         p
     }
 
+    /// Stock weapon dispersion (1.00x unmodified AircraftSpec gun spread).
     pub fn gun_spread_mult(&self) -> f32 {
-        let s = self.ai_skill.clamp(0.0, 1.0);
-        // Realistic dispersion: deadly (~3-5s kill) if you fly straight or stay in front,
-        // dodgeable with crisp BFM maneuvering across an 11-stop Roguelike run!
-        1.25 + (1.0 - s) * 2.40
+        1.0
     }
 
-    pub fn effective_gun_damage_mult(&self, spec: &AircraftSpec) -> f32 {
-        let raw_dps: f32 = spec
-            .guns
-            .iter()
-            .map(|g| g.muzzles.len() as f32 * g.rounds_per_second * g.damage)
-            .sum();
-        // ~92 DPS baseline against unified 1.00x HP model (~3s TTK when eating sustained fire!).
-        let target_base_dps = 92.0;
-        let norm = if raw_dps > target_base_dps {
-            (target_base_dps / raw_dps).clamp(0.15, 1.0)
-        } else {
-            1.0
-        };
-        self.gun_damage_mult * norm
+    /// Stock weapon lethality (1.00x unmodified AircraftSpec gun damage, no DPS cap).
+    pub fn effective_gun_damage_mult(&self, _spec: &AircraftSpec) -> f32 {
+        self.gun_damage_mult
     }
 }
 
-/// Concrete combat encounter rolled upon entering a combat node (shown in 3D Briefing!).
+/// Encounter rolled upon entering a combat node and shown on the briefing chart.
 #[derive(Clone, Debug)]
 pub struct ActiveEncounter {
     pub variant_id: u32,
@@ -526,7 +515,7 @@ pub struct ActiveEncounter {
 }
 
 // ============================================================================
-// Pre-Combat God's-Eye Briefing: Opposing Virtual Airfields & Forward Climb Ellipsoid
+// Pre-combat briefing, opposing airfields and forward climb ellipsoid
 // ============================================================================
 
 /// Maximum forward-facing side-climb azimuth (degrees): only the forward sector
@@ -580,9 +569,13 @@ pub fn aircraft_climb_and_dash(spec: &AircraftSpec) -> (f32, f32, f32) {
     // Helper: Specific Excess Power climb rate `Vy = (T - D) * v / W` at `(alt, v)`.
     let sep_vy = |alt: f32, v: f32| -> f32 {
         let (rho, _) = briefing_isa(alt);
-        let pf = briefing_engine_factor(alt, v, spec);
-        let p_shaft = spec.max_power * wep_mult * pf;
-        let thrust = (spec.prop_efficiency * p_shaft / v.max(30.0)).min(spec.static_thrust);
+        let thrust = if spec.is_jet {
+            spec.static_thrust * (rho / 1.225).powf(0.70) * wep_mult
+        } else {
+            let pf = briefing_engine_factor(alt, v, spec);
+            let p_shaft = spec.max_power * wep_mult * pf;
+            (spec.prop_efficiency * p_shaft / v.max(30.0)).min(spec.static_thrust)
+        };
         let q = 0.5 * rho * v * v;
         let cl = (weight / (q * area)).min(spec.cl_max);
         let cd_i = (cl * cl) / (std::f32::consts::PI * ar * oswald);
@@ -592,7 +585,7 @@ pub fn aircraft_climb_and_dash(spec: &AircraftSpec) -> (f32, f32, f32) {
 
     // 1. Solve true WEP level dash speed at airfield altitude (T == D via binary search).
     let mut lo = 65.0_f32;
-    let mut hi = 235.0_f32;
+    let mut hi = if spec.is_jet { 400.0 } else { 235.0 };
     for _ in 0..12 {
         let mid = 0.5 * (lo + hi);
         if sep_vy(AIRFIELD_CLIMB_BASE_ALT_M + 200.0, mid) >= 0.0 {
@@ -601,7 +594,7 @@ pub fn aircraft_climb_and_dash(spec: &AircraftSpec) -> (f32, f32, f32) {
             hi = mid;
         }
     }
-    let v_dash = (0.5 * (lo + hi)).clamp(94.0, 210.0);
+    let v_dash = (0.5 * (lo + hi)).clamp(94.0, if spec.is_jet { 360.0 } else { 210.0 });
 
     // 2. Integrate real optimal-speed climb from airfield altitude over `BRIEFING_CLIMB_SECS`!
     //    Captures supercharger critical altitude, ram-air intake boost, and drag polar.
@@ -694,7 +687,7 @@ pub struct BriefingEnemyEstimate {
     pub ai_intent_ascii: &'static str,
 }
 
-/// Complete opposing-airfield climb & energy evaluation shared 1:1 between 3D Briefing and live Combat!
+/// Climb and energy predictions shared by the briefing chart and combat.
 #[derive(Clone, Debug)]
 pub struct BriefingEnvelope {
     /// Friendly virtual airfield position (center of the player's forward climb ellipsoid!).
@@ -941,58 +934,59 @@ pub struct SectorMap {
     pub columns: [Vec<usize>; MAP_COLUMNS],
 }
 
-/// Geographic waypoint templates along the 3 WWII European Fronts converging on Berlin:
+/// Geographic waypoint templates along 3 roughly equal-width, gently curving
+/// WWII European attack corridors sweeping monotonically northeast to Berlin:
 /// Longitude, latitude in degrees, Chinese name and English name.
 const FRONT_WAYPOINTS: [[(f32, f32, &str, &str); MAP_COLUMNS]; 3] = [
-    // Front 0 (North-West): Ireland -> Britain -> English Channel -> Normandy -> Low Countries -> Ruhr -> Berlin
+    // Front 0 (North): Brittany -> Normandy -> Picardy -> Belgium -> Ruhr -> Hanover -> Berlin
     [
-        (-8.92, 52.7, "爱尔兰·香农", "Ireland (Shannon)"),
-        (-5.2, 53.5, "爱尔兰海", "Irish Sea"),
-        (-1.65, 52.6, "英格兰中部", "Midlands UK"),
-        (1.45, 51.05, "多佛海峡", "Dover Strait"),
-        (-0.75, 49.35, "诺曼底海滩", "Normandy"),
-        (2.1, 50.45, "加莱走廊", "Pas-de-Calais"),
-        (5.48, 50.08, "低地阿登", "Ardennes"),
-        (7.0, 51.47, "鲁尔工业区", "Ruhr Valley"),
-        (9.73, 52.38, "汉诺威防线", "Hanover Line"),
-        (11.55, 53.16, "易北河基地", "Elbe Strip"),
-        (13.4, 52.52, "德国柏林", "BERLIN"),
+        (-4.45, 47.70, "布列塔尼", "Brittany Base"),
+        (-2.72, 48.08, "圣马洛湾", "St-Malo"),
+        (-0.98, 48.50, "诺曼底", "Normandy"),
+        (0.75, 48.98, "鲁昂空域", "Rouen"),
+        (2.48, 49.54, "皮卡第", "Picardy"),
+        (4.20, 50.18, "布鲁塞尔", "Brussels"),
+        (5.92, 50.88, "阿登走廊", "Ardennes"),
+        (7.62, 51.55, "鲁尔工业区", "Ruhr Valley"),
+        (9.22, 52.04, "汉诺威", "Hanover"),
+        (10.82, 52.36, "易北河前哨", "Elbe Strip"),
+        (13.40, 52.52, "德国柏林", "BERLIN"),
     ],
-    // Front 1 (Center-Med): Corsica -> Southern France -> Rhone -> Burgundy -> Rhine -> Bavaria -> Berlin
+    // Front 1 (Center): Biscay -> Bordeaux -> Massif Central -> Burgundy -> Alsace -> Stuttgart -> Berlin
     [
-        (9.1, 42.12, "科西嘉岛", "Corsica Base"),
-        (5.93, 43.1, "土伦海岸", "Toulon Coast"),
-        (5.37, 43.3, "马赛空域", "Marseille"),
-        (4.8, 45.4, "罗讷河谷", "Rhone Valley"),
-        (5.04, 47.33, "第戎前线", "Dijon Front"),
-        (7.45, 48.21, "阿尔萨斯", "Alsace"),
-        (8.25, 47.87, "黑森林走廊", "Black Forest"),
-        (9.18, 48.78, "斯图加特", "Stuttgart"),
-        (11.08, 49.45, "纽伦堡防区", "Nuremberg"),
-        (12.37, 51.34, "莱比锡前哨", "Leipzig Outpost"),
-        (13.4, 52.52, "德国柏林", "BERLIN"),
+        (-3.30, 44.15, "比斯开湾", "Biscay Base"),
+        (-1.62, 44.58, "波尔多", "Bordeaux"),
+        (0.06, 45.06, "阿基坦", "Aquitaine"),
+        (1.74, 45.60, "中央高原", "Massif Central"),
+        (3.42, 46.20, "卢瓦尔河谷", "Loire Valley"),
+        (5.10, 46.88, "勃艮第", "Burgundy"),
+        (6.76, 47.64, "阿尔萨斯", "Alsace"),
+        (8.40, 48.52, "黑森林", "Black Forest"),
+        (9.92, 49.46, "斯图加特", "Stuttgart"),
+        (11.42, 50.56, "莱比锡前哨", "Leipzig Strip"),
+        (13.40, 52.52, "德国柏林", "BERLIN"),
     ],
-    // Front 2 (South): North Africa -> Sicily -> Naples -> Rome -> Po Valley -> Alps -> Austria -> Berlin
+    // Front 2 (South): Iberia -> Catalonia -> Provence -> Piedmont -> Lombardy -> Alps -> Bavaria -> Berlin
     [
-        (10.18, 36.8, "北非·突尼斯", "North Africa (Tunis)"),
-        (11.86, 37.4, "西西里海峡", "Sicily Strait"),
-        (13.36, 38.12, "西西里·巴勒莫", "Palermo"),
-        (14.24, 40.85, "那不勒斯湾", "Naples Bay"),
-        (12.5, 41.9, "罗马防空圈", "Rome Airspace"),
-        (11.25, 43.77, "佛罗伦萨", "Florence"),
-        (12.26, 45.35, "威尼斯波河谷", "Po Valley"),
-        (13.65, 47.28, "阿尔卑斯东翼", "Eastern Alps"),
-        (16.37, 48.21, "维也纳外围", "Vienna Sector"),
-        (14.44, 50.08, "布拉格野战站", "Prague Strip"),
-        (13.4, 52.52, "德国柏林", "BERLIN"),
+        (-2.15, 40.60, "伊比利亚", "Iberia Base"),
+        (-0.52, 41.08, "埃布罗河谷", "Ebro Valley"),
+        (1.10, 41.60, "加泰罗尼亚", "Catalonia"),
+        (2.72, 42.18, "狮湾空域", "Gulf of Lion"),
+        (4.35, 42.82, "朗格多克", "Languedoc"),
+        (5.98, 43.54, "普罗旺斯", "Provence"),
+        (7.60, 44.36, "皮埃蒙特", "Piedmont"),
+        (9.18, 45.38, "伦巴第", "Lombardy"),
+        (10.65, 46.66, "阿尔卑斯", "Alps Pass"),
+        (12.06, 48.42, "巴伐利亚", "Bavaria"),
+        (13.40, 52.52, "德国柏林", "BERLIN"),
     ],
 ];
 
 impl SectorMap {
     /// Slay-the-Spire style randomized Europe route generator:
-    /// - Layer 0 has the 3 historic starting bases (`爱尔兰`, `科西嘉岛`, `北非·突尼斯`).
-    /// - Layers 1..=9 keep the same geographic anchors and vary the stop types
-    ///   and cross-front links with the campaign seed.
+    /// - Layer 0 has the 3 western launch corridors (`布列塔尼`, `比斯开湾`, `伊比利亚`).
+    /// - Layers 1..=9 form 3 smooth, equal-width parallel arcs sweeping northeast
+    ///   toward Berlin with planar (zero-crossing), adjacent-lane cross-links.
     /// - Layer 10 is **德国柏林** (`BigBoss`).
     /// - Every possible path has the **EXACT same length (11 nodes)**!
     pub fn generate(seed: u64) -> Self {
@@ -1057,8 +1051,11 @@ impl SectorMap {
             }
         }
 
-        // 2. Wire Slay-the-Spire forward edges (`col -> col + 1`) with organic cross-front forks
-        //    (guaranteed zero dead-ends, zero orphans, and clean non-crossing geographic arcs!)
+        // 2. Wire Slay-the-Spire forward edges (`col -> col + 1`) as strictly planar,
+        //    non-crossing adjacent-lane links between the 3 equal-width corridors.
+        //    Each gap (0<->1) and (1<->2) emits at most ONE diagonal direction, so no two
+        //    legs ever cross and no long cross-continent jump ever occurs.
+        let mut prev_forked = [false; 3];
         for col in 0..(MAP_COLUMNS - 1) {
             let cur = &columns[col];
             let nxt = &columns[col + 1];
@@ -1071,56 +1068,64 @@ impl SectorMap {
                 continue;
             }
 
-            // Primary geographic progression along each theater corridor
+            // Primary geographic progression along each of the 3 equal-width corridors
             for f in 0..cur.len().min(nxt.len()) {
                 nodes[cur[f]].next.push(nxt[f]);
             }
 
-            // Add Slay-the-Spire cross-corridor forks (adjacent fronts only so lines never tangle!)
-            // Front 0 <-> Front 1 (Western Europe <-> Central/Rhone/Rhine)
-            if col >= 2 && rng.next_f32() < 0.62 {
-                if rng.next_f32() < 0.5 {
-                    let dst = nxt[1];
-                    if !nodes[cur[0]].next.contains(&dst) {
-                        nodes[cur[0]].next.push(dst);
-                    }
-                } else {
-                    let dst = nxt[0];
-                    if !nodes[cur[1]].next.contains(&dst) {
-                        nodes[cur[1]].next.push(dst);
-                    }
-                }
-            }
-            // Front 1 <-> Front 2 (Central Med/Alps <-> Italy/Austria)
-            if col >= 1 && rng.next_f32() < 0.65 {
-                if rng.next_f32() < 0.5 {
-                    let dst = nxt[2];
-                    if !nodes[cur[1]].next.contains(&dst) {
-                        nodes[cur[1]].next.push(dst);
-                    }
-                } else {
-                    let dst = nxt[1];
-                    if !nodes[cur[2]].next.contains(&dst) {
-                        nodes[cur[2]].next.push(dst);
-                    }
-                }
-            }
+            let key_fork_col = matches!(col, 0 | 1 | 4 | 7);
+            let mut forked_now = [false; 3];
+            let mut used_src = [false; 3];
 
-            // Guarantee real alternatives before both ace fights and on the final approach.
-            // Preserve each direct route. The extra branch is always a different kind of stop.
-            if matches!(col, 0 | 1 | 4 | 7) {
-                for (lane, &src) in cur.iter().enumerate() {
-                    let primary = nodes[nxt[lane]].tier;
-                    if !nodes[src].next.iter().any(|&id| nodes[id].tier != primary) {
-                        let other = (0..3)
-                            .filter(|&i| nodes[nxt[i]].tier != primary)
-                            .min_by_key(|&i| i.abs_diff(lane));
-                        if let Some(i) = other {
-                            nodes[src].next.push(nxt[i]);
-                        }
-                    }
+            for (a, b) in [(0usize, 1usize), (1usize, 2usize)] {
+                let tier_a_src = nodes[cur[a]].tier;
+                let tier_b_src = nodes[cur[b]].tier;
+                let tier_a_dst = nodes[nxt[a]].tier;
+                let tier_b_dst = nodes[nxt[b]].tier;
+
+                let repeat_stop = |s: RoomTier, d: RoomTier| {
+                    matches!(s, RoomTier::RepairHangar | RoomTier::BlackMarket) && s == d
+                };
+                let ok_ab = !repeat_stop(tier_a_src, tier_b_dst);
+                let ok_ba = !repeat_stop(tier_b_src, tier_a_dst);
+                let diff_tiers = tier_a_dst != tier_b_dst;
+
+                let roll = rng.next_f32();
+                let dir_roll = rng.next_f32();
+                let want_bridge = if key_fork_col && diff_tiers {
+                    true
+                } else {
+                    let starved = !prev_forked[a] || !prev_forked[b];
+                    roll < if starved { 0.68 } else { 0.42 }
+                };
+
+                if !want_bridge || (!ok_ab && !ok_ba) {
+                    continue;
+                }
+
+                // Prefer giving a distinct source lane a fork (avoid stacking both gaps onto
+                // lane 1 when an outer lane can fork), and rotate forks across lanes each step.
+                let pick_ab = if !ok_ba {
+                    true
+                } else if !ok_ab {
+                    false
+                } else if used_src[a] != used_src[b] {
+                    !used_src[a]
+                } else if prev_forked[a] != prev_forked[b] {
+                    !prev_forked[a]
+                } else {
+                    dir_roll < 0.5
+                };
+
+                let (src_lane, dst_lane) = if pick_ab { (a, b) } else { (b, a) };
+                let dst = nxt[dst_lane];
+                if !nodes[cur[src_lane]].next.contains(&dst) {
+                    nodes[cur[src_lane]].next.push(dst);
+                    forked_now[src_lane] = true;
+                    used_src[src_lane] = true;
                 }
             }
+            prev_forked = forked_now;
 
             // Enforce Slay-the-Spire rule: never connect two RepairHangars or two BlackMarkets back-to-back!
             for &src_id in cur {
@@ -1422,7 +1427,7 @@ pub enum RunPhase {
     RouteMap,
     /// Mystery Random Event Room.
     RandomEvent,
-    /// Pre-Combat God's-Eye 3D Tactical Briefing (Top-row Squadron picker + Energy Hemisphere + Enemy positions!).
+    /// Squadron selection, interactive approach chart and enemy formation.
     Briefing,
     /// Active 3D Air Combat.
     InCombat,
@@ -1486,7 +1491,7 @@ pub struct RoguelikeRun {
     pub mini_bosses_defeated: u32,
     pub defeat_cause: String,
 
-    // --- Pre-Combat God's-Eye Briefing Plan ---
+    // --- Pre-combat briefing plan ---
     pub briefing: BriefingPlan,
 
     // --- Post-Combat Aircraft Drop / Mini-Boss Direct Grant, Repair Hangar & Black Market ---
@@ -1748,7 +1753,7 @@ impl RoguelikeRun {
             0 => (
                 "战前有利奇遇 · 欧洲战区总司令部先遣嘉奖",
                 "OPENING BLESSING: European HQ Allocation",
-                "在从爱尔兰、科西嘉或北非发起反攻柏林的行动前，战区司令部为你批准了一项优先中队强化。请从三项方案中任选其一！",
+                "在从布列塔尼、比斯开湾或伊比利亚发起反攻柏林的行动前，战区司令部为你批准了一项优先中队强化。请从三项方案中任选其一！",
                 "Before launching your strike toward Berlin, HQ authorizes 1 of 3 permanent squadron upgrades!",
             ),
             1 => (
@@ -1792,7 +1797,7 @@ impl RoguelikeRun {
     }
 
     // ------------------------------------------------------------------------
-    // Entering Europe Route Map POIs (Combat -> 3D Briefing | Event | Hangar | Shop)
+    // Entering Europe Route Map POIs (Combat -> Briefing | Event | Hangar | Shop)
     // ------------------------------------------------------------------------
 
     pub fn enter_map_node(&mut self, node_id: usize) -> bool {
@@ -1852,7 +1857,7 @@ impl RoguelikeRun {
         }
     }
 
-    /// Enter the God's-Eye Pre-Combat Tactical Briefing (Req #1 & #2) before combat launches!
+    /// Enter the pre-combat briefing before launching the sortie.
     pub fn enter_briefing_with_encounter(&mut self, encounter: ActiveEncounter) {
         // Default to the healthiest highest-Rank/BR aircraft in the squadron (player can switch freely in top row!)
         if let Some((best_i, _)) = self.squadron.iter().enumerate().max_by(|(_, a), (_, b)| {
@@ -2823,64 +2828,64 @@ impl RoguelikeRun {
 fn opening_blessing_pool() -> Vec<EventChoice> {
     vec![
         EventChoice {
-            title_zh: "首发机整级改装 + 战备军费".into(),
+            title_zh: "首发机改装".into(),
             title_ascii: "Starter Full Tier I + War Funds".into(),
-            effect_zh: "初始战机直接升满 I 级改装（3项全满） + 赠 45 金币".into(),
+            effect_zh: "首发机升至 I 级改装，获得 45 金币".into(),
             effect_ascii: "Max Tier I mods on starter + 45 Gold".into(),
             flavor_zh: "抢跑起跑线，直奔第一座黑市与王牌战区！".into(),
             is_risky: false,
             effect: EventEffect::UpgradeActiveTierAndGold { bonus_gold: 45 },
         },
         EventChoice {
-            title_zh: "战区特批黑市专项军费".into(),
+            title_zh: "黑市军费".into(),
             title_ascii: "Black Market Special War Chest".into(),
-            effect_zh: "立即获得 +120 金币（黑市可提前购入高阶战机或整级升级）".into(),
+            effect_zh: "立即获得 120 金币".into(),
             effect_ascii: "Instant +120 Gold for Black Market".into(),
             flavor_zh: "重金招兵买马，第一时间扩充你的欧洲王牌机库！".into(),
             is_risky: false,
             effect: EventEffect::GrantGold { amount: 120 },
         },
         EventChoice {
-            title_zh: "全中队防弹座舱钢板".into(),
+            title_zh: "防弹座舱".into(),
             title_ascii: "Squadron Armored Cockpits".into(),
-            effect_zh: "全中队飞行员受击减伤 42%  |  抗荷耐受 +1.5G".into(),
+            effect_zh: "全队飞行员减伤 42%  /  抗荷 +1.5G".into(),
             effect_ascii: "Squadron pilot dmg -42% | +1.5G tolerance".into(),
             flavor_zh: "防止迎头对射时被敌机一发狙杀飞行员！".into(),
             is_risky: false,
             effect: EventEffect::PilotCockpitArmor { mult: 0.58, g_bonus: 1.5 },
         },
         EventChoice {
-            title_zh: "150 辛烷特供航空燃油".into(),
+            title_zh: "高辛烷值燃油".into(),
             title_ascii: "150-Octane High-Boost Fuel".into(),
-            effect_zh: "全中队引擎出力永久 +10%（出击爬升半球同步扩大！）".into(),
+            effect_zh: "全队引擎功率 +10%".into(),
             effect_ascii: "Permanent +10% engine power for entire squadron".into(),
             flavor_zh: "简报阶段抢占更高进场能量与俯冲势能！".into(),
             is_risky: false,
             effect: EventEffect::PermanentPower { mult: 1.10, hull_delta: 0.0 },
         },
         EventChoice {
-            title_zh: "精校高爆对空弹链".into(),
+            title_zh: "高爆对空弹链".into(),
             title_ascii: "Precision Air-Target Belts".into(),
-            effect_zh: "全中队机炮/机枪毁伤永久 +15%  |  射击散布 -15%".into(),
+            effect_zh: "全队火力 +15%  /  散布 -15%".into(),
             effect_ascii: "Squadron gun dmg +15% | Spread -15%".into(),
             flavor_zh: "快速击破敌机油箱与主翼，大幅压缩每场空战耗时！".into(),
             is_risky: false,
             effect: EventEffect::PermanentFirepower { dmg_mult: 1.15, spread_mult: 0.85, roll_mult: 1.0 },
         },
         EventChoice {
-            title_zh: "强化主翼梁与全机蒙皮".into(),
+            title_zh: "机体强化".into(),
             title_ascii: "Reinforced Wing Spars & Armor".into(),
-            effect_zh: "全中队耐久上限永久 +24%  |  滚转率 +5%".into(),
+            effect_zh: "全队耐久 +24%  /  滚转率 +5%".into(),
             effect_ascii: "Squadron max HP +24% | Roll +5%".into(),
             flavor_zh: "降低持续多场作战的战损积累！".into(),
             is_risky: false,
             effect: EventEffect::PermanentAirframe { hp_mult: 1.24, roll_mult: 1.05, drag_mult: 1.0 },
         },
         EventChoice {
-            title_zh: "全机镜面打蜡气动抛光".into(),
+            title_zh: "气动抛光".into(),
             title_ascii: "Mirror-Polish Aerodynamic Wax".into(),
-            effect_zh: "全中队寄生阻力 -8%  |  滚转率 +10%".into(),
-            effect_ascii: "Squadron drag -8% | Roll +10%".into(),
+            effect_zh: "全队阻力 -8%  /  滚转 +10%  /  耐久 +6%".into(),
+            effect_ascii: "Squadron drag -8% | Roll +10% | HP +6%".into(),
             flavor_zh: "极速与高速存能显著跃升！".into(),
             is_risky: false,
             effect: EventEffect::PermanentAirframe { hp_mult: 1.06, roll_mult: 1.10, drag_mult: 0.92 },
@@ -3249,17 +3254,27 @@ fn build_random_event(variant: usize, col: usize, nation: &str) -> ActiveEvent {
 
 fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
     let act = if col <= 3 { 1 } else if col <= 6 { 2 } else { 3 };
-    let sub = col % 4;
-    let skill = (0.20 + (col as f32) * 0.026).clamp(0.20, 0.46);
-    // Unified 1.00x HP parity with player aircraft + real lethal gun damage (~3-5s TTK if eating fire!)
-    let dmg = (0.40 + (col as f32) * 0.020).clamp(0.40, 0.60);
-    let hp_depth = match act {
-        1 => 0.88 + (sub as f32) * 0.02,
-        2 => 0.94 + (sub as f32) * 0.02,
-        _ => 1.00 + (sub as f32) * 0.02,
+    // Restored Champion AI difficulty curve:
+    // - Act I  (col 0..=3): 0.55 .. 0.70
+    // - Act II (col 4..=6): 0.75 .. 0.85
+    // - Act III(col 7..=9): 0.88 .. 0.95
+    // All non-AI stats (HP, engine power, roll rate, gun damage, dispersion) are stock 1.00x.
+    let (lead_skill, wing_skill, third_skill) = match act {
+        1 => {
+            let s = (0.55 + (col as f32) * 0.05).clamp(0.55, 0.70);
+            (s, (s - 0.03).clamp(0.55, 0.70), (s - 0.05).clamp(0.55, 0.70))
+        }
+        2 => {
+            let s = (0.75 + ((col.saturating_sub(4)) as f32) * 0.05).clamp(0.75, 0.85);
+            (s, (s - 0.03).clamp(0.75, 0.85), (s - 0.05).clamp(0.75, 0.85))
+        }
+        _ => {
+            let s = (0.91 + ((col.saturating_sub(7)) as f32) * 0.04).clamp(0.88, 0.95);
+            (s, (s - 0.04).clamp(0.88, 0.95), (s - 0.07).clamp(0.88, 0.95))
+        }
     };
 
-    match act {
+    let mut enc = match act {
         1 => match variant % 4 {
             0 => ActiveEncounter {
                 variant_id: 100,
@@ -3279,11 +3294,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 40.0,
                         stagger_m: 0.0,
                         lateral_m: -90.0,
-                        hp_mult: 0.86 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Bf 109 E-1",
@@ -3293,11 +3308,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 120.0,
                         stagger_m: 1950.0,
                         lateral_m: 230.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.84,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.82,
-                        ai_skill: skill * 0.85,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3319,11 +3334,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: -30.0,
                         stagger_m: 0.0,
                         lateral_m: 100.0,
-                        hp_mult: 0.84 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.88,
-                        ai_skill: skill * 0.86,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "I-153 M-62",
@@ -3333,11 +3348,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 90.0,
                         stagger_m: 2100.0,
                         lateral_m: -240.0,
-                        hp_mult: 0.78 * hp_depth,
-                        power_mult: 0.84,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.78,
-                        ai_skill: skill * 0.80,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3359,11 +3374,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 70.0,
                         stagger_m: 0.0,
                         lateral_m: 85.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.86,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "P-36C Hawk",
@@ -3373,11 +3388,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 150.0,
                         stagger_m: 2150.0,
                         lateral_m: -250.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.84,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.80,
-                        ai_skill: skill * 0.82,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3399,11 +3414,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 110.0,
                         stagger_m: 0.0,
                         lateral_m: -80.0,
-                        hp_mult: 0.86 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.80,
-                        ai_skill: skill * 0.84,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Ki-27 otsu",
@@ -3413,11 +3428,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 60.0,
                         stagger_m: 2050.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.78 * hp_depth,
-                        power_mult: 0.84,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.80,
-                        ai_skill: skill * 0.82,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3441,11 +3456,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 90.0,
                         stagger_m: 0.0,
                         lateral_m: -95.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "P-40E Warhawk",
@@ -3455,11 +3470,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 180.0,
                         stagger_m: 2550.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.82,
-                        ai_skill: skill * 0.86,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Yak-7B",
@@ -3469,11 +3484,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 240.0,
                         stagger_m: 4950.0,
                         lateral_m: -250.0,
-                        hp_mult: 0.74 * hp_depth,
-                        power_mult: 0.84,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.72,
-                        ai_skill: skill * 0.76,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: third_skill,
                     },
                 ],
             },
@@ -3495,11 +3510,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 70.0,
                         stagger_m: 0.0,
                         lateral_m: 90.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.90,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Yak-1B",
@@ -3509,11 +3524,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 150.0,
                         stagger_m: 2350.0,
                         lateral_m: -240.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.80,
-                        ai_skill: skill * 0.84,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3535,11 +3550,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 120.0,
                         stagger_m: 0.0,
                         lateral_m: -80.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.90,
-                        ai_skill: skill * 0.92,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "P-51C-10 Mustang",
@@ -3549,11 +3564,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 190.0,
                         stagger_m: 2450.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.82 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.80,
-                        ai_skill: skill * 0.84,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3575,11 +3590,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 100.0,
                         stagger_m: 0.0,
                         lateral_m: 90.0,
-                        hp_mult: 0.86 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.86,
-                        ai_skill: skill * 0.88,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Ki-44-II hei",
@@ -3589,11 +3604,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 180.0,
                         stagger_m: 2400.0,
                         lateral_m: -240.0,
-                        hp_mult: 0.78 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.78,
-                        ai_skill: skill * 0.82,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3617,11 +3632,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 160.0,
                         stagger_m: 0.0,
                         lateral_m: -100.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: dmg * 0.86,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Bf 109 G-6",
@@ -3631,11 +3646,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 220.0,
                         stagger_m: 2550.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.78,
-                        ai_skill: skill * 0.86,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Fw 190 A-5",
@@ -3645,11 +3660,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 250.0,
                         stagger_m: 4950.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.76 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.72,
-                        ai_skill: skill * 0.80,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: third_skill,
                     },
                 ],
             },
@@ -3671,11 +3686,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 180.0,
                         stagger_m: 0.0,
                         lateral_m: 100.0,
-                        hp_mult: 0.88 * hp_depth,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: dmg * 0.86,
-                        ai_skill: skill,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "P-47D-28 Thunderbolt",
@@ -3685,11 +3700,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 230.0,
                         stagger_m: 2550.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.82 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.76,
-                        ai_skill: skill * 0.82,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3711,11 +3726,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 130.0,
                         stagger_m: 0.0,
                         lateral_m: -85.0,
-                        hp_mult: 0.84 * hp_depth,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: dmg * 0.86,
-                        ai_skill: skill * 0.90,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "La-7",
@@ -3725,11 +3740,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 190.0,
                         stagger_m: 2500.0,
                         lateral_m: 250.0,
-                        hp_mult: 0.80 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.76,
-                        ai_skill: skill * 0.84,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                 ],
             },
@@ -3751,11 +3766,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 140.0,
                         stagger_m: 0.0,
                         lateral_m: 95.0,
-                        hp_mult: 0.82 * hp_depth,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: dmg * 0.78,
-                        ai_skill: skill * 0.88,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: lead_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Typhoon Mk Ib/L",
@@ -3765,11 +3780,11 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 200.0,
                         stagger_m: 2600.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.78 * hp_depth,
-                        power_mult: 0.86,
-                        roll_mult: 0.89,
-                        gun_damage_mult: dmg * 0.74,
-                        ai_skill: skill * 0.82,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: wing_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Bf 109 G-6",
@@ -3779,21 +3794,29 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 250.0,
                         stagger_m: 5000.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.74 * hp_depth,
-                        power_mult: 0.85,
-                        roll_mult: 0.88,
-                        gun_damage_mult: dmg * 0.70,
-                        ai_skill: skill * 0.78,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: third_skill,
                     },
                 ],
             },
         },
+    };
+    for e in &mut enc.enemies {
+        e.hp_mult = 1.0;
+        e.power_mult = 1.0;
+        e.roll_mult = 1.0;
+        e.gun_damage_mult = 1.0;
     }
+    enc
 }
 
 fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
     let act = if col <= 4 { 1 } else { 2 };
-    match act {
+    let (ace_skill, escort_skill) = if act == 1 { (0.91, 0.88) } else { (0.95, 0.90) };
+    let mut enc = match act {
         1 => match variant % 4 {
             0 => ActiveEncounter {
                 variant_id: 200,
@@ -3813,11 +3836,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 160.0,
                         stagger_m: 0.0,
                         lateral_m: -90.0,
-                        hp_mult: 1.04,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.52,
-                        ai_skill: 0.42,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "He 112 B-0",
@@ -3827,11 +3850,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 110.0,
                         stagger_m: 2400.0,
                         lateral_m: 250.0,
-                        hp_mult: 0.76,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.34,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -3853,11 +3876,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 150.0,
                         stagger_m: 0.0,
                         lateral_m: 80.0,
-                        hp_mult: 1.05,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.52,
-                        ai_skill: 0.42,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "P-36A Hawk",
@@ -3867,11 +3890,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 100.0,
                         stagger_m: 2400.0,
                         lateral_m: -240.0,
-                        hp_mult: 0.76,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.34,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -3893,11 +3916,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 140.0,
                         stagger_m: 0.0,
                         lateral_m: 75.0,
-                        hp_mult: 1.04,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.50,
-                        ai_skill: 0.42,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "I-153 M-62",
@@ -3907,11 +3930,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 80.0,
                         stagger_m: 2400.0,
                         lateral_m: -240.0,
-                        hp_mult: 0.72,
-                        power_mult: 0.86,
-                        roll_mult: 0.90,
-                        gun_damage_mult: 0.54,
-                        ai_skill: 0.32,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -3933,11 +3956,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 150.0,
                         stagger_m: 0.0,
                         lateral_m: -75.0,
-                        hp_mult: 1.04,
-                        power_mult: 0.89,
-                        roll_mult: 0.92,
-                        gun_damage_mult: 0.50,
-                        ai_skill: 0.40,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Hurricane Mk I/L",
@@ -3947,11 +3970,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 100.0,
                         stagger_m: 2400.0,
                         lateral_m: 250.0,
-                        hp_mult: 0.76,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.34,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -3975,11 +3998,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 200.0,
                         stagger_m: 0.0,
                         lateral_m: 90.0,
-                        hp_mult: 1.08,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.48,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Bf 109 G-6",
@@ -3989,11 +4012,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 150.0,
                         stagger_m: 2550.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.82,
-                        power_mult: 0.88,
-                        roll_mult: 0.91,
-                        gun_damage_mult: 0.58,
-                        ai_skill: 0.42,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -4015,11 +4038,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 210.0,
                         stagger_m: 0.0,
                         lateral_m: -95.0,
-                        hp_mult: 1.10,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.48,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Fw 190 A-5",
@@ -4029,11 +4052,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 160.0,
                         stagger_m: 2550.0,
                         lateral_m: 260.0,
-                        hp_mult: 0.82,
-                        power_mult: 0.88,
-                        roll_mult: 0.91,
-                        gun_damage_mult: 0.58,
-                        ai_skill: 0.42,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -4055,11 +4078,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 190.0,
                         stagger_m: 0.0,
                         lateral_m: 70.0,
-                        hp_mult: 1.08,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.46,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "Spitfire F Mk IXc",
@@ -4069,11 +4092,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 140.0,
                         stagger_m: 2550.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.80,
-                        power_mult: 0.87,
-                        roll_mult: 0.90,
-                        gun_damage_mult: 0.56,
-                        ai_skill: 0.40,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
@@ -4095,11 +4118,11 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 180.0,
                         stagger_m: 0.0,
                         lateral_m: 80.0,
-                        hp_mult: 1.08,
-                        power_mult: 0.90,
-                        roll_mult: 0.93,
-                        gun_damage_mult: 0.55,
-                        ai_skill: 0.46,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: ace_skill,
                     },
                     EncounterEnemy {
                         plane_name: "La-7",
@@ -4109,20 +4132,27 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                         alt_offset_m: 170.0,
                         stagger_m: 2550.0,
                         lateral_m: -260.0,
-                        hp_mult: 0.80,
-                        power_mult: 0.88,
-                        roll_mult: 0.91,
-                        gun_damage_mult: 0.58,
-                        ai_skill: 0.40,
+                        hp_mult: 1.0,
+                        power_mult: 1.0,
+                        roll_mult: 1.0,
+                        gun_damage_mult: 1.0,
+                        ai_skill: escort_skill,
                     },
                 ],
             },
         },
+    };
+    for e in &mut enc.enemies {
+        e.hp_mult = 1.0;
+        e.power_mult = 1.0;
+        e.roll_mult = 1.0;
+        e.gun_damage_mult = 1.0;
     }
+    enc
 }
 
 fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
-    match variant % 4 {
+    let mut enc = match variant % 4 {
         0 => ActiveEncounter {
             variant_id: 300,
             tier: RoomTier::BigBoss,
@@ -4141,11 +4171,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 250.0,
                     stagger_m: 0.0,
                     lateral_m: -70.0,
-                    hp_mult: 1.14,
-                    power_mult: 0.90,
-                    roll_mult: 0.93,
-                    gun_damage_mult: 0.56,
-                    ai_skill: 0.48,
+                    hp_mult: 1.0,
+                    power_mult: 1.10,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 1.00,
                 },
                 EncounterEnemy {
                     plane_name: "Bf 109 K-4",
@@ -4155,11 +4185,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 190.0,
                     stagger_m: 2650.0,
                     lateral_m: 260.0,
-                    hp_mult: 0.94,
-                    power_mult: 0.85,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.52,
-                    ai_skill: 0.40,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.95,
                 },
                 EncounterEnemy {
                     plane_name: "Fw 190 D-9",
@@ -4169,11 +4199,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 240.0,
                     stagger_m: 5100.0,
                     lateral_m: -260.0,
-                    hp_mult: 0.90,
-                    power_mult: 0.84,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.50,
-                    ai_skill: 0.36,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.92,
                 },
             ],
         },
@@ -4195,11 +4225,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 230.0,
                     stagger_m: 0.0,
                     lateral_m: 0.0,
-                    hp_mult: 1.14,
-                    power_mult: 0.90,
-                    roll_mult: 0.93,
-                    gun_damage_mult: 0.56,
-                    ai_skill: 0.48,
+                    hp_mult: 1.0,
+                    power_mult: 1.10,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 1.00,
                 },
                 EncounterEnemy {
                     plane_name: "Spitfire F Mk XIVe",
@@ -4209,11 +4239,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 170.0,
                     stagger_m: 2650.0,
                     lateral_m: -260.0,
-                    hp_mult: 0.94,
-                    power_mult: 0.85,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.52,
-                    ai_skill: 0.40,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.95,
                 },
                 EncounterEnemy {
                     plane_name: "Tempest Mk V",
@@ -4223,11 +4253,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 240.0,
                     stagger_m: 5100.0,
                     lateral_m: 260.0,
-                    hp_mult: 0.90,
-                    power_mult: 0.84,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.50,
-                    ai_skill: 0.36,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.92,
                 },
             ],
         },
@@ -4249,11 +4279,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 240.0,
                     stagger_m: 0.0,
                     lateral_m: 60.0,
-                    hp_mult: 1.14,
-                    power_mult: 0.90,
-                    roll_mult: 0.93,
-                    gun_damage_mult: 0.56,
-                    ai_skill: 0.48,
+                    hp_mult: 1.0,
+                    power_mult: 1.10,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 1.00,
                 },
                 EncounterEnemy {
                     plane_name: "F4U-4B Corsair",
@@ -4263,11 +4293,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 180.0,
                     stagger_m: 2650.0,
                     lateral_m: -260.0,
-                    hp_mult: 0.94,
-                    power_mult: 0.85,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.52,
-                    ai_skill: 0.40,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.95,
                 },
                 EncounterEnemy {
                     plane_name: "P-51D-30 Mustang",
@@ -4277,11 +4307,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 220.0,
                     stagger_m: 5100.0,
                     lateral_m: 260.0,
-                    hp_mult: 0.90,
-                    power_mult: 0.84,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.50,
-                    ai_skill: 0.36,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.92,
                 },
             ],
         },
@@ -4303,11 +4333,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 210.0,
                     stagger_m: 0.0,
                     lateral_m: -80.0,
-                    hp_mult: 1.12,
-                    power_mult: 0.89,
-                    roll_mult: 0.92,
-                    gun_damage_mult: 0.54,
-                    ai_skill: 0.48,
+                    hp_mult: 1.0,
+                    power_mult: 1.10,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 1.00,
                 },
                 EncounterEnemy {
                     plane_name: "La-9",
@@ -4317,11 +4347,11 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 220.0,
                     stagger_m: 2650.0,
                     lateral_m: 260.0,
-                    hp_mult: 0.92,
-                    power_mult: 0.85,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.52,
-                    ai_skill: 0.40,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.95,
                 },
                 EncounterEnemy {
                     plane_name: "N1K2-J Shiden-Kai",
@@ -4331,15 +4361,22 @@ fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
                     alt_offset_m: 150.0,
                     stagger_m: 5100.0,
                     lateral_m: -260.0,
-                    hp_mult: 0.88,
-                    power_mult: 0.84,
-                    roll_mult: 0.88,
-                    gun_damage_mult: 0.48,
-                    ai_skill: 0.36,
+                    hp_mult: 1.0,
+                    power_mult: 1.0,
+                    roll_mult: 1.0,
+                    gun_damage_mult: 1.0,
+                    ai_skill: 0.92,
                 },
             ],
         },
+    };
+    for e in &mut enc.enemies {
+        e.hp_mult = 1.0;
+        e.power_mult = if e.rank == EnemyRank::BigBoss { 1.10 } else { 1.0 };
+        e.roll_mult = 1.0;
+        e.gun_damage_mult = 1.0;
     }
+    enc
 }
 
 struct Lcg(u64);
@@ -4459,12 +4496,43 @@ mod tests {
                 variants.push(enemy.variant_id);
             }
             assert_eq!(run.map.nodes.iter().filter(|n| run.radio_stop(n)).count(), 1);
-            for col in [0, 1, 4, 7] {
-                for &id in &run.map.columns[col] {
-                    let out = &run.map.nodes[id].next;
-                    let first = run.map.nodes[out[0]].tier;
-                    assert!(out.iter().any(|&j| run.map.nodes[j].tier != first), "seed={seed}, id={id}");
+            // Every column transition must stay strictly planar (zero crossing edges,
+            // adjacent lanes only) while keeping meaningful cross-tier forks on key layers.
+            for col in 0..(MAP_COLUMNS - 2) {
+                let mut edges = Vec::new();
+                for (u_lane, &id) in run.map.columns[col].iter().enumerate() {
+                    for &dst in &run.map.nodes[id].next {
+                        let v_lane = dst % 3;
+                        assert!(
+                            u_lane.abs_diff(v_lane) <= 1,
+                            "cross-corridor jump on seed={seed}, col={col}: {u_lane}->{v_lane}"
+                        );
+                        edges.push((u_lane, v_lane));
+                    }
                 }
+                for (i, &(u1, v1)) in edges.iter().enumerate() {
+                    for &(u2, v2) in &edges[i + 1..] {
+                        assert!(
+                            !((u1 < u2 && v1 > v2) || (u1 > u2 && v1 < v2)),
+                            "crossing edges on seed={seed}, col={col}: ({u1}->{v1}) x ({u2}->{v2})"
+                        );
+                    }
+                }
+            }
+            for col in [0, 1, 4, 7] {
+                let forked = run.map.columns[col]
+                    .iter()
+                    .filter(|&&id| {
+                        let out = &run.map.nodes[id].next;
+                        let first = run.map.nodes[out[0]].tier;
+                        out.iter().any(|&j| run.map.nodes[j].tier != first)
+                    })
+                    .count();
+                let min_forked = if col == 0 { 1 } else { 2 };
+                assert!(
+                    forked >= min_forked,
+                    "seed={seed}, col={col}, forked={forked} < {min_forked}"
+                );
             }
             let id = seed as usize % 3;
             let (goal, preview) = run.preview_sortie(id).unwrap();
@@ -4576,7 +4644,7 @@ mod tests {
         for seed in [7_u64, 42, 1337, 99999] {
             let map = SectorMap::generate(seed);
             assert_eq!(MAP_COLUMNS, 11);
-            assert_eq!(map.columns[0].len(), 3, "Ireland, Corsica, North Africa starts");
+            assert_eq!(map.columns[0].len(), 3, "Brittany, Biscay, Iberia starts");
             assert_eq!(map.columns[MAP_COLUMNS - 1].len(), 1, "Single Berlin Big Boss");
             assert_eq!(map.nodes[map.columns[MAP_COLUMNS - 1][0]].tier, RoomTier::BigBoss);
 
@@ -4621,17 +4689,138 @@ mod tests {
     }
 
     #[test]
+    fn enemy_difficulty_restores_stock_stats_champion_ai_curve_and_bigboss_engine_boost() {
+        let p40_spec = spec_by_name("P-40E Warhawk");
+        // Act I Skirmish (col 0..=3): ai_skill in 0.55..=0.70, all other stats stock 1.00
+        for col in 0..=3 {
+            for v in 0..4 {
+                let enc = build_skirmish_encounter(v, col);
+                for e in &enc.enemies {
+                    assert!((0.55..=0.70).contains(&e.ai_skill), "Act I col={col} skill={}", e.ai_skill);
+                    assert_eq!(e.hp_mult, 1.0);
+                    assert_eq!(e.power_mult, 1.0);
+                    assert_eq!(e.roll_mult, 1.0);
+                    assert_eq!(e.gun_damage_mult, 1.0);
+                    assert_eq!(e.gun_spread_mult(), 1.0);
+                    assert_eq!(e.effective_gun_damage_mult(&p40_spec), 1.0);
+                }
+            }
+        }
+        // Act II Skirmish (col 5..=6): ai_skill in 0.75..=0.85, stock 1.00
+        for col in [5, 6] {
+            for v in 0..4 {
+                let enc = build_skirmish_encounter(v, col);
+                for e in &enc.enemies {
+                    assert!((0.75..=0.85).contains(&e.ai_skill), "Act II col={col} skill={}", e.ai_skill);
+                    assert_eq!((e.hp_mult, e.power_mult, e.roll_mult, e.gun_damage_mult), (1.0, 1.0, 1.0, 1.0));
+                }
+            }
+        }
+        // Act III Skirmish (col 8) & MiniBosses (col 4, 7): ai_skill in 0.88..=0.95, stock 1.00
+        for v in 0..4 {
+            for e in &build_skirmish_encounter(v, 8).enemies {
+                assert!((0.88..=0.95).contains(&e.ai_skill), "Act III skill={}", e.ai_skill);
+                assert_eq!((e.hp_mult, e.power_mult, e.roll_mult, e.gun_damage_mult), (1.0, 1.0, 1.0, 1.0));
+            }
+            for col in [4, 7] {
+                for e in &build_miniboss_encounter(v, col).enemies {
+                    assert!((0.88..=0.95).contains(&e.ai_skill), "MiniBoss col={col} skill={}", e.ai_skill);
+                    assert_eq!((e.hp_mult, e.power_mult, e.roll_mult, e.gun_damage_mult), (1.0, 1.0, 1.0, 1.0));
+                }
+            }
+        }
+        // Berlin Big Boss: flagship has 1.00 full Champion AI + 1.10 engine power; escorts stock 1.00
+        for v in 0..4 {
+            let enc = build_bigboss_encounter(v);
+            let boss = &enc.enemies[0];
+            assert_eq!(boss.rank, EnemyRank::BigBoss);
+            assert_eq!(boss.ai_skill, 1.0);
+            assert_eq!(boss.power_mult, 1.10);
+            assert_eq!((boss.hp_mult, boss.roll_mult, boss.gun_damage_mult), (1.0, 1.0, 1.0));
+            let base = crate::ai::AiPolicyParams::for_plane(boss.plane_name);
+            let got = boss.ai_params(boss.plane_name);
+            assert_eq!(got.gun_fire_range, base.gun_fire_range);
+            assert_eq!(got.bnz_energy_adv, base.bnz_energy_adv);
+            assert_eq!(got.accel_lead_gain, base.accel_lead_gain);
+            for escort in &enc.enemies[1..] {
+                assert_eq!(escort.power_mult, 1.0);
+                assert_eq!((escort.hp_mult, escort.roll_mult, escort.gun_damage_mult), (1.0, 1.0, 1.0));
+                assert!((0.88..=0.95).contains(&escort.ai_skill));
+            }
+        }
+    }
+
+    #[test]
+    fn equal_width_corridors_are_monotonic_and_well_spaced() {
+        let to_vis = |(lon, lat): (f32, f32)| Vec2::new(lon * 0.965, lat);
+        // 1. All 3 corridors progress strictly east and north at every step.
+        for f in 0..3 {
+            for col in 0..(MAP_COLUMNS - 1) {
+                let (lon0, lat0, _, _) = FRONT_WAYPOINTS[f][col];
+                let (lon1, lat1, _, _) = FRONT_WAYPOINTS[f][col + 1];
+                assert!(lon1 > lon0 + 1.0, "front {f} col {col} must move east");
+                assert!(lat1 > lat0 + 0.1, "front {f} col {col} must move north");
+            }
+        }
+        // 2. Parallel corridors keep near-equal perpendicular widths across Western/Central Europe.
+        for col in 0..=6 {
+            let v0 = to_vis((FRONT_WAYPOINTS[0][col].0, FRONT_WAYPOINTS[0][col].1));
+            let v1 = to_vis((FRONT_WAYPOINTS[1][col].0, FRONT_WAYPOINTS[1][col].1));
+            let v2 = to_vis((FRONT_WAYPOINTS[2][col].0, FRONT_WAYPOINTS[2][col].1));
+            let v1n = to_vis((FRONT_WAYPOINTS[1][col + 1].0, FRONT_WAYPOINTS[1][col + 1].1));
+            let tan = (v1n - v1).normalize();
+            let perp = Vec2::new(-tan.y, tan.x);
+            let w01 = (v0 - v1).dot(perp).abs();
+            let w12 = (v2 - v1).dot(perp).abs();
+            let ratio = w01 / w12;
+            assert!(
+                (0.95..=1.05).contains(&ratio),
+                "col {col} corridor widths uneven: w01={w01:.2}, w12={w12:.2}"
+            );
+            assert!(
+                (3.1..=3.9).contains(&w01) && (3.1..=3.9).contains(&w12),
+                "col {col} corridor width out of band: w01={w01:.2}, w12={w12:.2}"
+            );
+        }
+        // 3. Every adjacent cross-lane bridge moves cleanly forward-east (no vertical/backward hops).
+        for col in 0..(MAP_COLUMNS - 2) {
+            for (a, b) in [(0, 1), (1, 0), (1, 2), (2, 1)] {
+                let dlon = FRONT_WAYPOINTS[b][col + 1].0 - FRONT_WAYPOINTS[a][col].0;
+                assert!(dlon >= 0.45, "bridge col {col} {a}->{b} dlon={dlon:.2}");
+            }
+        }
+        // 4. All 31 pins clear the 26 px repulsion radius even at compact 800x400 overview scale.
+        let unit = 400.0 / 21.6;
+        let mut pts = Vec::new();
+        for col in 0..(MAP_COLUMNS - 1) {
+            for f in 0..3 {
+                pts.push(to_vis((FRONT_WAYPOINTS[f][col].0, FRONT_WAYPOINTS[f][col].1)) * unit);
+            }
+        }
+        pts.push(to_vis((FRONT_WAYPOINTS[0][MAP_COLUMNS - 1].0, FRONT_WAYPOINTS[0][MAP_COLUMNS - 1].1)) * unit);
+        for i in 0..pts.len() {
+            for j in 0..i {
+                assert!(
+                    pts[i].distance(pts[j]) >= 28.0,
+                    "pins {i} and {j} too close at 800x400: {:.1}px",
+                    pts[i].distance(pts[j])
+                );
+            }
+        }
+    }
+
+    #[test]
     fn tech_tree_covers_all_53_planes_and_enforces_rank_locks_and_miniboss_direct_promotion() {
-        // 1. Every single plane in PLANES appears in TECH_TREE_LINES exactly once, in Rank 1..=3!
+        // 1. Every single plane in PLANES appears in TECH_TREE_LINES exactly once, in Rank 1..=9!
         let mut seen = std::collections::HashSet::new();
         for line in planes::TECH_TREE_LINES {
             for &(pid, rank) in line.planes {
-                assert!((1..=3).contains(&rank), "{pid} must be in prop Rank I..III");
+                assert!((1..=9).contains(&rank), "{pid} must be in valid Rank I..IX");
                 assert!(planes::find(pid).is_some(), "{pid} missing from PLANES");
                 assert!(seen.insert(pid), "duplicate {pid} in TECH_TREE_LINES");
             }
         }
-        assert_eq!(seen.len(), planes::PLANES.len(), "tech tree must cover all 53 aircraft!");
+        assert_eq!(seen.len(), planes::PLANES.len(), "tech tree must cover all aircraft!");
 
         // 2. For all 5 nations: verify Rank I lock, Mini-Boss direct line promotion, and HP parity!
         for &starter in &STARTER_PLANES {

@@ -18,12 +18,11 @@ use crate::camera::ChaseCamera;
 use crate::damage::{AircraftPart, DamageModel};
 use crate::match_client::MatchClient;
 use crate::spotting::Spotting;
+use crate::spotting::contacts::{AirframeSize, Contact, PlainMarkers, spawn_marker};
 use crate::world::{Ground, WorldKind};
 
 /// Seconds before a destroyed target comes back.
 const RESPAWN_SECS: f32 = 20.0;
-/// How long the explosion puff lasts.
-const EXPLOSION_SECS: f32 = 0.7;
 /// How fast a dying target plane tumbles.
 const FALL_SPIN: f32 = 2.0;
 
@@ -89,16 +88,6 @@ struct Falling {
     velocity: Vec3,
 }
 
-/// A brief explosion puff.
-#[derive(Component)]
-struct Explosion {
-    age: f32,
-}
-
-/// A UI marker for one test target.
-#[derive(Component)]
-struct TargetMarker;
-
 /// Score for the HUD.
 #[derive(Resource, Default)]
 pub struct TargetScore {
@@ -130,7 +119,6 @@ impl Plugin for TargetsPlugin {
                     update_target_planes,
                     update_falling,
                     update_targets,
-                    update_explosions,
                     sync_target_markers,
                     update_target_markers,
                 )
@@ -178,75 +166,129 @@ fn sync_targets(
     };
 }
 
-/// Place the column of tanks and a few fuel tanks.
+/// Place a sculpted armored column of WWII medium tanks and cylindrical industrial fuel silos.
 fn spawn_ground_targets(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     ground: f32,
 ) -> u32 {
-    let tank_body = meshes.add(Cuboid::new(6.0, 2.4, 3.6));
-    let tank_turret = meshes.add(Cuboid::new(3.0, 1.2, 3.0));
+    let tank_hull = meshes.add(Cuboid::new(3.1, 1.05, 5.6));
+    let tank_glacis = meshes.add(Cuboid::new(2.95, 0.72, 1.35));
+    let tank_track = meshes.add(Cuboid::new(0.58, 0.88, 5.9));
+    let tank_turret = meshes.add(Cylinder::new(1.18, 0.86));
+    let tank_cupola = meshes.add(Cylinder::new(0.38, 0.28));
+    let tank_barrel = meshes.add(Cylinder::new(0.10, 3.6));
     let tank_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.30, 0.34, 0.22),
-        perceptual_roughness: 0.9,
+        base_color: Color::srgb(0.28, 0.32, 0.22),
+        perceptual_roughness: 0.72,
+        metallic: 0.35,
         ..default()
     });
-    let fuel_mesh = meshes.add(Cuboid::new(9.0, 8.0, 9.0));
+    let track_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.14, 0.14, 0.15),
+        perceptual_roughness: 0.88,
+        metallic: 0.45,
+        ..default()
+    });
+    let fuel_silo = meshes.add(Cylinder::new(4.4, 6.2));
+    let fuel_dome = meshes.add(Sphere::new(4.4).mesh().uv(24, 12));
+    let fuel_band = meshes.add(Cylinder::new(4.52, 0.35));
     let fuel_material = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.48, 0.45, 0.32),
-        perceptual_roughness: 0.8,
+        base_color: Color::srgb(0.54, 0.52, 0.44),
+        perceptual_roughness: 0.58,
+        metallic: 0.42,
+        ..default()
+    });
+    let band_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.76, 0.24, 0.18),
+        perceptual_roughness: 0.65,
+        metallic: 0.25,
         ..default()
     });
 
     let mut count = 0;
 
-    // A column of tanks marching away from the runway.
+    // A column of sculpted WWII medium tanks marching away from the runway.
     for i in 0..6 {
         let position = Vec3::new(
             -110.0 + i as f32 * 44.0,
-            ground + 1.2,
+            ground + 1.0,
             -700.0 - i as f32 * 55.0,
         );
         let entity = spawn_ground_target(
             commands,
             position,
-            Vec3::new(3.0, 1.2, 1.8),
+            Vec3::new(3.0, 1.4, 3.2),
             14.0,
             TargetKind::Tank,
         );
         commands.entity(entity).with_children(|parent| {
             parent.spawn((
-                Mesh3d(tank_body.clone()),
+                Mesh3d(tank_hull.clone()),
                 MeshMaterial3d(tank_material.clone()),
+                Transform::from_xyz(0.0, 0.25, 0.0),
             ));
+            parent.spawn((
+                Mesh3d(tank_glacis.clone()),
+                MeshMaterial3d(tank_material.clone()),
+                Transform::from_xyz(0.0, 0.18, -2.55).with_rotation(Quat::from_rotation_x(0.55)),
+            ));
+            for side in [-1.52_f32, 1.52] {
+                parent.spawn((
+                    Mesh3d(tank_track.clone()),
+                    MeshMaterial3d(track_material.clone()),
+                    Transform::from_xyz(side, -0.32, 0.0),
+                ));
+            }
             parent.spawn((
                 Mesh3d(tank_turret.clone()),
                 MeshMaterial3d(tank_material.clone()),
-                Transform::from_xyz(0.0, 1.8, 0.0),
+                Transform::from_xyz(0.0, 1.15, -0.15),
+            ));
+            parent.spawn((
+                Mesh3d(tank_cupola.clone()),
+                MeshMaterial3d(tank_material.clone()),
+                Transform::from_xyz(-0.35, 1.68, 0.25),
+            ));
+            parent.spawn((
+                Mesh3d(tank_barrel.clone()),
+                MeshMaterial3d(track_material.clone()),
+                Transform::from_xyz(0.0, 1.18, -2.75)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
             ));
         });
         count += 1;
     }
 
-    // A couple of fat fuel tanks (tougher, bigger bang).
+    // Cylindrical industrial airfield fuel depots with dome roofs & warning stripes.
     for i in 0..3 {
         let position = Vec3::new(
             170.0 + i as f32 * 42.0,
-            ground + 4.0,
+            ground + 3.2,
             -520.0 - i as f32 * 70.0,
         );
         let entity = spawn_ground_target(
             commands,
             position,
-            Vec3::new(4.5, 4.0, 4.5),
+            Vec3::new(4.6, 4.2, 4.6),
             34.0,
             TargetKind::Fuel,
         );
         commands.entity(entity).with_children(|parent| {
             parent.spawn((
-                Mesh3d(fuel_mesh.clone()),
+                Mesh3d(fuel_silo.clone()),
                 MeshMaterial3d(fuel_material.clone()),
+            ));
+            parent.spawn((
+                Mesh3d(fuel_dome.clone()),
+                MeshMaterial3d(fuel_material.clone()),
+                Transform::from_xyz(0.0, 3.05, 0.0).with_scale(Vec3::new(1.0, 0.28, 1.0)),
+            ));
+            parent.spawn((
+                Mesh3d(fuel_band.clone()),
+                MeshMaterial3d(band_material.clone()),
+                Transform::from_xyz(0.0, 1.65, 0.0),
             ));
         });
         count += 1;
@@ -354,8 +396,7 @@ fn update_falling(
     time: Res<Time>,
     ground: Res<Ground>,
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut vfx: Option<ResMut<crate::vfx::VfxQueue>>,
     mut falling: Query<(Entity, &mut Transform, &mut Falling, &mut Visibility)>,
 ) {
     let dt = time.delta_secs();
@@ -366,12 +407,9 @@ fn update_falling(
         transform.rotate_local_x(-FALL_SPIN * dt);
         if transform.translation.y <= ground {
             transform.translation.y = ground;
-            spawn_explosion(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                transform.translation,
-            );
+            if let Some(ref mut q) = vfx {
+                q.push_explosion(transform.translation, 1.4);
+            }
             *visibility = Visibility::Hidden;
             commands.entity(entity).remove::<Falling>();
         }
@@ -383,8 +421,7 @@ fn update_targets(
     time: Res<Time>,
     mut commands: Commands,
     mut score: ResMut<TargetScore>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut vfx: Option<ResMut<crate::vfx::VfxQueue>>,
     mut targets: Query<(
         Entity,
         &mut TestTarget,
@@ -400,12 +437,10 @@ fn update_targets(
                 target.alive = false;
                 target.respawn_in = RESPAWN_SECS;
                 score.destroyed += 1;
-                spawn_explosion(
-                    &mut commands,
-                    &mut meshes,
-                    &mut materials,
-                    transform.translation,
-                );
+                if let Some(ref mut q) = vfx {
+                    let scale = if target.kind == TargetKind::Fuel { 1.85 } else { 1.25 };
+                    q.push_explosion(transform.translation, scale);
+                }
                 if target.kind == TargetKind::Plane {
                     // Let it tumble down instead of vanishing.
                     let nose = transform.rotation * Vec3::NEG_Z;
@@ -427,52 +462,6 @@ fn update_targets(
     }
 }
 
-/// A quick expanding, fading fireball.
-fn spawn_explosion(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    position: Vec3,
-) {
-    commands.spawn((
-        Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(1.0, 0.55, 0.15, 0.9),
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        })),
-        Transform::from_translation(position).with_scale(Vec3::splat(3.0)),
-        Explosion { age: 0.0 },
-    ));
-}
-
-fn update_explosions(
-    time: Res<Time>,
-    mut commands: Commands,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut explosions: Query<(
-        Entity,
-        &mut Explosion,
-        &mut Transform,
-        &MeshMaterial3d<StandardMaterial>,
-    )>,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut explosion, mut transform, material) in &mut explosions {
-        explosion.age += dt;
-        let t = (explosion.age / EXPLOSION_SECS).clamp(0.0, 1.0);
-        if t >= 1.0 {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        transform.scale = Vec3::splat(3.0 + t * 14.0);
-        if let Some(mut mat) = materials.get_mut(&material.0) {
-            mat.base_color = Color::srgba(1.0, 0.55 + 0.3 * t, 0.15, 0.9 * (1.0 - t));
-        }
-    }
-}
-
 /// One marker per test target.
 fn sync_target_markers(
     mut commands: Commands,
@@ -483,23 +472,7 @@ fn sync_target_markers(
 
     for entity in &ids {
         if !markers.0.contains_key(entity) {
-            let marker = commands
-                .spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        display: Display::None,
-                        ..default()
-                    },
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextColor(Color::srgb(1.0, 0.55, 0.35)),
-                    GlobalZIndex(6),
-                    TargetMarker,
-                ))
-                .id();
+            let marker = spawn_marker(&mut commands, 14.);
             markers.0.insert(*entity, marker);
         }
     }
@@ -519,9 +492,9 @@ fn update_target_markers(
     spotting: Res<Spotting>,
     local: Query<&Transform, With<PlayerControlled>>,
     camera: Query<(&Camera, &GlobalTransform), With<ChaseCamera>>,
-    targets: Query<(Entity, &TestTarget, &Transform)>,
+    targets: Query<(Entity, &TestTarget, &Transform, Option<&AirframeSize>)>,
     markers: Res<TargetMarkers>,
-    mut nodes: Query<(&TargetMarker, &mut Node, &mut Text, &mut TextColor)>,
+    mut nodes: PlainMarkers,
 ) {
     let Ok(local) = local.single() else {
         return;
@@ -532,14 +505,13 @@ fn update_target_markers(
     let camera_forward = camera_transform.forward();
     let view_cone = spotting.view_cone_cos();
 
-    for (entity, target, transform) in &targets {
+    let Some(view) = camera.logical_viewport_size() else {
+        return;
+    };
+    for (entity, target, transform, dimensions) in &targets {
         let Some(marker) = markers.0.get(&entity) else {
             continue;
         };
-        let Ok((_, mut node, mut text, mut color)) = nodes.get_mut(*marker) else {
-            continue;
-        };
-
         let to_target = transform.translation - local.translation;
         let distance = to_target.length();
         let direction = to_target / distance.max(0.001);
@@ -548,20 +520,22 @@ fn update_target_markers(
             && (distance < spotting.awareness_range
                 || (distance < spotting.detection_range && in_cone));
 
-        if !spotted || camera_forward.dot(direction) <= 0.0 {
-            node.display = Display::None;
-            continue;
+        if spotted
+            && camera_forward.dot(direction) > 0.
+            && let Some(contact) =
+                Contact::project(camera, camera_transform, transform, dimensions.copied())
+        {
+            nodes.show(
+                *marker,
+                contact,
+                view,
+                target.kind == TargetKind::Plane,
+                format!("{}  {:.1} km", target.kind.label(), distance / 1000.0),
+                Color::srgb(1.0, 0.55, 0.35),
+            );
+        } else {
+            nodes.hide(*marker);
         }
-        let Ok(screen) = camera.world_to_viewport(camera_transform, transform.translation) else {
-            node.display = Display::None;
-            continue;
-        };
-
-        node.left = px(screen.x + 10.0);
-        node.top = px(screen.y + 6.0);
-        node.display = Display::Flex;
-        **text = format!("{}  {:.1} km", target.kind.label(), distance / 1000.0);
-        *color = Color::srgb(1.0, 0.55, 0.35).into();
     }
 }
 

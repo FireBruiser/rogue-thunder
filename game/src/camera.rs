@@ -15,8 +15,16 @@
 
 use std::f32::consts::PI;
 
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
+use bevy::anti_alias::taa::TemporalAntiAliasing;
+use bevy::camera::{Exposure, Hdr};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::light::{AtmosphereEnvironmentMapLight, ShadowFilteringMethod};
+use bevy::pbr::AtmosphereSettings;
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
 use bevy::window::{PrimaryWindow, Window};
 use openthunder::keybinds::{FREE_LOOK, ZOOM};
 
@@ -140,21 +148,73 @@ impl Plugin for ChaseCameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
-    commands.spawn((
-        Camera3d::default(),
+fn spawn_camera(
+    mut commands: Commands,
+    #[cfg(feature = "dlss")] dlss_supported: Option<
+        Res<bevy::anti_alias::dlss::DlssSuperResolutionSupported>,
+    >,
+) {
+    let mut cam = commands.spawn((
+        Camera3d {
+            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING)
+                .into(),
+            ..default()
+        },
+        crate::lithograph::PrintSettings::default(),
+        Hdr,
+        Exposure { ev100: 13.3 },
+        Tonemapping::AcesFitted,
+        Bloom {
+            intensity: 0.12,
+            low_frequency_boost: 0.65,
+            low_frequency_boost_curvature: 0.92,
+            high_pass_frequency: 1.0,
+            prefilter: BloomPrefilter {
+                threshold: 1.15,
+                threshold_softness: 0.45,
+            },
+            composite_mode: BloomCompositeMode::EnergyConserving,
+            ..Bloom::NATURAL
+        },
+        AtmosphereSettings {
+            aerial_view_lut_max_distance: 4.8e4,
+            ..default()
+        },
+        AtmosphereEnvironmentMapLight {
+            intensity: 1.35,
+            ..default()
+        },
+        ShadowFilteringMethod::Temporal,
+        Msaa::Off,
+        ContrastAdaptiveSharpening {
+            enabled: true,
+            sharpening_strength: 0.52,
+            denoise: false,
+        },
         Transform::from_xyz(0.0, 1003.0, 18.0).looking_at(Vec3::new(0.0, 1000.0, -30.0), Vec3::Y),
         ChaseCamera,
-        // Fade distant terrain into the horizon colour.
+        // Gentle far aerial horizon haze complementing Bevy 0.19's physically-based Atmosphere.
         DistanceFog {
-            color: Color::srgb(0.42, 0.64, 0.88),
+            color: Color::srgb(0.58, 0.74, 0.92),
             falloff: FogFalloff::Linear {
-                start: 5000.0,
-                end: 38000.0,
+                start: 18_000.0,
+                end: 62_000.0,
             },
             ..default()
         },
     ));
+
+    #[cfg(feature = "dlss")]
+    if dlss_supported.is_some() {
+        cam.insert(bevy::anti_alias::dlss::Dlss::<
+            bevy::anti_alias::dlss::DlssSuperResolutionFeature,
+        >::default());
+    } else {
+        cam.insert(TemporalAntiAliasing::default());
+    }
+
+    #[cfg(not(feature = "dlss"))]
+    cam.insert(TemporalAntiAliasing::default());
 }
 
 /// Hold the free-look key (`C`) and move the mouse to orbit the camera in world
@@ -234,7 +294,6 @@ struct ChaseCamLocals {
 #[derive(bevy::ecs::system::SystemParam)]
 struct SpecialCamModes<'w> {
     run: Option<Res<'w, crate::roguelike::RoguelikeRun>>,
-    briefing_cam: Option<ResMut<'w, crate::europe_briefing::BriefingCameraState>>,
     death_replay: Option<Res<'w, crate::death_replay::DeathReplayState>>,
 }
 
@@ -247,7 +306,7 @@ fn chase_camera(
     bindings: Res<Bindings>,
     menu: Option<Res<GameMenu>>,
     spawn_state: Option<Res<crate::spawn_menu::SpawnState>>,
-    mut modes: SpecialCamModes,
+    modes: SpecialCamModes,
     windows: Query<&Window, With<PrimaryWindow>>,
     look: Res<FreeLook>,
     mouse_aim: Res<MouseAim>,
@@ -274,42 +333,10 @@ fn chase_camera(
         }
     }
 
-    // 2. God's-Eye 3D Pre-Combat Tactical Briefing Camera (frames the Energy Hemisphere & enemies!)
+    // The briefing chart handles Q/E independently of the flight camera.
     if modes.run.as_deref().is_some_and(|r| r.is_briefing_camera()) {
-        let rdt = real_time.as_deref().map_or(0.016, |t| t.delta_secs());
-        if let Some(ref mut bcam) = modes.briefing_cam {
-            if keys.pressed(KeyCode::KeyQ) {
-                bcam.orbit_yaw_offset -= 1.05 * rdt;
-            }
-            if keys.pressed(KeyCode::KeyE) {
-                bcam.orbit_yaw_offset += 1.05 * rdt;
-            }
-            if let Some(ref env) = bcam.last_envelope {
-                if let Projection::Perspective(perspective) = &mut *projection {
-                    perspective.fov = 46.0_f32.to_radians();
-                }
-                // Frame the entire opposing-airfield battlefield: friendly airfield + forward climb
-                // ellipsoid sector on the near side, enemy intercept formation & enemy airfield ahead!
-                let lead_e = env
-                    .enemies
-                    .first()
-                    .map_or(env.enemy_airfield, |e| e.pos);
-                let center = env.friendly_airfield.lerp(lead_e, 0.56)
-                    + Vec3::Y * (env.player_r_vert * 0.28);
-                let off = bcam.orbit_yaw_offset;
-                let elev = bcam.elevation_deg.clamp(28.0, 72.0).to_radians();
-                let theater_span = env.friendly_airfield.distance(lead_e).max(2600.0);
-                let radius = (theater_span * 1.18 + env.player_r_vert * 0.65).clamp(4200.0, 9600.0);
-                let horiz = radius * elev.cos();
-                // Always start behind-right of Friendly Virtual Airfield looking forward toward Enemy Airfield!
-                let cam_dir_h = (-env.base_fwd * off.cos() + env.base_right * off.sin()).normalize_or_zero();
-                let cam_pos = center + cam_dir_h * horiz + Vec3::Y * (radius * elev.sin());
-                camera_transform.translation = cam_pos;
-                camera_transform.look_at(center, Vec3::Y);
-                locals.orbit = None;
-                return;
-            }
-        }
+        locals.orbit = None;
+        return;
     }
 
     let Ok((aircraft, aircraft_state)) = target.single() else {

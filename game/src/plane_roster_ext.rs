@@ -70,6 +70,7 @@ fn build(s: PlaneSeed, guns: Vec<GunConfig>) -> PlaneConfig {
     PlaneConfig {
         id: s.id.to_string(),
         name: s.name.to_string(),
+        is_jet: false,
         mass: s.mass,
         wing_area: s.wing_area,
         wing_span: s.wing_span,

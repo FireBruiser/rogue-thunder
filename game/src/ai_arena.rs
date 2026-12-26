@@ -2277,11 +2277,11 @@ mod tests {
             alt_offset_m: 0.0,
             stagger_m: 0.0,
             lateral_m: 0.0,
-            hp_mult: 0.88,
-            power_mult: 0.85,
-            roll_mult: 0.89,
-            gun_damage_mult: 0.40,
-            ai_skill: 0.24,
+            hp_mult: 1.0,
+            power_mult: 1.0,
+            roll_mult: 1.0,
+            gun_damage_mult: 1.0,
+            ai_skill: 0.55,
         };
         let eff_dmg = slot.effective_gun_damage_mult(&enemy_spec);
         let spread = slot.gun_spread_mult();

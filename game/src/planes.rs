@@ -1,8 +1,10 @@
 //! Aircraft metadata shared by the game and the TUI launcher.
 //!
-//! **51 authentic War Thunder 2.61.0.11 WWII Prop Fighters** across all 5 major
-//! nations (`USA`, `Germany`, `Great Britain`, `USSR`, `Japan`, 10–11 aircraft
-//! per nation) ranked by official Air RB Battle Rating (`BR 1.3–6.7`).
+//! Includes **293 authentic War Thunder aircraft** across all 5 major nations
+//! (`USA` — **full 132-plane 5-line Tech Tree I..IX**, `USSR` — **full 131-plane
+//! 5-line Tech Tree I..IX**, `Germany`, `Great Britain`, `Japan`).
+
+use std::sync::LazyLock;
 
 /// Rarity / Progression tier mapped directly to War Thunder Air RB Battle Rating.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -94,9 +96,8 @@ pub struct PlaneInfo {
     pub description: &'static str,
 }
 
-/// All 53 aircraft the game knows about. Kept in sync with `plane_config::default_planes()`
-/// (verified by `aircraft::tests::registry_matches_plane_list`).
-pub const PLANES: &[PlaneInfo] = &[
+/// Core 53 WWII prop aircraft (preserved verbatim for existing tests & static art atlases).
+const BASE_PLANES: &[PlaneInfo] = &[
     // ==================== ORIGINAL 19 CORE AIRCRAFT ====================
     PlaneInfo { id: "P-36A Hawk", label: "P-36A Hawk", nation: "USA", battle_rating: 1.3, rarity: PlaneRarity::Common, description: "BR 1.3 early radial monoplane. Nimble, forgiving climb, nose .50 + .30." },
     PlaneInfo { id: "He 112 B-0", label: "He 112 B-0", nation: "Germany", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 sleek early German fighter armed with twin 20mm MG FF cannons." },
@@ -160,6 +161,33 @@ pub const PLANES: &[PlaneInfo] = &[
     PlaneInfo { id: "N1K2-J Shiden-Kai", label: "N1K2-J Shiden-Kai", nation: "Japan", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 Violet Lightning superprop: combat-flap turn wizard packing 4x 20mm cannons." },
 ];
 
+/// All 602 flyable aircraft (53 core WWII props + 120 USSR + 120 USA + 105 Great Britain + 94 Japan + 110 Germany,
+/// giving complete 5-line Rank I..IX War Thunder Tech Trees for ALL 5 nations: USSR 131, USA 132, Great Britain 115, Japan 104 & Germany 120).
+pub static PLANES: LazyLock<Vec<PlaneInfo>> = LazyLock::new(|| {
+    let mut all = Vec::with_capacity(
+        BASE_PLANES.len()
+            + crate::ussr_tree_data::USSR_EXTRA_PLANES.len()
+            + crate::usa_tree_data::USA_EXTRA_PLANES.len()
+            + crate::gbr_tree_data::GBR_EXTRA_PLANES.len()
+            + crate::jpn_tree_data::JPN_EXTRA_PLANES.len()
+            + crate::ger_tree_data::GER_EXTRA_PLANES.len(),
+    );
+    all.extend(BASE_PLANES.iter().map(|p| PlaneInfo {
+        id: p.id,
+        label: p.label,
+        nation: p.nation,
+        battle_rating: p.battle_rating,
+        rarity: p.rarity,
+        description: p.description,
+    }));
+    all.extend(crate::ussr_tree_data::ussr_plane_infos());
+    all.extend(crate::usa_tree_data::usa_plane_infos());
+    all.extend(crate::gbr_tree_data::gbr_plane_infos());
+    all.extend(crate::jpn_tree_data::jpn_plane_infos());
+    all.extend(crate::ger_tree_data::ger_plane_infos());
+    all
+});
+
 /// Default starting aircraft for a fresh Rank I Roguelike campaign.
 pub fn default_plane() -> &'static str {
     PLANES[0].id
@@ -168,6 +196,55 @@ pub fn default_plane() -> &'static str {
 /// Look up an aircraft by its id.
 pub fn find(id: &str) -> Option<&'static PlaneInfo> {
     PLANES.iter().find(|plane| plane.id == id)
+}
+
+/// Authentic War Thunder Rank (`1..=9`) for any aircraft id.
+pub fn wt_rank(id: &str) -> u8 {
+    if let Some(u) = crate::ussr_tree_data::find_ussr_extra(id) {
+        return u.wt_rank;
+    }
+    if let Some(u) = crate::usa_tree_data::find_usa_extra(id) {
+        return u.wt_rank;
+    }
+    if let Some(u) = crate::gbr_tree_data::find_gbr_extra(id) {
+        return u.wt_rank;
+    }
+    if let Some(u) = crate::jpn_tree_data::find_jpn_extra(id) {
+        return u.wt_rank;
+    }
+    if let Some(u) = crate::ger_tree_data::find_ger_extra(id) {
+        return u.wt_rank;
+    }
+    find(id).map_or(1, |p| p.rarity.rank_num())
+}
+
+/// Authentic War Thunder `unit_id` (used for loading official WT tech-tree portraits from `ui/atlases.vromfs.bin`).
+pub fn wt_unit_id(id: &str) -> Option<&'static str> {
+    crate::ussr_tree_data::find_ussr_extra(id)
+        .map(|u| u.wt_unit_id)
+        .or_else(|| crate::usa_tree_data::find_usa_extra(id).map(|u| u.wt_unit_id))
+        .or_else(|| crate::gbr_tree_data::find_gbr_extra(id).map(|u| u.wt_unit_id))
+        .or_else(|| crate::jpn_tree_data::find_jpn_extra(id).map(|u| u.wt_unit_id))
+        .or_else(|| crate::ger_tree_data::find_ger_extra(id).map(|u| u.wt_unit_id))
+}
+
+/// Chinese display name for extended War Thunder tech-tree aircraft (when available).
+pub fn name_zh(id: &str) -> Option<&'static str> {
+    crate::ussr_tree_data::find_ussr_extra(id)
+        .map(|u| u.name_zh)
+        .or_else(|| crate::usa_tree_data::find_usa_extra(id).map(|u| u.name_zh))
+        .or_else(|| crate::gbr_tree_data::find_gbr_extra(id).map(|u| u.name_zh))
+        .or_else(|| crate::jpn_tree_data::find_jpn_extra(id).map(|u| u.name_zh))
+        .or_else(|| crate::ger_tree_data::find_ger_extra(id).map(|u| u.name_zh))
+}
+
+/// True if this aircraft is a jet / rocket aircraft.
+pub fn is_jet(id: &str) -> bool {
+    crate::ussr_tree_data::find_ussr_extra(id).is_some_and(|u| u.is_jet)
+        || crate::usa_tree_data::find_usa_extra(id).is_some_and(|u| u.is_jet)
+        || crate::gbr_tree_data::find_gbr_extra(id).is_some_and(|u| u.is_jet)
+        || crate::jpn_tree_data::find_jpn_extra(id).is_some_and(|u| u.is_jet)
+        || crate::ger_tree_data::find_ger_extra(id).is_some_and(|u| u.is_jet)
 }
 
 /// Return all aircraft belonging to a specific rarity / progression tier.
@@ -231,151 +308,185 @@ pub struct TechTreeLine {
 }
 
 pub const TECH_TREE_LINES: &[TechTreeLine] = &[
-    // ==================== USA (12 planes · 3 parallel lines) ====================
+    // ==================== USA (Full 132-plane 5-line War Thunder Tech Tree · Rank I..IX) ====================
     TechTreeLine {
         nation: "USA",
         line_idx: 0,
-        name_zh: "陆航野马线",
-        name_ascii: "USAAF Mustang",
-        planes: &[
-            ("P-36A Hawk", 1),
-            ("P-39N-0 Airacobra", 2),
-            ("P-51C-10 Mustang", 2),
-            ("P-51D-30 Mustang", 3),
-            ("P-51H-5-NA", 3),
-        ],
+        name_zh: crate::usa_tree_data::USA_LINE_0_META.0,
+        name_ascii: crate::usa_tree_data::USA_LINE_0_META.1,
+        planes: crate::usa_tree_data::USA_LINE_0_PLANES,
     },
     TechTreeLine {
         nation: "USA",
         line_idx: 1,
-        name_zh: "战斧 / 雷电线",
-        name_ascii: "Warhawk & Jug",
-        planes: &[
-            ("P-36C Hawk", 1),
-            ("P-40E Warhawk", 2),
-            ("P-47D-28 Thunderbolt", 3),
-        ],
+        name_zh: crate::usa_tree_data::USA_LINE_1_META.0,
+        name_ascii: crate::usa_tree_data::USA_LINE_1_META.1,
+        planes: crate::usa_tree_data::USA_LINE_1_PLANES,
     },
     TechTreeLine {
         nation: "USA",
         line_idx: 2,
-        name_zh: "海航舰载线",
-        name_ascii: "USN Carrier",
-        planes: &[
-            ("F2A-3 Buffalo", 1),
-            ("F4U-4 Corsair", 2),
-            ("F4U-4B Corsair", 3),
-            ("F8F-1B Bearcat", 3),
-        ],
+        name_zh: crate::usa_tree_data::USA_LINE_2_META.0,
+        name_ascii: crate::usa_tree_data::USA_LINE_2_META.1,
+        planes: crate::usa_tree_data::USA_LINE_2_PLANES,
     },
-    // ==================== Germany (10 planes · 2 parallel lines) ====================
+    TechTreeLine {
+        nation: "USA",
+        line_idx: 3,
+        name_zh: crate::usa_tree_data::USA_LINE_3_META.0,
+        name_ascii: crate::usa_tree_data::USA_LINE_3_META.1,
+        planes: crate::usa_tree_data::USA_LINE_3_PLANES,
+    },
+    TechTreeLine {
+        nation: "USA",
+        line_idx: 4,
+        name_zh: crate::usa_tree_data::USA_LINE_4_META.0,
+        name_ascii: crate::usa_tree_data::USA_LINE_4_META.1,
+        planes: crate::usa_tree_data::USA_LINE_4_PLANES,
+    },
+    // ==================== Germany (Full 120-plane 5-line War Thunder Tech Tree · Rank I..IX) ====================
     TechTreeLine {
         nation: "Germany",
         line_idx: 0,
-        name_zh: "梅塞施密特 109 线",
-        name_ascii: "Bf 109 Line",
-        planes: &[
-            ("He 112 B-0", 1),
-            ("Bf 109 E-1", 1),
-            ("Bf 109 E-4", 2),
-            ("Bf 109 F-4", 2),
-            ("Bf 109 G-6", 3),
-            ("Bf 109 K-4", 3),
-        ],
+        name_zh: crate::ger_tree_data::GER_LINE_0_META.0,
+        name_ascii: crate::ger_tree_data::GER_LINE_0_META.1,
+        planes: crate::ger_tree_data::GER_LINE_0_PLANES,
     },
     TechTreeLine {
         nation: "Germany",
         line_idx: 1,
-        name_zh: "亨克尔 / Fw 190 线",
-        name_ascii: "Fw 190 / Ta 152",
-        planes: &[
-            ("He 100 D-1", 1),
-            ("Fw 190 A-5", 2),
-            ("Fw 190 D-9", 3),
-            ("Ta 152 H-1", 3),
-        ],
+        name_zh: crate::ger_tree_data::GER_LINE_1_META.0,
+        name_ascii: crate::ger_tree_data::GER_LINE_1_META.1,
+        planes: crate::ger_tree_data::GER_LINE_1_PLANES,
     },
-    // ==================== Great Britain (10 planes · 2 parallel lines) ====================
+    TechTreeLine {
+        nation: "Germany",
+        line_idx: 2,
+        name_zh: crate::ger_tree_data::GER_LINE_2_META.0,
+        name_ascii: crate::ger_tree_data::GER_LINE_2_META.1,
+        planes: crate::ger_tree_data::GER_LINE_2_PLANES,
+    },
+    TechTreeLine {
+        nation: "Germany",
+        line_idx: 3,
+        name_zh: crate::ger_tree_data::GER_LINE_3_META.0,
+        name_ascii: crate::ger_tree_data::GER_LINE_3_META.1,
+        planes: crate::ger_tree_data::GER_LINE_3_PLANES,
+    },
+    TechTreeLine {
+        nation: "Germany",
+        line_idx: 4,
+        name_zh: crate::ger_tree_data::GER_LINE_4_META.0,
+        name_ascii: crate::ger_tree_data::GER_LINE_4_META.1,
+        planes: crate::ger_tree_data::GER_LINE_4_PLANES,
+    },
+    // ==================== Great Britain (Full 115-plane 5-line War Thunder Tech Tree · Rank I..IX) ====================
     TechTreeLine {
         nation: "Great Britain",
         line_idx: 0,
-        name_zh: "霍克风暴 / 格里芬线",
-        name_ascii: "Hawker & Griffon",
-        planes: &[
-            ("Hurricane Mk I/L", 1),
-            ("Typhoon Mk Ib/L", 2),
-            ("Tempest Mk V", 3),
-            ("Spitfire F Mk 24", 3),
-        ],
+        name_zh: crate::gbr_tree_data::GBR_LINE_0_META.0,
+        name_ascii: crate::gbr_tree_data::GBR_LINE_0_META.1,
+        planes: crate::gbr_tree_data::GBR_LINE_0_PLANES,
     },
     TechTreeLine {
         nation: "Great Britain",
         line_idx: 1,
-        name_zh: "超级马林喷火线",
-        name_ascii: "Spitfire Line",
-        planes: &[
-            ("Gladiator Mk II", 1),
-            ("Spitfire Mk Ia", 1),
-            ("Spitfire Mk Vb", 2),
-            ("Spitfire F Mk IXc", 2),
-            ("Spitfire F Mk XIVe", 3),
-            ("Spitfire LF Mk IX", 3),
-        ],
+        name_zh: crate::gbr_tree_data::GBR_LINE_1_META.0,
+        name_ascii: crate::gbr_tree_data::GBR_LINE_1_META.1,
+        planes: crate::gbr_tree_data::GBR_LINE_1_PLANES,
     },
-    // ==================== USSR (11 planes · 2 parallel lines) ====================
+    TechTreeLine {
+        nation: "Great Britain",
+        line_idx: 2,
+        name_zh: crate::gbr_tree_data::GBR_LINE_2_META.0,
+        name_ascii: crate::gbr_tree_data::GBR_LINE_2_META.1,
+        planes: crate::gbr_tree_data::GBR_LINE_2_PLANES,
+    },
+    TechTreeLine {
+        nation: "Great Britain",
+        line_idx: 3,
+        name_zh: crate::gbr_tree_data::GBR_LINE_3_META.0,
+        name_ascii: crate::gbr_tree_data::GBR_LINE_3_META.1,
+        planes: crate::gbr_tree_data::GBR_LINE_3_PLANES,
+    },
+    TechTreeLine {
+        nation: "Great Britain",
+        line_idx: 4,
+        name_zh: crate::gbr_tree_data::GBR_LINE_4_META.0,
+        name_ascii: crate::gbr_tree_data::GBR_LINE_4_META.1,
+        planes: crate::gbr_tree_data::GBR_LINE_4_PLANES,
+    },
+    // ==================== USSR (Full 131-plane 5-line War Thunder Tech Tree · Rank I..IX) ====================
     TechTreeLine {
         nation: "USSR",
         line_idx: 0,
-        name_zh: "拉沃契金星型线",
-        name_ascii: "Lavochkin Line",
-        planes: &[
-            ("I-153 M-62", 1),
-            ("LaGG-3-35", 1),
-            ("La-5FN", 2),
-            ("La-7", 2),
-            ("I-185 (M-71)", 3),
-            ("La-9", 3),
-        ],
+        name_zh: crate::ussr_tree_data::USSR_LINE_0_META.0,
+        name_ascii: crate::ussr_tree_data::USSR_LINE_0_META.1,
+        planes: crate::ussr_tree_data::USSR_LINE_0_PLANES,
     },
     TechTreeLine {
         nation: "USSR",
         line_idx: 1,
-        name_zh: "雅科夫列夫轻战线",
-        name_ascii: "Yakovlev Line",
-        planes: &[
-            ("I-16 type 10", 1),
-            ("Yak-7B", 2),
-            ("Yak-1B", 2),
-            ("Yak-3", 3),
-            ("Yak-3U", 3),
-        ],
+        name_zh: crate::ussr_tree_data::USSR_LINE_1_META.0,
+        name_ascii: crate::ussr_tree_data::USSR_LINE_1_META.1,
+        planes: crate::ussr_tree_data::USSR_LINE_1_PLANES,
     },
-    // ==================== Japan (10 planes · 2 parallel lines) ====================
+    TechTreeLine {
+        nation: "USSR",
+        line_idx: 2,
+        name_zh: crate::ussr_tree_data::USSR_LINE_2_META.0,
+        name_ascii: crate::ussr_tree_data::USSR_LINE_2_META.1,
+        planes: crate::ussr_tree_data::USSR_LINE_2_PLANES,
+    },
+    TechTreeLine {
+        nation: "USSR",
+        line_idx: 3,
+        name_zh: crate::ussr_tree_data::USSR_LINE_3_META.0,
+        name_ascii: crate::ussr_tree_data::USSR_LINE_3_META.1,
+        planes: crate::ussr_tree_data::USSR_LINE_3_PLANES,
+    },
+    TechTreeLine {
+        nation: "USSR",
+        line_idx: 4,
+        name_zh: crate::ussr_tree_data::USSR_LINE_4_META.0,
+        name_ascii: crate::ussr_tree_data::USSR_LINE_4_META.1,
+        planes: crate::ussr_tree_data::USSR_LINE_4_PLANES,
+    },
+    // ==================== Japan (Full 104-plane 5-line War Thunder Tech Tree · Rank I..IX) ====================
     TechTreeLine {
         nation: "Japan",
         line_idx: 0,
-        name_zh: "日本陆航中岛线",
-        name_ascii: "IJAAF Army Line",
-        planes: &[
-            ("Ki-27 otsu", 1),
-            ("Ki-43-I Hayabusa", 1),
-            ("Ki-44-II hei", 2),
-            ("Ki-84 ko", 3),
-            ("Ki-84 Hei", 3),
-        ],
+        name_zh: crate::jpn_tree_data::JPN_LINE_0_META.0,
+        name_ascii: crate::jpn_tree_data::JPN_LINE_0_META.1,
+        planes: crate::jpn_tree_data::JPN_LINE_0_PLANES,
     },
     TechTreeLine {
         nation: "Japan",
         line_idx: 1,
-        name_zh: "日本海航零战 / 紫电线",
-        name_ascii: "IJNAS Navy Line",
-        planes: &[
-            ("Ki-43-II Hayabusa", 1),
-            ("A6M2 Zero", 2),
-            ("A6M3 Zero", 2),
-            ("J2M2 Raiden", 3),
-            ("N1K2-J Shiden-Kai", 3),
-        ],
+        name_zh: crate::jpn_tree_data::JPN_LINE_1_META.0,
+        name_ascii: crate::jpn_tree_data::JPN_LINE_1_META.1,
+        planes: crate::jpn_tree_data::JPN_LINE_1_PLANES,
+    },
+    TechTreeLine {
+        nation: "Japan",
+        line_idx: 2,
+        name_zh: crate::jpn_tree_data::JPN_LINE_2_META.0,
+        name_ascii: crate::jpn_tree_data::JPN_LINE_2_META.1,
+        planes: crate::jpn_tree_data::JPN_LINE_2_PLANES,
+    },
+    TechTreeLine {
+        nation: "Japan",
+        line_idx: 3,
+        name_zh: crate::jpn_tree_data::JPN_LINE_3_META.0,
+        name_ascii: crate::jpn_tree_data::JPN_LINE_3_META.1,
+        planes: crate::jpn_tree_data::JPN_LINE_3_PLANES,
+    },
+    TechTreeLine {
+        nation: "Japan",
+        line_idx: 4,
+        name_zh: crate::jpn_tree_data::JPN_LINE_4_META.0,
+        name_ascii: crate::jpn_tree_data::JPN_LINE_4_META.1,
+        planes: crate::jpn_tree_data::JPN_LINE_4_PLANES,
     },
 ];
 
@@ -473,14 +584,26 @@ pub fn parallel_line_planes(nation: &str, active_line: usize, max_rank: u8) -> V
     out
 }
 
-/// Roman numeral rank tag (`I级` / `II级` / `III级`).
+/// Roman numeral rank tag (`I 级` .. `IX 级`).
 pub fn rank_label(rank: u8, cjk: bool) -> &'static str {
     match (rank, cjk) {
         (1, true) => "I 级",
         (2, true) => "II 级",
-        (_, true) => "III 级",
+        (3, true) => "III 级",
+        (4, true) => "IV 级",
+        (5, true) => "V 级",
+        (6, true) => "VI 级",
+        (7, true) => "VII 级",
+        (8, true) => "VIII 级",
+        (_, true) => "IX 级",
         (1, false) => "Rank I",
         (2, false) => "Rank II",
-        (_, false) => "Rank III",
+        (3, false) => "Rank III",
+        (4, false) => "Rank IV",
+        (5, false) => "Rank V",
+        (6, false) => "Rank VI",
+        (7, false) => "Rank VII",
+        (8, false) => "Rank VIII",
+        (_, false) => "Rank IX",
     }
 }

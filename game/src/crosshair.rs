@@ -30,123 +30,59 @@ pub struct CrosshairPlugin;
 
 impl Plugin for CrosshairPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_crosshair).add_systems(
+        app.add_systems(PostStartup, spawn_crosshair).add_systems(
             Update,
             (
                 // Strictly after CameraSet so both overlays project with this
                 // frame's final camera & aircraft transforms (zero 1-frame lag).
                 update_crosshair.after(CameraSet),
-                update_aim_cursor.after(CameraSet),
+                update_aim_cursor.after(update_crosshair),
                 manage_cursor,
             ),
         );
     }
 }
 
-fn spawn_crosshair(mut commands: Commands) {
-    let color = Color::srgba(0.95, 1.0, 0.90, 0.90);
-
-    // Gun boresight crosshair (where the aircraft nose is actually pointing).
+fn spawn_crosshair(mut commands: Commands, art: Res<crate::hud::instruments::Instruments>) {
+    // Retain independent projection origins for the gun axis and the mouse aim direction.
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 width: px(28),
                 height: px(28),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 ..default()
             },
-            GlobalZIndex(5),
+            GlobalZIndex(6),
             Crosshair,
         ))
-        .with_children(|reticle| {
-            // Left / right bars with an open centre so it doesn't obscure distant planes.
-            reticle.spawn((
+        .with_children(|p| {
+            p.spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    left: px(0),
-                    top: px(13),
-                    width: px(9),
-                    height: px(2),
+                    width: vh(9.0),
+                    height: vh(9.0),
+                    flex_shrink: 0.,
                     ..default()
                 },
-                BackgroundColor(color),
-            ));
-            reticle.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(19),
-                    top: px(13),
-                    width: px(9),
-                    height: px(2),
-                    ..default()
-                },
-                BackgroundColor(color),
-            ));
-            // Top / bottom bars.
-            reticle.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(13),
-                    top: px(0),
-                    width: px(2),
-                    height: px(9),
-                    ..default()
-                },
-                BackgroundColor(color),
-            ));
-            reticle.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(13),
-                    top: px(19),
-                    width: px(2),
-                    height: px(9),
-                    ..default()
-                },
-                BackgroundColor(color),
-            ));
-            // Centre dot.
-            reticle.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(12),
-                    top: px(12),
-                    width: px(4),
-                    height: px(4),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(1.0, 0.85, 0.3, 0.95)),
+                crate::roguelike_ui::poster::sprite(&art.sight, Color::WHITE),
             ));
         });
-
-    // Mouse-aim reticle: War Thunder style crisp white aiming ring/frame.
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                display: Display::None,
-                width: px(32),
-                height: px(32),
-                border: UiRect::all(px(2)),
-                ..default()
-            },
-            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.88)),
-            GlobalZIndex(6),
-            AimCursor,
-        ))
-        .with_children(|ring| {
-            ring.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(13),
-                    top: px(13),
-                    width: px(2),
-                    height: px(2),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.9)),
-            ));
-        });
+    commands.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            display: Display::None,
+            width: px(32.),
+            height: px(32.),
+            border_radius: BorderRadius::MAX,
+            border: UiRect::all(px(1.6)),
+            ..default()
+        },
+        BorderColor::all(crate::ui_theme::PAPER.with_alpha(0.94)),
+        GlobalZIndex(6),
+        AimCursor,
+    ));
 }
 
 /// The world point the guns are aimed at, [`GUN_RANGE`] metres along the nose.
@@ -160,7 +96,9 @@ fn effective_camera_global(
     transform: Option<&Transform>,
     global: &GlobalTransform,
 ) -> GlobalTransform {
-    transform.map(|t| GlobalTransform::from(*t)).unwrap_or(*global)
+    transform
+        .map(|t| GlobalTransform::from(*t))
+        .unwrap_or(*global)
 }
 
 /// Put the gun crosshair wherever the aircraft's nose is pointing in 3D space.
@@ -219,9 +157,11 @@ const AIM_CURSOR_HALF: f32 = 16.0;
 /// Pure visualisation — never mutates `MouseAim::target`.
 fn update_aim_cursor(
     mouse_aim: Res<MouseAim>,
+    assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
     camera: Query<(&Camera, Option<&Transform>, &GlobalTransform), With<ChaseCamera>>,
-    mut cursor: Query<&mut Node, With<AimCursor>>,
+    mut cursor: Query<&mut Node, (With<AimCursor>, Without<Crosshair>)>,
+    gun: Query<&Node, With<Crosshair>>,
 ) {
     let Ok(mut node) = cursor.single_mut() else {
         return;
@@ -234,7 +174,10 @@ fn update_aim_cursor(
         node.display = Display::None;
         return;
     };
-    if !mouse_aim.engaged || mouse_aim.target == Vec3::ZERO {
+    if assist.as_deref().is_some_and(|a| a.is_autopilot())
+        || !mouse_aim.engaged
+        || mouse_aim.target == Vec3::ZERO
+    {
         node.display = Display::None;
         return;
     }
@@ -260,6 +203,15 @@ fn update_aim_cursor(
         }
     }
 
+    // A single clean sight when the desired direction and the bore coincide.
+    if let Ok(bore) = gun.single()
+        && bore.display != Display::None
+        && let (Val::Px(x), Val::Px(y)) = (bore.left, bore.top)
+        && screen.distance(Vec2::new(x + 14., y + 14.)) < 10.
+    {
+        node.display = Display::None;
+        return;
+    }
     node.left = px(screen.x - AIM_CURSOR_HALF);
     node.top = px(screen.y - AIM_CURSOR_HALF);
     node.display = Display::Flex;
@@ -277,7 +229,10 @@ fn manage_cursor(
     let Ok(mut cursor) = cursors.single_mut() else {
         return;
     };
-    let focused = windows.single().map(|window| window.focused).unwrap_or(false);
+    let focused = windows
+        .single()
+        .map(|window| window.focused)
+        .unwrap_or(false);
     let overlay_open = menu.open
         || spawn_state.as_deref().is_some_and(|s| s.choosing)
         || run.as_deref().is_some_and(|r| r.is_ui_open());
@@ -320,7 +275,10 @@ mod tests {
         app.update();
         {
             let cursor = app.world().get::<CursorOptions>(entity).unwrap();
-            assert!(cursor.visible, "unfocused window must show the system cursor");
+            assert!(
+                cursor.visible,
+                "unfocused window must show the system cursor"
+            );
             assert_eq!(cursor.grab_mode, CursorGrabMode::None);
         }
 

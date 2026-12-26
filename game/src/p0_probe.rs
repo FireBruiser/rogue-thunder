@@ -288,19 +288,22 @@ fn p0_spawn_overlay(mut commands: Commands) {
         OutcomeBanner,
     ));
 
-    // Compact bottom-left controls hint strip (auto-hides after 10s, toggleable with H).
+    // Keep the controls card above the damage view, out of the central field of fire.
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(118.0),
-            left: px(14.0),
-            padding: UiRect::axes(px(10), px(5)),
+            padding: UiRect::axes(vh(1.85), vh(1.3)),
+            border: UiRect::left(px(4.)),
             ..default()
         },
+        crate::hud::instruments::Dock(15., -178., 255., 170.),
+        crate::hud::instruments::PointSize(14.),
+        BorderColor::all(RED),
         BackgroundColor(HUD_PANEL_BG),
+        crate::hud::instruments::ink_shadow(),
         Text::new(""),
         TextFont {
-            font_size: FontSize::Px(13.0),
+            font_size: FontSize::Px(14.0),
             ..default()
         },
         TextColor(TEXT_SECONDARY),
@@ -329,6 +332,7 @@ fn spawn_hangar_showcase(
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
     registry: &AircraftRegistry,
+    ground: Option<&crate::world::Ground>,
     state: &mut P0State,
     mouse_aim: &mut MouseAim,
     free_look: &mut FreeLook,
@@ -341,7 +345,8 @@ fn spawn_hangar_showcase(
     state.outcome = EncounterOutcome::Active;
     state.bot_entity = None;
 
-    let pos = Vec3::new(0.0, 1450.0, 0.0);
+    let ground_floor = ground.as_deref().map_or(0.0, |g| g.safe_combat_floor());
+    let pos = Vec3::new(0.0, (ground_floor + 680.0).max(1450.0), 0.0);
     let rot = Quat::from_rotation_y(0.35) * Quat::from_rotation_z(-0.14);
     let mut player = Aircraft::new(spec.clone());
     player.velocity = (rot * Vec3::NEG_Z) * (spec.cruise_speed * 0.9);
@@ -369,6 +374,7 @@ fn spawn_combat_encounter(
     meshes: &mut ResMut<Assets<Mesh>>,
     materials: &mut ResMut<Assets<StandardMaterial>>,
     registry: &AircraftRegistry,
+    ground: Option<&crate::world::Ground>,
     state: &mut P0State,
     run: &mut RoguelikeRun,
     crew: &mut CrewSkills,
@@ -396,9 +402,14 @@ fn spawn_combat_encounter(
         run.apply_to_crew(crew);
     }
 
+    let ground_floor = ground.map_or(0.0, |g| g.safe_combat_floor());
     let (player_pos, player_rot, p_spd, briefing_env) = if probe_mode {
         (DET_PLAYER_POS, Quat::IDENTITY, START_SPEED_MPS, None)
     } else if run.active {
+        let min_alt = (ground_floor + 360.0).max(420.0);
+        if run.briefing.base_alt_m < min_alt {
+            run.briefing.base_alt_m = min_alt;
+        }
         let enc_enemies = run
             .active_encounter
             .as_ref()
@@ -414,7 +425,7 @@ fn spawn_combat_encounter(
     } else {
         let sep = 1850.0 + state.rand_f32() * 280.0;
         let az = state.rand_f32() * std::f32::consts::TAU;
-        let base_alt = 1320.0 + state.rand_f32() * 320.0;
+        let base_alt = (ground_floor + 850.0).max(1320.0) + state.rand_f32() * 320.0;
         let fwd = Vec3::new(az.sin(), 0.0, -az.cos()).normalize_or_zero();
         let p_pos = -fwd * (sep * 0.5) + Vec3::Y * base_alt;
         let look_pt = fwd * (sep * 0.5) + Vec3::Y * base_alt;
@@ -564,6 +575,7 @@ fn p0_bootstrap_encounter(
     mut crew: ResMut<CrewSkills>,
     font: Res<NameplateFont>,
     registry: Res<AircraftRegistry>,
+    ground: Option<Res<crate::world::Ground>>,
     mut spawn_state: ResMut<SpawnState>,
     mut mouse_aim: ResMut<MouseAim>,
     mut free_look: ResMut<FreeLook>,
@@ -590,6 +602,7 @@ fn p0_bootstrap_encounter(
             &mut meshes,
             &mut materials,
             &registry,
+            ground.as_deref(),
             &mut state,
             &mut mouse_aim,
             &mut free_look,
@@ -601,6 +614,7 @@ fn p0_bootstrap_encounter(
             &mut meshes,
             &mut materials,
             &registry,
+            ground.as_deref(),
             &mut state,
             &mut run,
             &mut crew,
@@ -783,6 +797,7 @@ fn p0_check_outcome(
 struct EncounterSpawner<'w, 's> {
     commands: Commands<'w, 's>,
     registry: Res<'w, AircraftRegistry>,
+    ground: Option<Res<'w, crate::world::Ground>>,
     font: Res<'w, NameplateFont>,
     assist: Option<ResMut<'w, crate::pilot_assist::PilotAssistState>>,
     death_replay: Option<ResMut<'w, crate::death_replay::DeathReplayState>>,
@@ -834,6 +849,7 @@ fn p0_handle_transitions(
             &mut spawner.meshes,
             &mut spawner.materials,
             &spawner.registry,
+            spawner.ground.as_deref(),
             &mut state,
             &mut run,
             &mut crew,
@@ -860,6 +876,7 @@ fn p0_handle_transitions(
             &mut spawner.meshes,
             &mut spawner.materials,
             &spawner.registry,
+            spawner.ground.as_deref(),
             &mut state,
             &mut mouse_aim,
             &mut free_look,
@@ -894,6 +911,7 @@ fn p0_handle_transitions(
         &mut spawner.meshes,
         &mut spawner.materials,
         &spawner.registry,
+        spawner.ground.as_deref(),
         &mut state,
         &mut run,
         &mut crew,
@@ -906,23 +924,19 @@ fn p0_handle_transitions(
 
 #[allow(clippy::type_complexity)]
 fn p0_update_overlay(
+    menu: Res<crate::menu::GameMenu>,
+    spawn: Option<Res<crate::spawn_menu::SpawnState>>,
     font: Res<NameplateFont>,
     bindings: Res<Bindings>,
     state: Res<P0State>,
     run: Res<RoguelikeRun>,
     mut banner: Query<
         (&mut Text, &mut TextFont, &mut TextColor, &mut Node),
-        (
-            With<OutcomeBanner>,
-            Without<HintStrip>,
-        ),
+        (With<OutcomeBanner>, Without<HintStrip>),
     >,
     mut hint: Query<
         (&mut Text, &mut TextFont, &mut Node),
-        (
-            With<HintStrip>,
-            Without<OutcomeBanner>,
-        ),
+        (With<HintStrip>, Without<OutcomeBanner>),
     >,
 ) {
     let cjk = font.supports_cjk;
@@ -934,6 +948,8 @@ fn p0_update_overlay(
             tf.font = font.source.clone();
         }
         let show_hint = in_combat
+            && !menu.open
+            && !spawn.as_ref().is_some_and(|s| s.choosing)
             && state.outcome == EncounterOutcome::Active
             && ((state.hint_timer > 0.0 && !run.active) || state.show_hint_override);
         if show_hint {
@@ -941,13 +957,18 @@ fn p0_update_overlay(
             let fire_k = key_display(bindings.name(FIRE));
             let look_k = key_display(bindings.name(FREE_LOOK));
             let zoom_k = key_display(bindings.name(ZOOM));
+            let tier = if run.active && !run.squadron.is_empty() {
+                run.completion_label(cjk)
+            } else {
+                String::new()
+            };
             **text = if cjk {
                 format!(
-                    "操控: 鼠标瞄准 | W/S俯仰 A/D滚转 Shift加力 | {look_k}自由视角 | {zoom_k}缩放 | {fire_k}开火 | Tab切换AI | M静音 | H提示 | Esc暂停"
+                    "飞行操作    /    {tier}\n\n鼠标 瞄准    {fire_k} 开火\nW S 俯仰     A D 滚转\nShift 加力    Tab 辅助模式\n{look_k} 自由视角    {zoom_k} 缩放\n长按 J 跳伞    M 静音\nF6 画风  F7 天气  F8 抗锯齿\nEsc 暂停     H 收起"
                 )
             } else {
                 format!(
-                    "Mouse: aim | W/S pitch A/D roll Shift WEP | {look_k} free-look | {zoom_k} zoom | {fire_k} fire | Tab AI | M mute | H hints | Esc pause"
+                    "CONTROLS   /   {tier}\n\nMouse Aim    {fire_k} Fire\nW S Pitch    A D Roll\nShift WEP   Tab Assist\n{look_k} Look    {zoom_k} Zoom\nHold J Bail    M Mute\nF6 Style  F7 Weather  F8 AA\nEsc Pause   H Hide"
                 )
             };
         } else {

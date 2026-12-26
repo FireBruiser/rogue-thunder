@@ -1225,7 +1225,21 @@ pub(crate) fn step_aircraft_physics(
     let (base_cl, stall_drag) = aero_lift_and_stall_drag(alpha, spec);
     let cl = base_cl + spec.cl_flap * flap;
     let induced_drag = cl * cl / (PI * spec.oswald * aspect_ratio);
-    let mach_drag = if mach > spec.mach_crit {
+    let mach_drag = if spec.is_jet && spec.stiffening_mach >= 1.15 {
+        // Supersonic swept/delta wing wave drag: smooth transonic rise near M 1.05 + upper Mach wall.
+        let transonic_bump = 0.024 * (-((mach - 1.05) / 0.24).powi(2)).exp();
+        let wall_onset = (spec.stiffening_mach * 0.90).max(1.05);
+        let upper_wall = if mach > wall_onset {
+            (mach - wall_onset).powi(2) * 1.35
+        } else {
+            0.0
+        };
+        if mach > 0.78 {
+            transonic_bump + upper_wall
+        } else {
+            0.0
+        }
+    } else if mach > spec.mach_crit {
         (mach - spec.mach_crit).powi(2) * 6.0
     } else {
         0.0
@@ -1239,20 +1253,32 @@ pub(crate) fn step_aircraft_physics(
         + if destroyed { 0.6 } else { 0.0 };
     let dynamic_pressure = 0.5 * air_density * speed * speed;
 
-    // --- Propulsion (ISA supercharger + WT ram-air + WEP) ---
-    let power_factor = engine_power_factor_at(altitude, speed, aircraft.wep, spec);
+    // --- Propulsion (Piston ISA supercharger + WT ram-air OR Jet turbofan + afterburner) ---
     let wep_factor = if aircraft.wep {
         spec.wep_multiplier
     } else {
         1.0
     };
-    let available_power = spec.max_power
-        * power_factor
-        * wep_factor
-        * engine_health
-        * if destroyed { 0.0 } else { 1.0 };
-    let thrust_power = spec.prop_efficiency * available_power / speed.max(25.0);
-    let thrust = forward * (aircraft.throttle * thrust_power.min(spec.static_thrust));
+    let thrust = if spec.is_jet {
+        let alt_scale = (air_density / 1.225).powf(0.70);
+        let ram_boost = 1.0 + 0.22 * mach.min(1.75);
+        let avail_thrust = spec.static_thrust
+            * alt_scale
+            * ram_boost
+            * wep_factor
+            * engine_health
+            * if destroyed { 0.0 } else { 1.0 };
+        forward * (aircraft.throttle * avail_thrust)
+    } else {
+        let power_factor = engine_power_factor_at(altitude, speed, aircraft.wep, spec);
+        let available_power = spec.max_power
+            * power_factor
+            * wep_factor
+            * engine_health
+            * if destroyed { 0.0 } else { 1.0 };
+        let thrust_power = spec.prop_efficiency * available_power / speed.max(25.0);
+        forward * (aircraft.throttle * thrust_power.min(spec.static_thrust))
+    };
 
     // --- Forces ---
     let flow = velocity.normalize_or_zero();

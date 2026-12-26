@@ -18,6 +18,10 @@ use crate::camera::ChaseCamera;
 use crate::match_client::MatchClient;
 use crate::net::RemotePlayer;
 
+#[path = "contacts.rs"]
+pub(crate) mod contacts;
+use contacts::{AirframeSize, Contact, PlainMarkers, spawn_marker};
+
 /// Spotting ranges, in metres (angles in degrees).
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct Spotting {
@@ -90,10 +94,6 @@ impl MarkerKind {
     }
 }
 
-/// A UI marker for one remote aircraft.
-#[derive(Component)]
-struct Marker;
-
 /// Player id -> marker entity.
 #[derive(Resource, Default)]
 struct Markers(HashMap<u64, Entity>);
@@ -118,23 +118,7 @@ fn sync_markers(
 
     for id in &ids {
         if !markers.0.contains_key(id) {
-            let entity = commands
-                .spawn((
-                    Node {
-                        position_type: PositionType::Absolute,
-                        display: Display::None,
-                        ..default()
-                    },
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    GlobalZIndex(6),
-                    Marker,
-                ))
-                .id();
+            let entity = spawn_marker(&mut commands, 15.);
             markers.0.insert(*id, entity);
         }
     }
@@ -183,9 +167,14 @@ fn update_spotting(
     match_state: Res<MatchClient>,
     local: Query<&Transform, With<PlayerControlled>>,
     camera: Query<(&Camera, &GlobalTransform), With<ChaseCamera>>,
-    mut remote: Query<(&RemotePlayer, &Transform, &mut Visibility), Without<Marker>>,
+    mut remote: Query<(
+        &RemotePlayer,
+        &Transform,
+        &mut Visibility,
+        Option<&AirframeSize>,
+    )>,
     markers: Res<Markers>,
-    mut marker_nodes: Query<(&Marker, &mut Node, &mut Text, &mut TextColor), Without<RemotePlayer>>,
+    mut marker_nodes: PlainMarkers,
 ) {
     let Ok(local_transform) = local.single() else {
         return;
@@ -197,7 +186,10 @@ fn update_spotting(
     let camera_forward = camera_transform.forward();
     let view_cone = spotting.view_cone_cos();
 
-    for (player, transform, mut visibility) in &mut remote {
+    let Some(view) = camera.logical_viewport_size() else {
+        return;
+    };
+    for (player, transform, mut visibility, dimensions) in &mut remote {
         let to_target = transform.translation - local_position;
         let distance = to_target.length();
         let direction = to_target / distance.max(0.001);
@@ -223,25 +215,24 @@ fn update_spotting(
         let Some(marker_entity) = markers.0.get(&player.id) else {
             continue;
         };
-        let Ok((_, mut node, mut text, mut color)) = marker_nodes.get_mut(*marker_entity) else {
-            continue;
-        };
-
-        // Only on-screen, in-front targets get a marker.
-        if !spotted || camera_forward.dot(direction) <= 0.0 {
-            node.display = Display::None;
-            continue;
+        let enemy = kind == MarkerKind::Enemy;
+        if spotted
+            && distance < spotting.render_distance
+            && camera_forward.dot(direction) > 0.
+            && let Some(contact) =
+                Contact::project(camera, camera_transform, transform, dimensions.copied())
+        {
+            marker_nodes.show(
+                *marker_entity,
+                contact,
+                view,
+                enemy,
+                format!("{}  {:.1} km", player.name, distance / 1000.0),
+                kind.color(),
+            );
+        } else {
+            marker_nodes.hide(*marker_entity);
         }
-        let Ok(screen) = camera.world_to_viewport(camera_transform, transform.translation) else {
-            node.display = Display::None;
-            continue;
-        };
-
-        node.left = px(screen.x + 10.0);
-        node.top = px(screen.y + 6.0);
-        node.display = Display::Flex;
-        **text = format!("{}  {:.1} km", player.name, distance / 1000.0);
-        *color = kind.color().into();
     }
 }
 

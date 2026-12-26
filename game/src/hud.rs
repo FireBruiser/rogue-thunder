@@ -1,20 +1,4 @@
-//! Refactored Modern Tactical Aviation HUD:
-//!
-//! * **Top-Left Telemetry Cluster**: Styled gunmetal flight instrumentation
-//!   (`IAS`, `ALT`, `G`, `AoA`, visual Throttle/WEP bar, Gun Heat gauge & Ammo).
-//! * **Top-Center Compass & Objective Banner**: Live heading readout + current
-//!   Roguelike encounter tier & title.
-//! * **Top-Right Tactical Mini-Radar Scope**: Real-time nose-up rotating bandit
-//!   blips color-coded by rank (Regular / Mini-Boss / Big Boss).
-//! * **Bottom-Left Visual Aircraft Damage Silhouette**: Top-down fighter
-//!   paperdoll (`Engine`, `LeftWing`, `Fuselage`, `RightWing`, `Tail`) dynamically
-//!   colored by structural integrity + active WT Mod tier badge.
-//! * **Center Hit-Marker Toast**: Crisp hit / critical / kill & hit-taken callouts.
-//!
-//! Automatically hides cleanly whenever any Roguelike full-screen UI is open.
-
-use bevy::prelude::*;
-
+//! In-flight HUD. Instruments are fixed at the edges, leaving the pursuit view clear.
 use crate::ai::{FighterAi, NameplateFont};
 use crate::aircraft::{Aircraft, PlayerControlled};
 use crate::combat::CombatFeedback;
@@ -23,48 +7,61 @@ use crate::net::{ConnectionStatus, NetClient};
 use crate::p0_probe::AiControlled;
 use crate::pilot::CrewSkills;
 use crate::roguelike::{Objective, RoguelikeRun, RoomTier};
+use crate::roguelike_ui::air_art::Stationery;
 use crate::ui_theme::*;
+use bevy::prelude::*;
+#[path = "instruments.rs"]
+pub(crate) mod instruments;
+use instruments::*;
 
 const MAX_RADAR_BLIPS: usize = 6;
-const RADAR_SIZE: f32 = 136.0;
-const RADAR_RANGE_M: f32 = 3400.0;
+const RADAR_RANGE_M: f32 = 3400.;
 
 #[derive(Component)]
 struct HudRoot;
-
 #[derive(Component)]
-struct TelemetryHeader;
+enum Flight {
+    Plane,
+    Tier,
+    Airspeed,
+    Altitude,
+    Load,
+    Angle,
+    Throttle,
+    Ammo,
+    Heat,
+    Flags,
+    Link,
+}
 #[derive(Component)]
-struct TelemetryMetrics;
+struct Profile;
 #[derive(Component)]
-struct ThrottleBarFill;
+struct HitRibbon;
 #[derive(Component)]
-struct ThrottleLabel;
+struct HitMessage;
 #[derive(Component)]
-struct GunHeatBarFill;
+enum Gauge {
+    Throttle,
+    Ammo,
+}
 #[derive(Component)]
-struct AmmoLabel;
-#[derive(Component)]
-struct StatusFlagsLabel;
-
-#[derive(Component)]
-struct CompassText;
-#[derive(Component)]
-struct ObjectiveText;
-
-#[derive(Component)]
-struct HitCalloutText;
-
+enum Navigation {
+    Objective,
+    Contact,
+    Range,
+    Speed,
+    Intent,
+}
 #[derive(Component)]
 struct RadarBlip(usize);
 #[derive(Component)]
-struct RadarTargetInfo;
-
+struct DamageMask(AircraftPart);
 #[derive(Component)]
-struct DamagePartBox(AircraftPart);
-#[derive(Component)]
-struct DamageSummaryText;
-
+enum Condition {
+    Hull,
+    Part(AircraftPart),
+    Alarm,
+}
 #[derive(Component)]
 struct MatchText;
 #[derive(Component)]
@@ -73,531 +70,230 @@ struct KillFeedText;
 struct ControlsText;
 
 pub struct HudPlugin;
-
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, spawn_hud).add_systems(
-            Update,
-            (
-                update_hud_visibility,
-                update_match_overlay,
-                update_telemetry_hud,
-                update_radar_and_compass,
-                update_damage_paperdoll,
-                update_controls,
-            ),
-        );
+        app.add_systems(Startup, instruments::load)
+            .add_systems(PostStartup, spawn_hud)
+            .add_systems(
+                Update,
+                (
+                    update_hud_visibility,
+                    update_match_overlay,
+                    update_telemetry_hud,
+                    update_hit,
+                    update_radar_and_objective,
+                    update_damage_paperdoll,
+                    update_controls,
+                ),
+            )
+            .add_systems(
+                PostUpdate,
+                instruments::resize.before(bevy::ui::UiSystems::Layout),
+            );
     }
 }
 
-fn spawn_hud(mut commands: Commands, run: Option<Res<RoguelikeRun>>) {
+fn spawn_hud(
+    mut commands: Commands,
+    run: Option<Res<RoguelikeRun>>,
+    art: Res<Instruments>,
+    paper: Res<Stationery>,
+    font: Res<NameplateFont>,
+) {
+    let bold = paper.bold.as_ref().unwrap_or(&font.source);
+    let digits = paper.model.as_ref().unwrap_or(bold);
+    let cjk = font.supports_cjk;
     commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            GlobalZIndex(5),
-            HudRoot,
-        ))
+        .spawn((at(0., 0., 100., 100.), GlobalZIndex(5), HudRoot))
         .with_children(|root| {
-            // === 1. TOP-LEFT AVIATION TELEMETRY CARD ===
             root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(14.0),
-                    left: px(14.0),
-                    width: px(292.0),
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    padding: UiRect::all(px(12)),
-                    border: UiRect::left(px(3)),
-                    ..default()
-                },
-                BackgroundColor(HUD_PANEL_BG),
-                BorderColor::all(ACCENT_GOLD),
+                at(0., 0., 0., 0.),
+                Dock(7., 14., 305., 216.),
+                panel(&art.flight),
             ))
-            .with_children(|card| {
-                card.spawn((
-                    Text::new("FLIGHT TELEMETRY"),
-                    TextFont {
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextColor(ACCENT_GOLD),
-                    TelemetryHeader,
+            .with_children(|p| {
+                p.spawn((
+                    at(2.6, 0.4, 93., 18.9),
+                    sprite(&paper.brush, RED.with_alpha(0.84)),
                 ));
-                card.spawn((
-                    Text::new("IAS --- km/h   ALT ---- m"),
-                    TextFont {
-                        font_size: FontSize::Px(17.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_PRIMARY),
-                    TelemetryMetrics,
+                p.spawn((
+                    at(10.7, 5.2, 19., 9.),
+                    sprite(&paper.silhouettes[0], PAPER),
+                    Profile,
                 ));
-
-                // Throttle / WEP visual bar
-                card.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(2),
-                    width: percent(100),
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new("THR 90%"),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_SECONDARY),
-                        ThrottleLabel,
-                    ));
-                    row.spawn((
-                        Node {
-                            width: percent(100),
-                            height: px(6),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.03, 0.05, 0.08, 0.92)),
-                    ))
-                    .with_children(|track| {
-                        track.spawn((
-                            Node {
-                                width: percent(90.0),
-                                height: percent(100),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_CYAN),
-                            ThrottleBarFill,
-                        ));
-                    });
-                });
-
-                // Gun ammo & barrel heat bar
-                card.spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(2),
-                    width: percent(100),
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new("AMMO ----"),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_PRIMARY),
-                        AmmoLabel,
-                    ));
-                    row.spawn((
-                        Node {
-                            width: percent(100),
-                            height: px(5),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.03, 0.05, 0.08, 0.92)),
-                    ))
-                    .with_children(|track| {
-                        track.spawn((
-                            Node {
-                                width: percent(0.0),
-                                height: percent(100),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_ORANGE),
-                            GunHeatBarFill,
-                        ));
-                    });
-                });
-
-                card.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(12.5),
-                        ..default()
-                    },
-                    TextColor(TEXT_SECONDARY),
-                    StatusFlagsLabel,
-                ));
+                field(p, at(30., 0.7, 48., 17.), digits, 18.5, Flight::Plane);
+                field(p, at(78.5, 0.7, 9., 17.), digits, 14., Flight::Tier);
+                field(p, at(8., 19., 28., 22.), digits, 38., Flight::Airspeed);
+                caption(p, at(35., 25., 11., 14.), digits, 13., "km/h");
+                p.spawn((at(47.8, 21.5, 2.9, 17.5), sprite(&art.slash, PAPER)));
+                field(p, at(51., 19., 33., 22.), digits, 37., Flight::Altitude);
+                caption(p, at(83., 25., 6., 14.), digits, 14., "m");
+                for (x, w) in [(8., 12.), (44., 10.), (77., 12.)] {
+                    block(p, at(x, 48.3, w, 0.75), PAPER);
+                }
+                field(p, at(20., 41.5, 24., 13.5), digits, 20., Flight::Load);
+                field(p, at(54., 41.5, 23., 13.5), digits, 20., Flight::Angle);
+                for (x, y) in [(7.4, 55.), (6.6, 68.9), (5.6, 82.5)] {
+                    block(p, at(x, y, 81.6, 0.6), PAPER.with_alpha(0.86));
+                }
+                field(p, at(6.5, 55.6, 33., 13.), bold, 14., Flight::Throttle);
+                bar(p, at(40.5, 58.4, 46.2, 7.), &art, Gauge::Throttle);
+                p.spawn((at(7.6, 72.3, 5.3, 5.95), sprite(&art.ammo, PAPER)));
+                field(p, at(13., 69.4, 26.5, 12.9), bold, 13., Flight::Ammo);
+                bar(p, at(39.5, 72.1, 46.2, 7.), &art, Gauge::Ammo);
+                field(p, at(4., 83.5, 63., 14.6), bold, 12.4, Flight::Flags);
+                field(p, at(66., 83.5, 19., 14.6), bold, 11.8, Flight::Heat);
             });
-
-            // === 2. TOP-CENTER COMPASS & ENCOUNTER OBJECTIVE STRIP ===
+            field_dock(root, Dock(9., 232., 300., 23.), bold, 13., Flight::Link);
             root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(12.0),
-                    width: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: px(4),
-                    ..default()
-                },
+                at(0., 0., 0., 0.),
+                Dock::hit(cjk),
+                sprite(&paper.brush, RED),
+                HitRibbon,
             ))
-            .with_children(|center| {
-                center
-                    .spawn((
+            .with_children(|p| field(p, at(6., 0., 88., 100.), bold, 16., HitMessage));
+            root.spawn((at(0., 0., 0., 0.), OBJECTIVE_DOCK, panel(&art.tape)))
+                .with_children(|p| {
+                    field(p, at(4., 0., 92., 100.), bold, 16.5, Navigation::Objective);
+                });
+            root.spawn((
+                at(0., 0., 0., 0.),
+                Dock(-17., 12., 159., 159.),
+                panel(&art.scope),
+            ))
+            .with_children(|p| {
+                for i in (0..MAX_RADAR_BLIPS).rev() {
+                    p.spawn((
                         Node {
-                            padding: UiRect::axes(px(16), px(4)),
-                            border: UiRect::bottom(px(2)),
-                            ..default()
+                            border_radius: BorderRadius::MAX,
+                            border: UiRect::all(px(1.)),
+                            display: Display::None,
+                            ..at(0., 0., 5.8, 5.8)
                         },
-                        BackgroundColor(HUD_PANEL_BG),
-                        BorderColor::all(BORDER_SUBTLE),
-                    ))
-                    .with_children(|cmp| {
-                        cmp.spawn((
-                            Text::new("HDG 000 N"),
-                            TextFont {
-                                font_size: FontSize::Px(15.0),
-                                ..default()
-                            },
-                            TextColor(ACCENT_CYAN),
-                            CompassText,
-                        ));
-                    });
-
-                center.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(15.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Center),
-                    TextColor(ACCENT_GOLD),
-                    Node { padding: UiRect::axes(px(10), px(4)), ..default() },
-                    BackgroundColor(HUD_PANEL_BG),
-                    ObjectiveText,
-                ));
+                        BorderColor::all(PAPER),
+                        BackgroundColor(RED),
+                        RadarBlip(i),
+                    ));
+                }
             });
-
-            // === 3. TOP-RIGHT TACTICAL MINI-RADAR SCOPE ===
             root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(14.0),
-                    right: px(14.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexEnd,
-                    row_gap: px(6),
-                    ..default()
-                },
+                at(0., 0., 0., 0.),
+                Dock(-12., 178., 278., 72.),
+                panel(&art.target),
             ))
-            .with_children(|tr| {
-                tr.spawn((
-                    Node {
-                        width: px(RADAR_SIZE),
-                        height: px(RADAR_SIZE),
-                        border: UiRect::all(px(1.5)),
-                        position_type: PositionType::Relative,
-                        ..default()
-                    },
-                    BackgroundColor(Color::srgba(0.03, 0.08, 0.07, 0.78)),
-                    BorderColor::all(Color::srgba(0.32, 0.78, 0.56, 0.72)),
-                ))
-                .with_children(|scope| {
-                    // Crosshairs inside radar scope
-                    scope.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(RADAR_SIZE * 0.5 - 0.5),
-                            top: px(4.0),
-                            width: px(1.0),
-                            height: px(RADAR_SIZE - 8.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.28, 0.68, 0.48, 0.30)),
-                    ));
-                    scope.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(4.0),
-                            top: px(RADAR_SIZE * 0.5 - 0.5),
-                            width: px(RADAR_SIZE - 8.0),
-                            height: px(1.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.28, 0.68, 0.48, 0.30)),
-                    ));
-                    // Inner range box (1.7 km)
-                    let inner = RADAR_SIZE * 0.5;
-                    scope.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px((RADAR_SIZE - inner) * 0.5),
-                            top: px((RADAR_SIZE - inner) * 0.5),
-                            width: px(inner),
-                            height: px(inner),
-                            border: UiRect::all(px(1)),
-                            ..default()
-                        },
-                        BorderColor::all(Color::srgba(0.28, 0.68, 0.48, 0.28)),
-                    ));
-                    // Player center marker
-                    scope.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: px(RADAR_SIZE * 0.5 - 4.0),
-                            top: px(RADAR_SIZE * 0.5 - 4.0),
-                            width: px(8.0),
-                            height: px(8.0),
-                            ..default()
-                        },
-                        BackgroundColor(ACCENT_GREEN),
-                    ));
-                    // Dynamic Enemy Blips
-                    for i in 0..MAX_RADAR_BLIPS {
-                        scope.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(0.0),
-                                top: px(0.0),
-                                width: px(8.0),
-                                height: px(8.0),
-                                display: Display::None,
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_RED),
-                            RadarBlip(i),
+            .with_children(|p| {
+                field(p, at(9., 5., 48., 47.), bold, 16., Navigation::Contact);
+                p.spawn((at(57., 10., 2.5, 39.), sprite(&art.slash, PAPER)));
+                field(p, at(59., 6., 31., 23.), digits, 13.5, Navigation::Range);
+                field(p, at(58., 29., 31., 23.), digits, 13.5, Navigation::Speed);
+                block(p, at(8.5, 56., 79., 1.6), BORDER_SUBTLE);
+                field(p, at(6.5, 57., 79., 36.), bold, 12.5, Navigation::Intent);
+            });
+            root.spawn((
+                at(0., 0., 0., 0.),
+                Dock(13., -20., 258., 122.),
+                panel(&art.damage),
+            ))
+            .with_children(|p| {
+                p.spawn(at(7., 10., 38., 74.)).with_children(|shape| {
+                    for part in AircraftPart::ALL {
+                        shape.spawn((
+                            at(0., 0., 100., 100.),
+                            sprite(&art.parts[part.index()], ACCENT_GREEN),
+                            DamageMask(part),
                         ));
                     }
+                    shape.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
                 });
-
-                tr.spawn((
-                    Node {
-                        width: px(215.0),
-                        padding: UiRect::axes(px(10), px(6)),
-                        border: UiRect::right(px(2)),
-                        ..default()
-                    },
+                block(p, at(48., 10., 0.5, 80.), PAPER);
+                for (i, (part, name)) in [
+                    (None, if cjk { "机体" } else { "Hull" }),
+                    (Some(AircraftPart::Engine), if cjk { "引擎" } else { "Eng" }),
+                    (
+                        Some(AircraftPart::LeftWing),
+                        if cjk { "左翼" } else { "LW" },
+                    ),
+                    (
+                        Some(AircraftPart::RightWing),
+                        if cjk { "右翼" } else { "RW" },
+                    ),
+                    (Some(AircraftPart::Tail), if cjk { "尾翼" } else { "Tail" }),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let y = 6. + 17.3 * i as f32;
+                    caption(p, at(51., y, 16., 17.), bold, 14., name);
+                    field(
+                        p,
+                        at(66., y, 24., 17.),
+                        digits,
+                        15.,
+                        part.map_or(Condition::Hull, Condition::Part),
+                    );
+                }
+                field(
+                    p,
+                    at(3.8, 83., 42., 14.),
+                    bold,
+                    11.5,
+                    Condition::Part(AircraftPart::Pilot),
+                );
+            });
+            field_dock(
+                root,
+                Dock(9., -144., 270., 30.),
+                bold,
+                14.,
+                Condition::Alarm,
+            );
+            field_dock(root, Dock(-11., 250., 295., 74.), bold, 14., KillFeedText);
+            field_dock(root, Dock(0., 51., 470., 26.), bold, 17., MatchText);
+            if !run.as_deref().is_some_and(|r| r.active) {
+                root.spawn((
+                    at(0., 0., 0., 0.),
+                    Dock(-5., -17., 179., 66.),
                     BackgroundColor(HUD_PANEL_BG),
-                    BorderColor::all(ACCENT_RED),
                 ))
-                .with_children(|info| {
-                    info.spawn((
-                        Text::new(""),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(TEXT_PRIMARY),
-                        RadarTargetInfo,
-                    ));
+                .with_children(|p| {
+                    field(p, at(0., 0., 100., 100.), &font.source, 12., ControlsText);
                 });
-
-                tr.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(14.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Right),
-                    TextColor(ACCENT_GOLD),
-                    KillFeedText,
-                ));
-            });
-
-            // === 4. BOTTOM-LEFT VISUAL AIRCRAFT DAMAGE SILHOUETTE ===
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(46.0),
-                    left: px(14.0),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(12),
-                    padding: UiRect::all(px(10)),
-                    border: UiRect::left(px(3)),
-                    ..default()
-                },
-                BackgroundColor(HUD_PANEL_BG),
-                BorderColor::all(BORDER_SUBTLE),
-            ))
-            .with_children(|panel| {
-                // Top-down WWII Fighter Paperdoll (76 x 78 px)
-                panel
-                    .spawn(Node {
-                        width: px(76.0),
-                        height: px(78.0),
-                        position_type: PositionType::Relative,
-                        ..default()
-                    })
-                    .with_children(|doll| {
-                        // Engine / Nose
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(31.0),
-                                top: px(3.0),
-                                width: px(14.0),
-                                height: px(18.0),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_GREEN),
-                            DamagePartBox(AircraftPart::Engine),
-                        ));
-                        // Fuselage
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(32.0),
-                                top: px(23.0),
-                                width: px(12.0),
-                                height: px(36.0),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_GREEN),
-                            DamagePartBox(AircraftPart::Fuselage),
-                        ));
-                        // Left Wing
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(2.0),
-                                top: px(25.0),
-                                width: px(28.0),
-                                height: px(15.0),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_GREEN),
-                            DamagePartBox(AircraftPart::LeftWing),
-                        ));
-                        // Right Wing
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(46.0),
-                                top: px(25.0),
-                                width: px(28.0),
-                                height: px(15.0),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_GREEN),
-                            DamagePartBox(AircraftPart::RightWing),
-                        ));
-                        // Tailplane
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(21.0),
-                                top: px(62.0),
-                                width: px(34.0),
-                                height: px(11.0),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_GREEN),
-                            DamagePartBox(AircraftPart::Tail),
-                        ));
-                        // Cockpit Pilot Vitality dot right inside forward fuselage!
-                        doll.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                left: px(34.0),
-                                top: px(28.0),
-                                width: px(8.0),
-                                height: px(8.0),
-                                border: UiRect::all(px(1)),
-                                ..default()
-                            },
-                            BackgroundColor(ACCENT_CYAN),
-                            BorderColor::all(Color::WHITE),
-                            DamagePartBox(AircraftPart::Pilot),
-                        ));
-                    });
-
-                panel.spawn((
-                    Text::new("结构完整 100%"),
-                    TextFont {
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextColor(TEXT_PRIMARY),
-                    DamageSummaryText,
-                ));
-            });
-
-            // === 5. CENTER HIT-MARKER & CRITICAL HIT CALLOUT ===
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: percent(56.0),
-                    width: percent(100),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-            ))
-            .with_children(|c| {
-                c.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(18.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Center),
-                    TextColor(ACCENT_GOLD),
-                    HitCalloutText,
-                ));
-            });
-
-            // === 6. BOTTOM-CENTER TEAM SCOREBOARD (Multiplayer compatibility) ===
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(16.0),
-                    width: percent(100),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(20.0),
-                    ..default()
-                },
-                TextLayout::justify(Justify::Center),
-                TextColor(TEXT_PRIMARY),
-                MatchText,
-            ));
-
-            // Surface input telemetry is only useful for the flight sandbox.
-            if run.as_deref().is_some_and(|r| r.active) { return; }
-            root.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(14.0),
-                    right: px(14.0),
-                    padding: UiRect::axes(px(10), px(6)),
-                    ..default()
-                },
-                BackgroundColor(HUD_PANEL_BG),
-            ))
-            .with_children(|ctrl| {
-                ctrl.spawn((
-                    Text::new(""),
-                    TextFont {
-                        font_size: FontSize::Px(13.0),
-                        ..default()
-                    },
-                    TextLayout::justify(Justify::Right),
-                    TextColor(TEXT_SECONDARY),
-                    ControlsText,
-                ));
-            });
+            }
         });
 }
-
+fn field_dock(
+    p: &mut ChildSpawnerCommands,
+    dock: Dock,
+    face: &FontSource,
+    size: f32,
+    id: impl Component,
+) {
+    p.spawn((at(0., 0., 0., 0.), dock)).with_children(|b| {
+        b.spawn((
+            Text::new(""),
+            TextFont {
+                font: face.clone(),
+                ..default()
+            },
+            PointSize(size),
+            TextLayout::justify(Justify::Center),
+            TextColor(PAPER),
+            TextShadow::default(),
+            id,
+        ));
+    });
+}
 fn update_hud_visibility(
     run: Option<Res<RoguelikeRun>>,
     spawn_state: Option<Res<crate::spawn_menu::SpawnState>>,
+    menu: Res<crate::menu::GameMenu>,
     mut root: Query<&mut Node, With<HudRoot>>,
 ) {
     let Ok(mut node) = root.single_mut() else {
         return;
     };
-    let hidden = run.as_deref().is_some_and(|r| r.is_ui_open())
+    let hidden = menu.open
+        || run.as_deref().is_some_and(|r| r.is_ui_open())
         || spawn_state.as_deref().is_some_and(|s| s.choosing);
     node.display = if hidden { Display::None } else { Display::Flex };
 }
@@ -624,7 +320,12 @@ fn update_match_overlay(
                 .scores
                 .iter()
                 .enumerate()
-                .map(|(i, s)| format!("{} {s}", crate::match_client::MatchClient::team_name(i as u8)))
+                .map(|(i, s)| {
+                    format!(
+                        "{} {s}",
+                        crate::match_client::MatchClient::team_name(i as u8)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" - ");
             let down = if match_state.respawn_in() > 0.0 {
@@ -648,410 +349,347 @@ fn update_match_overlay(
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 fn update_telemetry_hud(
-    font: Option<Res<NameplateFont>>,
+    font: Res<NameplateFont>,
     client: Res<NetClient>,
     crew: Res<CrewSkills>,
-    feedback: Res<CombatFeedback>,
     run: Option<Res<RoguelikeRun>>,
     aircraft: Query<(&Aircraft, &Transform), With<PlayerControlled>>,
-    mut header: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<TelemetryHeader>,
-            Without<TelemetryMetrics>,
-            Without<ThrottleLabel>,
-            Without<AmmoLabel>,
-            Without<StatusFlagsLabel>,
-            Without<HitCalloutText>,
-        ),
-    >,
-    mut metrics: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<TelemetryMetrics>,
-            Without<TelemetryHeader>,
-            Without<ThrottleLabel>,
-            Without<AmmoLabel>,
-            Without<StatusFlagsLabel>,
-            Without<HitCalloutText>,
-        ),
-    >,
-    mut thr_lbl: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (
-            With<ThrottleLabel>,
-            Without<TelemetryHeader>,
-            Without<TelemetryMetrics>,
-            Without<AmmoLabel>,
-            Without<StatusFlagsLabel>,
-            Without<HitCalloutText>,
-        ),
-    >,
-    mut thr_bar: Query<
-        (&mut Node, &mut BackgroundColor),
-        (With<ThrottleBarFill>, Without<GunHeatBarFill>),
-    >,
-    mut ammo_lbl: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (
-            With<AmmoLabel>,
-            Without<TelemetryHeader>,
-            Without<TelemetryMetrics>,
-            Without<ThrottleLabel>,
-            Without<StatusFlagsLabel>,
-            Without<HitCalloutText>,
-        ),
-    >,
-    mut heat_bar: Query<
-        (&mut Node, &mut BackgroundColor),
-        (With<GunHeatBarFill>, Without<ThrottleBarFill>),
-    >,
-    mut flags_lbl: Query<
-        (&mut Text, &mut TextFont),
-        (
-            With<StatusFlagsLabel>,
-            Without<TelemetryHeader>,
-            Without<TelemetryMetrics>,
-            Without<ThrottleLabel>,
-            Without<AmmoLabel>,
-            Without<HitCalloutText>,
-        ),
-    >,
-    mut hit_txt: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (
-            With<HitCalloutText>,
-            Without<TelemetryHeader>,
-            Without<TelemetryMetrics>,
-            Without<ThrottleLabel>,
-            Without<AmmoLabel>,
-            Without<StatusFlagsLabel>,
-        ),
-    >,
+    camera: Query<&Camera, With<crate::camera::ChaseCamera>>,
+    art: Res<Stationery>,
+    mut icon: Query<&mut ImageNode, (With<Profile>, Without<Gauge>)>,
+    mut readings: Query<(
+        &Flight,
+        &mut Text,
+        &mut TextColor,
+        &mut TextFont,
+        &PointSize,
+    )>,
+    mut meters: Query<(&Gauge, &mut Node, &mut ImageNode)>,
 ) {
+    if run.as_deref().is_some_and(|r| r.is_ui_open()) {
+        return;
+    }
     let Ok((ac, tf)) = aircraft.single() else {
         return;
     };
-    let cjk = font.as_ref().is_some_and(|f| f.supports_cjk);
-    let set_font = |tf_node: &mut TextFont| {
-        if let Some(ref f) = font {
-            if tf_node.font != f.source {
-                tf_node.font = f.source.clone();
-            }
-        }
-    };
-
-    // Header: Plane + WT Mod completion badge (+ multiplayer status when connected)
-    if let Ok((mut t, mut tf_node)) = header.single_mut() {
-        set_font(&mut tf_node);
-        let mod_badge = run
-            .as_deref()
-            .filter(|r| r.active)
-            .map(|r| format!("  [{}]", r.completion_label(cjk)))
-            .unwrap_or_default();
-        let net_tag = {
-            let st = client.status.lock().unwrap();
-            if matches!(*st, ConnectionStatus::Singleplayer) {
-                String::new()
-            } else {
-                format!("  ({})", st.label())
-            }
-        };
-        **t = format!("{}{mod_badge}{net_tag}", ac.spec.name);
-    }
-
-    // Core IAS / ALT / G / AoA
-    if let Ok((mut t, mut tf_node)) = metrics.single_mut() {
-        set_font(&mut tf_node);
-        let ias = ac.ias * 3.6;
-        let alt = tf.translation.y;
-        **t = if cjk {
-            format!(
-                "表速 {:4.0} km/h   高度 {:5.0} m\n过载 {:+4.1} G   迎角 {:+4.1}度",
-                ias,
-                alt,
-                ac.g_load,
-                ac.alpha.to_degrees()
-            )
-        } else {
-            format!(
-                "IAS {:4.0} km/h   ALT {:5.0} m\nG {:+4.1}   AoA {:+4.1} deg",
-                ias,
-                alt,
-                ac.g_load,
-                ac.alpha.to_degrees()
-            )
-        };
-    }
-
-    // Throttle / WEP bar
-    if let Ok((mut t, mut tf_node, mut col)) = thr_lbl.single_mut() {
-        set_font(&mut tf_node);
-        if ac.wep {
-            **t = if cjk {
-                format!("油门 WEP 加力!  引擎热度 {:.0}%", ac.wep_heat * 100.0)
-            } else {
-                format!("THR WEP!  Heat {:.0}%", ac.wep_heat * 100.0)
-            };
-            *col = TextColor(if ac.wep_heat > 0.72 { ACCENT_RED } else { ACCENT_ORANGE });
-        } else {
-            **t = if cjk {
-                format!("油门 {:3.0}%", ac.throttle * 100.0)
-            } else {
-                format!("THR {:3.0}%", ac.throttle * 100.0)
-            };
-            *col = TextColor(TEXT_SECONDARY);
-        }
-    }
-    if let Ok((mut node, mut bg)) = thr_bar.single_mut() {
-        let pct = if ac.wep {
-            100.0
-        } else {
-            (ac.throttle * 100.0).clamp(0.0, 100.0)
-        };
-        node.width = percent(pct);
-        *bg = BackgroundColor(if ac.wep {
-            if ac.wep_heat > 0.72 { ACCENT_RED } else { ACCENT_ORANGE }
-        } else {
-            ACCENT_CYAN
-        });
-    }
-
-    // Ammo & Gun Barrel Heat bar
+    let cjk = font.supports_cjk;
     let ammo: u32 = ac.ammo.iter().sum();
-    if let Ok((mut t, mut tf_node, mut col)) = ammo_lbl.single_mut() {
-        set_font(&mut tf_node);
-        if ac.gun_overheated {
-            **t = if cjk {
-                format!("余弹 {ammo}   【枪管过热卡壳!】")
-            } else {
-                format!("AMMO {ammo}   [GUN JAMMED!]")
-            };
-            *col = TextColor(ACCENT_RED);
-        } else {
-            **t = if cjk {
-                format!("余弹 {ammo}   枪管热度 {:.0}%", ac.gun_heat * 100.0)
-            } else {
-                format!("AMMO {ammo}   Heat {:.0}%", ac.gun_heat * 100.0)
-            };
-            *col = TextColor(if ac.gun_heat > 0.65 { ACCENT_ORANGE } else { TEXT_PRIMARY });
+    let capacity: u32 = ac.spec.guns.iter().map(|g| g.ammo).sum();
+    let ammo_ratio = ammo as f32 / capacity.max(1) as f32;
+    let power_col = if !ac.wep {
+        PAPER
+    } else if ac.wep_heat > 0.72 {
+        ACCENT_RED
+    } else {
+        ACCENT_ORANGE
+    };
+    let heat_col = if ac.gun_overheated || ac.gun_heat > 0.75 {
+        ACCENT_RED
+    } else if ac.gun_heat > 0.45 {
+        ACCENT_ORANGE
+    } else {
+        PAPER
+    };
+    let ammo_col = if ammo == 0 {
+        ACCENT_RED
+    } else if ammo_ratio < 0.2 {
+        ACCENT_ORANGE
+    } else {
+        PAPER
+    };
+    if let Ok(mut profile) = icon.single_mut() {
+        let nation = crate::roguelike::plane_nation(&ac.spec.name);
+        let index = crate::roguelike::STARTER_PLANES
+            .iter()
+            .position(|&name| crate::roguelike::plane_nation(name) == nation)
+            .unwrap_or(0);
+        if profile.image != art.silhouettes[index] {
+            profile.image = art.silhouettes[index].clone();
         }
     }
-    if let Ok((mut node, mut bg)) = heat_bar.single_mut() {
-        node.width = percent((ac.gun_heat * 100.0).clamp(0.0, 100.0));
-        *bg = BackgroundColor(if ac.gun_overheated || ac.gun_heat > 0.75 {
-            ACCENT_RED
-        } else if ac.gun_heat > 0.45 {
-            ACCENT_ORANGE
-        } else {
-            ACCENT_GOLD
-        });
+    for (id, mut node, mut image) in &mut meters {
+        let (v, c) = match id {
+            Gauge::Throttle => (if ac.wep { 1. } else { ac.throttle }, power_col),
+            Gauge::Ammo => (ammo_ratio, ammo_col),
+        };
+        fill(&mut node, &mut image, v, c);
     }
-
-    // Flaps / Gear / Pilot G-tolerance line
-    if let Ok((mut t, mut tf_node)) = flags_lbl.single_mut() {
-        set_font(&mut tf_node);
-        let pilot = if ac.blackout > 0.05 {
-            if cjk {
-                format!("黑视 {:.0}%", ac.blackout * 100.0)
-            } else {
-                format!("GLOC {:.0}%", ac.blackout * 100.0)
-            }
-        } else if ac.redout > 0.05 {
-            if cjk {
-                format!("红视 {:.0}%", ac.redout * 100.0)
-            } else {
-                format!("REDOUT {:.0}%", ac.redout * 100.0)
-            }
-        } else if cjk {
-            format!("抗荷 {:.1}G", crew.g_tolerance)
-        } else {
-            format!("G-Tol {:.1}G", crew.g_tolerance)
-        };
-        let gear = if ac.gear_position > 0.5 {
-            if cjk { "起落架:放" } else { "Gear:DN" }
-        } else if cjk {
-            "起落架:收"
-        } else {
-            "Gear:UP"
-        };
-        **t = if cjk {
-            use crate::aircraft::FlapSetting;
-            let flap = match ac.flaps {
-                FlapSetting::Up => "收", FlapSetting::Combat => "战斗",
-                FlapSetting::Takeoff => "起飞", FlapSetting::Landing => "着陆",
-            };
-            format!("襟翼 {flap}  |  {gear}  |  {pilot}")
-        } else {
-            format!("Flaps {} | {gear} | {pilot}", ac.flaps.label())
-        };
-    }
-
-    // Center Hit-Marker, Pilot Snipe & Parachute Bailout Callout
-    if let Ok((mut t, mut tf_node, mut col)) = hit_txt.single_mut() {
-        set_font(&mut tf_node);
-        let part_str = feedback
-            .last_hit_part
-            .map(|p| if cjk { part_label_zh(p) } else { p.label() })
-            .unwrap_or("");
-        if feedback.bailout_toast_timer > 0.0 {
-            let reason_str = if cjk {
-                feedback.bailout_reason.label_zh()
-            } else {
-                feedback.bailout_reason.label_ascii()
-            };
-            **t = if cjk {
-                format!("★ 敌机 {reason_str}！确认击落！ ★")
-            } else {
-                format!("* ENEMY {reason_str}! KILL CONFIRMED! *")
-            };
-            *col = TextColor(ACCENT_GOLD);
-        } else if feedback.player_hit > 0.0 && feedback.last_hit_was_player {
-            **t = if cjk {
-                if feedback.last_hit_part == Some(AircraftPart::Pilot) {
-                    "<< 极危 · 飞行员负伤！保护座舱！ >>".to_string()
-                } else {
-                    format!("<< 警告 · 本机受击: {part_str} >>")
-                }
-            } else {
-                format!("<< HIT TAKEN: {part_str} >>")
-            };
-            *col = TextColor(ACCENT_RED);
-        } else if feedback.enemy_hit > 0.0 {
-            if feedback.last_hit_kill {
-                **t = if feedback.last_kill_reason == crate::damage::BailoutReason::PilotDead {
-                    if cjk {
-                        "★ 狙杀飞行员！敌机失控坠毁！ ★".to_string()
+    let hud_scale = camera
+        .single()
+        .ok()
+        .and_then(Camera::logical_viewport_size)
+        .map(scale);
+    let active = run
+        .as_deref()
+        .filter(|r| r.active && !r.squadron.is_empty());
+    for (id, mut t, mut col, mut face, base) in &mut readings {
+        let (value, tint) = match id {
+            Flight::Plane => (ac.spec.name.to_uppercase(), PAPER),
+            Flight::Tier => (
+                active
+                    .map(|r| format!("T{}", r.active_aircraft().mod_tier))
+                    .unwrap_or_default(),
+                PAPER,
+            ),
+            Flight::Link => {
+                let link = client.status.lock().unwrap();
+                (
+                    if matches!(*link, ConnectionStatus::Singleplayer) {
+                        String::new()
                     } else {
-                        "* PILOT KNOCKED OUT! *".to_string()
-                    }
-                } else if cjk {
-                    "★ 敌机凌空解体！确认击落！ ★".to_string()
-                } else {
-                    "* AIRCRAFT DESTROYED! *".to_string()
-                };
-                *col = TextColor(ACCENT_CRIMSON);
-            } else if feedback.last_hit_critical {
-                **t = if cjk {
-                    format!("★ 重创敌机 {part_str}！ ★")
-                } else {
-                    format!("* CRITICAL HIT: {part_str}! *")
-                };
-                *col = TextColor(ACCENT_GOLD);
-            } else {
-                **t = if cjk {
-                    format!("× 命中 {part_str} ×")
-                } else {
-                    format!("x HIT {part_str} x")
-                };
-                *col = TextColor(TEXT_PRIMARY);
+                        link.label().to_string()
+                    },
+                    PAPER,
+                )
             }
-        } else {
-            **t = String::new();
+            Flight::Airspeed => (format!("{:.0}", ac.ias * 3.6), PAPER),
+            Flight::Altitude => (format!("{:.0}", tf.translation.y), PAPER),
+            Flight::Load => (
+                format!("{:+.1} G", ac.g_load),
+                if ac.g_load > crew.g_tolerance {
+                    ACCENT_RED
+                } else {
+                    PAPER
+                },
+            ),
+            Flight::Angle => (format!("{:.1}°", ac.alpha.to_degrees()), PAPER),
+            Flight::Throttle => {
+                let v = if ac.wep {
+                    format!(
+                        "{} {:.0}%",
+                        if cjk { "加力 热" } else { "WEP HT" },
+                        ac.wep_heat * 100.
+                    )
+                } else {
+                    format!(
+                        "{}  {:.0}%",
+                        if cjk { "油门" } else { "THR" },
+                        ac.throttle * 100.
+                    )
+                };
+                (v, power_col)
+            }
+            Flight::Ammo => (
+                format!("{} {ammo}", if cjk { "余弹" } else { "AMMO" }),
+                ammo_col,
+            ),
+            Flight::Heat => {
+                let msg = if ac.gun_overheated {
+                    if cjk { "过热卡壳" } else { "JAMMED" }.into()
+                } else {
+                    format!(
+                        "{} {:.0}%",
+                        if cjk { "热" } else { "HT" },
+                        ac.gun_heat * 100.
+                    )
+                };
+                (msg, heat_col)
+            }
+            Flight::Flags => {
+                use crate::aircraft::FlapSetting;
+                let flap = match ac.flaps {
+                    FlapSetting::Up => "收",
+                    FlapSetting::Combat => "战斗",
+                    FlapSetting::Takeoff => "起飞",
+                    FlapSetting::Landing => "着陆",
+                };
+                let down = ac.gear_position > 0.5;
+                let (pilot, c) = if ac.blackout > 0.05 {
+                    (
+                        format!(
+                            "{} {:.0}%",
+                            if cjk { "黑视" } else { "GLOC" },
+                            ac.blackout * 100.
+                        ),
+                        ACCENT_ORANGE,
+                    )
+                } else if ac.redout > 0.05 {
+                    (
+                        format!(
+                            "{} {:.0}%",
+                            if cjk { "红视" } else { "RED" },
+                            ac.redout * 100.
+                        ),
+                        ACCENT_RED,
+                    )
+                } else {
+                    (
+                        format!(
+                            "{} {:.1}G",
+                            if cjk { "抗荷" } else { "Tol" },
+                            crew.g_tolerance
+                        ),
+                        PAPER,
+                    )
+                };
+                let s = if cjk {
+                    format!(
+                        "襟翼 {flap}  /  起落架 {}  /  {pilot}",
+                        if down { "放" } else { "收" }
+                    )
+                } else {
+                    format!(
+                        "{} / Gear {} / {pilot}",
+                        ac.flaps.label(),
+                        if down { "DN" } else { "UP" }
+                    )
+                };
+                (s, c)
+            }
+        };
+        let (max_width, unit) = match id {
+            Flight::Plane => (144., if art.model.is_some() { 0.53 } else { 0.65 }),
+            Flight::Airspeed => (81., 0.54),
+            Flight::Altitude => (94., 0.54),
+            Flight::Flags => (186., 0.49),
+            _ => (1000., 0.5),
+        };
+        let width = value
+            .chars()
+            .map(|ch| {
+                if ch == ' ' {
+                    0.26
+                } else if ch.is_ascii() {
+                    unit
+                } else {
+                    1.
+                }
+            })
+            .sum::<f32>();
+        let ratio = (max_width / (width * base.0).max(1.)).min(1.);
+        if let Some(scale) = hud_scale {
+            face.font_size = FontSize::Px(base.0 * scale * ratio);
         }
+        readout(&mut t, &mut col, value, tint);
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn update_radar_and_compass(
+/// High contrast against both cloud and terrain. Keep the central sight uncovered.
+fn update_hit(
+    feedback: Res<CombatFeedback>,
+    font: Res<NameplateFont>,
+    mut ribbon: Query<(&mut Node, &mut ImageNode), With<HitRibbon>>,
+    mut label: Query<(&mut Text, &mut TextColor), With<HitMessage>>,
+) {
+    let Ok((mut node, mut image)) = ribbon.single_mut() else {
+        return;
+    };
+    let Ok((mut text, mut color)) = label.single_mut() else {
+        return;
+    };
+    let cjk = font.supports_cjk;
+    let part = feedback
+        .last_hit_part
+        .map(|p| if cjk { part_label_zh(p) } else { p.label() })
+        .unwrap_or("");
+    let (message, background, fg) = if feedback.bailout_toast_timer > 0. {
+        let reason = if cjk {
+            feedback.bailout_reason.label_zh()
+        } else {
+            feedback.bailout_reason.label_ascii()
+        };
+        (
+            if cjk {
+                format!("击落  /  {reason}")
+            } else {
+                format!("KILL  /  {reason}")
+            },
+            INK,
+            ACCENT_GOLD,
+        )
+    } else if feedback.player_hit > 0. && feedback.last_hit_was_player {
+        (
+            if cjk {
+                if feedback.last_hit_part == Some(AircraftPart::Pilot) {
+                    "飞行员负伤  /  保护座舱".into()
+                } else {
+                    format!("本机受击  /  {part}")
+                }
+            } else {
+                format!("HIT TAKEN  /  {part}")
+            },
+            RED,
+            PAPER,
+        )
+    } else if feedback.enemy_hit > 0. {
+        if feedback.last_hit_kill {
+            let pilot = feedback.last_kill_reason == crate::damage::BailoutReason::PilotDead;
+            (
+                match (pilot, cjk) {
+                    (true, true) => "击落  /  敌方飞行员阵亡",
+                    (false, true) => "击落  /  敌机解体",
+                    (true, false) => "PILOT KNOCKED OUT",
+                    (false, false) => "AIRCRAFT DESTROYED",
+                }
+                .to_string(),
+                INK,
+                ACCENT_GOLD,
+            )
+        } else if feedback.last_hit_critical {
+            (
+                if cjk {
+                    format!("重创  /  {part}")
+                } else {
+                    format!("CRITICAL  /  {part}")
+                },
+                INK,
+                ACCENT_ORANGE,
+            )
+        } else {
+            (
+                if cjk {
+                    format!("命中  /  {part}")
+                } else {
+                    format!("HIT  /  {part}")
+                },
+                INK,
+                PAPER,
+            )
+        }
+    } else {
+        node.display = Display::None;
+        return;
+    };
+    node.display = Display::Flex;
+    image.color = background.with_alpha(0.87);
+    readout(&mut text, &mut color, message, fg);
+}
+
+fn radar_offset(relative: Vec2) -> Vec2 {
+    (relative / RADAR_RANGE_M).clamp_length_max(1.) * 41.8
+}
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn update_radar_and_objective(
     state: Option<Res<crate::p0_probe::P0State>>,
     assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
-    font: Option<Res<NameplateFont>>,
+    font: Res<NameplateFont>,
     run: Option<Res<RoguelikeRun>>,
     player_q: Query<&Transform, (With<PlayerControlled>, Without<AiControlled>)>,
     bots: Query<(Entity, &Transform, &FighterAi, &Aircraft, &DamageModel), With<AiControlled>>,
-    mut compass: Query<
-        (&mut Text, &mut TextFont),
-        (With<CompassText>, Without<ObjectiveText>, Without<RadarTargetInfo>),
-    >,
-    mut objective: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (With<ObjectiveText>, Without<CompassText>, Without<RadarTargetInfo>),
-    >,
-    mut target_info: Query<
-        (&mut Text, &mut TextFont),
-        (With<RadarTargetInfo>, Without<CompassText>, Without<ObjectiveText>),
-    >,
+    mut fields: Query<(
+        &Navigation,
+        &mut Text,
+        &mut TextColor,
+        &mut TextFont,
+        &PointSize,
+    )>,
     mut blips: Query<(&RadarBlip, &mut Node, &mut BackgroundColor)>,
+    camera: Query<&Camera, With<crate::camera::ChaseCamera>>,
 ) {
-    let Ok(p_tf) = player_q.single() else {
+    if run.as_deref().is_some_and(|r| r.is_ui_open()) {
         return;
-    };
-    let cjk = font.as_ref().is_some_and(|f| f.supports_cjk);
-    let set_font = |tf_node: &mut TextFont| {
-        if let Some(ref f) = font {
-            if tf_node.font != f.source {
-                tf_node.font = f.source.clone();
-            }
-        }
-    };
-
-    // Compass heading (0 deg = North / -Z, 90 deg = East / +X)
+    }
+    let Ok(p_tf) = player_q.single() else { return };
+    let cjk = font.supports_cjk;
+    let s = camera
+        .single()
+        .ok()
+        .and_then(Camera::logical_viewport_size)
+        .map(scale)
+        .unwrap_or(1.);
     let fwd = p_tf.rotation * Vec3::NEG_Z;
-    let hdg_rad = fwd.x.atan2(-fwd.z);
-    let hdg_deg = (hdg_rad.to_degrees().rem_euclid(360.0)).round() as i32 % 360;
-    let cardinal = match ((hdg_deg + 22) / 45) % 8 {
-        0 => "N",
-        1 => "NE",
-        2 => "E",
-        3 => "SE",
-        4 => "S",
-        5 => "SW",
-        6 => "W",
-        _ => "NW",
-    };
-    if let Ok((mut t, mut tf_node)) = compass.single_mut() {
-        set_font(&mut tf_node);
-        **t = format!("HDG {hdg_deg:03}  {cardinal}");
-    }
-
-    // Active Encounter Objective Header
-    let total_bots = bots.iter().count();
-    let live_bots = bots.iter().filter(|(_, _, ai, _, _)| !ai.downed).count();
-    if let Ok((mut t, mut tf_node, mut col)) = objective.single_mut() {
-        set_font(&mut tf_node);
-        if let Some(r) = run.as_deref().filter(|r| r.active) {
-            if let Some(enc) = r.active_encounter.as_ref() {
-                let hold = state.as_ref().map_or(0.0, |s| s.bailout_hold);
-                let goal = r.objective;
-                **t = if hold > 0.0 {
-                    let pct = (hold * 100.).min(100.);
-                    if cjk { format!("跳伞  {pct:.0}%    松开 J 取消") }
-                    else { format!("BAILING OUT  {pct:.0}%   Release J to cancel") }
-                } else if goal == Objective::Breakaway && live_bots > 0 && live_bots < total_bots {
-                    let nearest = bots.iter().filter(|(_, _, ai, _, _)| !ai.downed)
-                        .map(|(_, tf, _, _, _)| tf.translation.distance(p_tf.translation))
-                        .fold(f32::INFINITY, f32::min);
-                    let tip = if cjk { "脱离敌机或全歼" } else { "Break away or clear the sky" };
-                    format!("{tip}    {nearest:.0} / {:.0} m", Objective::EXIT_DISTANCE)
-                } else {
-                    let left = if cjk { "剩余" } else { "Left" };
-                    let keys = if cjk { "H 操作" } else { "H Controls" };
-                    format!("{}    /    {left} {live_bots}    /    {keys}", goal.orders(cjk))
-                };
-                *col = TextColor(match enc.tier {
-                    RoomTier::Skirmish => ACCENT_CYAN,
-                    RoomTier::Event => ACCENT_ORANGE,
-                    RoomTier::MiniBoss => ACCENT_GOLD,
-                    RoomTier::BigBoss => ACCENT_CRIMSON,
-                    RoomTier::RepairHangar => ACCENT_GREEN,
-                    RoomTier::BlackMarket => ACCENT_GOLD,
-                });
-            }
-        } else if total_bots > 0 {
-            **t = if cjk {
-                format!("1v1 空战演习   |   剩余敌机 {live_bots}/{total_bots}")
-            } else {
-                format!("1v1 Air Combat   |   Bandits {live_bots}/{total_bots}")
-            };
-            *col = TextColor(ACCENT_GOLD);
-        } else {
-            **t = String::new();
-        }
-    }
-
     // Rotate enemy world deltas into player's horizontal nose-up radar frame!
     let horiz_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
     let horiz_fwd = if horiz_fwd.length_squared() < 0.01 {
@@ -1061,9 +699,11 @@ fn update_radar_and_compass(
     };
     let horiz_right = horiz_fwd.cross(Vec3::Y).normalize_or_zero();
 
-    let focus = assist.as_deref().and_then(|a| a.target_entity)
-        .or_else(|| run.as_ref().filter(|r| r.active && r.objective == Objective::Intercept)
-            .and_then(|_| state.as_ref()?.bot_entity));
+    let focus = assist.as_deref().and_then(|a| a.target_entity).or_else(|| {
+        run.as_ref()
+            .filter(|r| r.active && r.objective == Objective::Intercept)
+            .and_then(|_| state.as_ref()?.bot_entity)
+    });
     let mut live_list: Vec<_> = bots
         .iter()
         .filter(|(_, _, ai, _, _)| !ai.downed)
@@ -1077,124 +717,269 @@ fn update_radar_and_compass(
         .collect();
     live_list.sort_by(|a, b| b.5.cmp(&a.5).then_with(|| a.0.total_cmp(&b.0)));
 
-    let half = RADAR_SIZE * 0.5;
-    let max_px = half - 8.0;
-    for (blip, mut node, mut bg) in &mut blips {
-        if let Some((_, rel, ai, _, _, focused)) = live_list.get(blip.0) {
-            let mut offset = (*rel / RADAR_RANGE_M) * max_px;
-            if offset.length() > max_px {
-                offset = offset.normalize_or_zero() * max_px;
-            }
-            node.left = px(half + offset.x - 4.0);
-            node.top = px(half + offset.y - 4.0);
-            node.display = Display::Flex;
-            let is_big = ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS");
-            let is_mini = ai.callsign.contains('★') || ai.callsign.contains("ACE");
-            *bg = BackgroundColor(if *focused { ACCENT_GOLD } else if is_big {
-                ACCENT_CRIMSON
-            } else if is_mini {
+    for (blip, mut n, mut bg) in &mut blips {
+        if let Some((_, relative, ai, _, _, focused)) = live_list.get(blip.0) {
+            let offset = radar_offset(*relative);
+            let span = if *focused { 6.8 } else { 5.7 };
+            n.left = percent(50. + offset.x - span * 0.5);
+            n.top = percent(50. + offset.y - span * 0.5);
+            n.width = percent(span);
+            n.height = percent(span);
+            n.display = Display::Flex;
+            bg.0 = if *focused || ai.callsign.contains('★') || ai.callsign.contains("ACE") {
                 ACCENT_GOLD
+            } else if ai.callsign.contains("旗舰") || ai.callsign.contains("BOSS") {
+                ACCENT_CRIMSON
             } else {
-                ACCENT_RED
-            });
+                RED
+            };
         } else {
-            node.display = Display::None;
+            n.display = Display::None;
         }
     }
-
-    // Compact Priority Target Intent Card right beneath the Radar
-    if let Ok((mut t, mut tf_node)) = target_info.single_mut() {
-        set_font(&mut tf_node);
-        if let Some((dist, _, ai, ac, dmg, _)) = live_list.first() {
-            let hp_pct = (dmg.overall_integrity() * 100.0).round() as i32;
-            let cur = if cjk { ai.current.label_zh() } else { ai.current.label_ascii() };
-            let next = match ai.planned {
-                Some(p) => {
-                    let lbl = if cjk { p.action.label_zh() } else { p.action.label_ascii() };
-                    format!("{lbl} ({:.1}s)", p.execute_in.max(0.0))
+    for (id, mut t, mut col, mut face, base_size) in &mut fields {
+        let (msg, tint, width) = match id {
+            Navigation::Objective => {
+                let hold = state.as_ref().map_or(0., |v| v.bailout_hold);
+                let mut tone = PAPER;
+                let order = if hold > 0. {
+                    tone = ACCENT_ORANGE;
+                    let pct = (hold * 100.).min(100.);
+                    if cjk {
+                        format!("跳伞 {pct:.0}%    松开 J 取消")
+                    } else {
+                        format!("Bailout {pct:.0}%   Release J to cancel")
+                    }
+                } else if let Some(r) = run.as_deref().filter(|r| r.active) {
+                    if let Some(enc) = &r.active_encounter {
+                        tone = match enc.tier {
+                            RoomTier::MiniBoss => ACCENT_GOLD,
+                            RoomTier::BigBoss => ACCENT_RED,
+                            _ => PAPER,
+                        };
+                    }
+                    let remaining = live_list.len();
+                    let goal = match (r.objective, cjk) {
+                        (Objective::Intercept, true) => "击落敌方长机",
+                        (Objective::Intercept, false) => "Destroy the leader",
+                        (Objective::Breakaway, true) => "击落一架后拉开 1.2 km 或全歼",
+                        (Objective::Breakaway, false) => "Kill one & escape 1.2 km or clear sky",
+                        (Objective::Sweep, _) => r.objective.orders(cjk),
+                    };
+                    if r.objective == Objective::Breakaway
+                        && remaining > 0
+                        && remaining < bots.iter().count()
+                    {
+                        let near = live_list.iter().map(|x| x.0).fold(f32::INFINITY, f32::min);
+                        format!(
+                            "{}   {near:.0} / {:.0} m",
+                            if cjk {
+                                "脱离敌机或全歼"
+                            } else {
+                                "Escape or clear sky"
+                            },
+                            Objective::EXIT_DISTANCE
+                        )
+                    } else if cjk {
+                        format!("{goal}    /    剩余 {remaining}    /    H 操作")
+                    } else {
+                        format!("{goal}   /   {remaining} left   /   H Help")
+                    }
+                } else if live_list.is_empty() {
+                    if cjk {
+                        "自由飞行     /     H 操作"
+                    } else {
+                        "Free flight    /    H Controls"
+                    }
+                    .into()
+                } else {
+                    format!(
+                        "{}   /   {}   /   H",
+                        if cjk { "空战演习" } else { "Training" },
+                        live_list.len()
+                    )
+                };
+                (order, tone, 309.)
+            }
+            _ => {
+                if let Some((dist, _, ai, ac, dmg, _)) = live_list.first() {
+                    match id {
+                        Navigation::Contact => {
+                            let mark = if ai.callsign.contains('★')
+                                || ai.callsign.contains("LEAD")
+                                || ai.callsign.contains("ACE")
+                            {
+                                if cjk { "★ " } else { "* " }
+                            } else {
+                                ""
+                            };
+                            (format!("{mark}{}", ac.spec.name), PAPER, 138.)
+                        }
+                        Navigation::Range => (
+                            if *dist >= 1000. {
+                                format!("{:.2} km", dist / 1000.)
+                            } else {
+                                format!("{dist:.0} m")
+                            },
+                            PAPER,
+                            85.,
+                        ),
+                        Navigation::Speed => (format!("{:.0} km/h", ac.ias * 3.6), PAPER, 85.),
+                        _ => {
+                            let hp = dmg.overall_integrity() * 100.;
+                            let cur = if cjk {
+                                ai.current.label_zh()
+                            } else {
+                                ai.current.label_ascii()
+                            };
+                            let next = ai
+                                .planned
+                                .map(|p| {
+                                    format!(
+                                        "{} {:.1}s",
+                                        if cjk {
+                                            p.action.label_zh()
+                                        } else {
+                                            p.action.label_ascii()
+                                        },
+                                        p.execute_in.max(0.)
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    if let Some(sit) =
+                                        assist.as_deref().and_then(|a| a.situation.as_ref())
+                                    {
+                                        let posture = if sit.enemy_aim_at_us_deg < 32.
+                                            && sit.off_nose_deg > 95.
+                                            && sit.range_m < 1100.
+                                        {
+                                            if cjk { "六点威胁" } else { "Six!" }
+                                        } else if sit.aspect_deg > 135. && sit.off_nose_deg < 40. {
+                                            if cjk { "迎头" } else { "Head-on" }
+                                        } else if sit.aspect_deg < 48. && sit.off_nose_deg < 45. {
+                                            if cjk { "咬尾" } else { "On six" }
+                                        } else if cjk {
+                                            "接近率"
+                                        } else {
+                                            "Closure"
+                                        };
+                                        format!("{posture} {:+.0} m/s", sit.closure_mps)
+                                    } else {
+                                        if cjk { "保持" } else { "Hold" }.into()
+                                    }
+                                });
+                            (
+                                format!(
+                                    "{hp:.0}%  /  {cur} {} {next}",
+                                    if ai.planned.is_none() {
+                                        "/"
+                                    } else if cjk {
+                                        "→"
+                                    } else {
+                                        ">"
+                                    }
+                                ),
+                                if hp < 40. { ACCENT_ORANGE } else { PAPER },
+                                214.,
+                            )
+                        }
+                    }
+                } else if matches!(id, Navigation::Contact) {
+                    (
+                        if cjk { "空域安全" } else { "Clear" }.into(),
+                        ACCENT_GREEN,
+                        134.,
+                    )
+                } else {
+                    (String::new(), PAPER, 80.)
                 }
-                None => if cjk { "保持".into() } else { "Hold".into() },
-            };
-            **t = if cjk {
-                format!(
-                    "目标  {}\n距 {:.0}m | HP {hp_pct}% | {:.0}km/h\n机动: {cur}\n下步: {next}",
-                    ai.callsign,
-                    dist,
-                    ac.ias * 3.6
-                )
-            } else {
-                format!(
-                    "TGT: {}\n{:.0}m | HP {hp_pct}% | {:.0}km/h\nNow: {cur}\nNext: {next}",
-                    ai.callsign,
-                    dist,
-                    ac.ias * 3.6
-                )
-            };
-        } else {
-            **t = if cjk { "空域清空！".into() } else { "Airspace Clear!".into() };
-        }
+            }
+        };
+        let units = msg
+            .chars()
+            .map(|ch| {
+                if ch == ' ' {
+                    0.28
+                } else if ch.is_ascii() {
+                    0.56
+                } else {
+                    1.
+                }
+            })
+            .sum::<f32>();
+        face.font_size = FontSize::Px(base_size.0.min(width / units.max(1.)) * s);
+        readout(&mut t, &mut col, msg, tint);
     }
 }
 
 fn update_damage_paperdoll(
-    font: Option<Res<NameplateFont>>,
+    font: Res<NameplateFont>,
     ground: Option<Res<crate::world::Ground>>,
     player: Query<(&DamageModel, &Aircraft, &Transform), With<PlayerControlled>>,
-    mut boxes: Query<(&DamagePartBox, &mut BackgroundColor)>,
-    mut summary: Query<(&mut Text, &mut TextFont), With<DamageSummaryText>>,
+    mut parts: Query<(&DamageMask, &mut ImageNode)>,
+    mut summary: Query<(&Condition, &mut Text, &mut TextColor)>,
 ) {
     let Ok((dmg, ac, tf)) = player.single() else {
         return;
     };
-    for (part_box, mut bg) in &mut boxes {
-        *bg = BackgroundColor(integrity_color(dmg.integrity(part_box.0)));
+    let cjk = font.supports_cjk;
+    for (mask, mut image) in &mut parts {
+        image.color = integrity_color(dmg.integrity(mask.0));
     }
-    if let Ok((mut t, mut tf_node)) = summary.single_mut() {
-        if let Some(ref f) = font {
-            if tf_node.font != f.source {
-                tf_node.font = f.source.clone();
+    for (id, mut t, mut col) in &mut summary {
+        let (msg, tint) = match id {
+            Condition::Alarm => {
+                let terrain = ground
+                    .as_deref()
+                    .map_or(0., |g| g.height_at(tf.translation.x, tf.translation.z));
+                let bail = dmg.evaluate_unrecoverable(tf, ac, terrain).is_some();
+                let warning = match (bail, dmg.on_fire, cjk) {
+                    (true, true, true) => "起火！长按 J 跳伞",
+                    (true, _, true) => "无法拉起 · 长按 J 跳伞",
+                    (true, true, false) => "FIRE!  HOLD J TO BAIL",
+                    (true, _, false) => "UNRECOVERABLE - HOLD J",
+                    (_, true, true) => "机体起火！",
+                    (_, true, false) => "ON FIRE!",
+                    _ => "",
+                };
+                (warning.into(), ACCENT_RED)
             }
-        }
-        let cjk = font.as_ref().is_some_and(|f| f.supports_cjk);
-        let pct = (dmg.overall_integrity() * 100.0).round() as i32;
-        let terrain_y = ground
-            .as_deref()
-            .map_or(0.0, |g| g.height_at(tf.translation.x, tf.translation.z));
-        let bail_warn = dmg.evaluate_unrecoverable(tf, ac, terrain_y).is_some();
-        let fire_tag = if dmg.on_fire {
-            if cjk { " [起火!]" } else { " [FIRE!]" }
-        } else {
-            ""
+            _ => {
+                let hp = match id {
+                    Condition::Part(part) => dmg.integrity(*part),
+                    _ => dmg.overall_integrity(),
+                };
+                let label = if matches!(id, Condition::Part(AircraftPart::Pilot)) {
+                    if cjk { "飞行员  " } else { "Pilot  " }
+                } else {
+                    ""
+                };
+                (
+                    format!("{label}{:.0}%", hp * 100.),
+                    if hp < 0.85 {
+                        integrity_color(hp)
+                    } else {
+                        PAPER
+                    },
+                )
+            }
         };
-        let bail_line = if bail_warn {
-            if cjk { "\n!! 无法拉起 · 长按 J 跳伞 !!" } else { "\n!! UNRECOVERABLE - HOLD J !!" }
-        } else {
-            ""
-        };
-        **t = if cjk {
-            format!(
-                "机体 {pct}%{fire_tag} | 飞行员 {:.0}%\n引擎 {:.0}%  机身 {:.0}%\n左翼 {:.0}%  右翼 {:.0}%  尾 {:.0}%{bail_line}",
-                dmg.integrity(AircraftPart::Pilot) * 100.0,
-                dmg.integrity(AircraftPart::Engine) * 100.0,
-                dmg.integrity(AircraftPart::Fuselage) * 100.0,
-                dmg.integrity(AircraftPart::LeftWing) * 100.0,
-                dmg.integrity(AircraftPart::RightWing) * 100.0,
-                dmg.integrity(AircraftPart::Tail) * 100.0,
-            )
-        } else {
-            format!(
-                "Hull {pct}%{fire_tag} | Pilot {:.0}%\nEng {:.0}%  Fus {:.0}%\nLW {:.0}%  RW {:.0}%  Tail {:.0}%{bail_line}",
-                dmg.integrity(AircraftPart::Pilot) * 100.0,
-                dmg.integrity(AircraftPart::Engine) * 100.0,
-                dmg.integrity(AircraftPart::Fuselage) * 100.0,
-                dmg.integrity(AircraftPart::LeftWing) * 100.0,
-                dmg.integrity(AircraftPart::RightWing) * 100.0,
-                dmg.integrity(AircraftPart::Tail) * 100.0,
-            )
-        };
+        readout(&mut t, &mut col, msg, tint);
     }
 }
 
+#[cfg(test)]
+mod instrument_tests {
+    use super::*;
+    #[test]
+    fn radar_clips_far_contacts_to_inner_ring_without_changing_bearing() {
+        let far = Vec2::new(4000., -5600.);
+        assert!((radar_offset(far).length() - 41.8).abs() < 0.01);
+        assert!(radar_offset(far).normalize().distance(far.normalize()) < 0.001);
+        assert_eq!(radar_offset(Vec2::ZERO), Vec2::ZERO);
+        assert!((radar_offset(Vec2::Y * 1700.).y - 20.9).abs() < 0.001);
+    }
+}
 /// Show compact pitch / roll / yaw surface deflection bars, bottom right.
 fn update_controls(
     aircraft: Query<&Aircraft, With<PlayerControlled>>,

@@ -42,6 +42,7 @@ pub struct GunSpec {
 #[derive(Clone, Debug)]
 pub struct AircraftSpec {
     pub name: String,
+    pub is_jet: bool,
 
     // --- Mass & geometry ---
     /// Loaded mass in kg.
@@ -383,6 +384,7 @@ impl AircraftSpec {
     pub fn from_config(config: &PlaneConfig) -> Self {
         Self {
             name: config.name.clone(),
+            is_jet: config.is_jet,
             mass: config.mass,
             wing_area: config.wing_area,
             wing_span: config.wing_span,
@@ -556,6 +558,7 @@ pub fn spawn_aircraft_model(
     spec: &AircraftSpec,
     root: Entity,
 ) {
+    commands.entity(root).insert(crate::spotting::contacts::AirframeSize::from(spec));
     spawn_aircraft_model_styled(
         commands,
         meshes,
@@ -583,7 +586,16 @@ fn spawn_aircraft_model_styled(
             metallic: 0.15,
             ..default()
         });
-        commands.entity(root).with_children(|parent| {
+        let placeholder_root = commands
+        .spawn((
+            Transform::IDENTITY,
+            Visibility::Inherited,
+            crate::wt_assets::ProceduralAircraftVisual,
+            ChildOf(root),
+        ))
+        .id();
+
+    commands.entity(placeholder_root).with_children(|parent| {
             parent.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material),
@@ -596,6 +608,23 @@ fn spawn_aircraft_model_styled(
     // `queue_aircraft_models`).
     if spec.model.is_some() {
         return;
+    }
+
+    // Queue the authentic unpacked War Thunder `.grp` model + ACL movable-part rig.
+    // When a local War Thunder client is present, NEVER spawn the legacy procedural
+    // low-poly placeholder at all (eliminating any low-poly -> real-model pop on
+    // startup or plane switching). Procedural meshes remain as clean fallback when
+    // no War Thunder install is present (e.g. headless CI or unit tests).
+    if crate::wt_assets::wt_aircraft_source(&spec.name).is_some() {
+        commands
+            .entity(root)
+            .insert(crate::wt_assets::PendingWtAircraft {
+                plane_id: spec.name.clone(),
+                rank,
+            });
+        if crate::wt_assets::wt_assets_available() {
+            return;
+        }
     }
 
     let key = spec.name.to_ascii_lowercase();
@@ -819,7 +848,16 @@ fn spawn_aircraft_model_styled(
     let strut = meshes.add(Cuboid::new(0.12, 0.9, 0.12));
     let wheel = meshes.add(Cylinder::new(0.28, 0.18));
 
-    commands.entity(root).with_children(|parent| {
+    let placeholder_root = commands
+        .spawn((
+            Transform::IDENTITY,
+            Visibility::Inherited,
+            crate::wt_assets::ProceduralAircraftVisual,
+            ChildOf(root),
+        ))
+        .id();
+
+    commands.entity(placeholder_root).with_children(|parent| {
         // --- Sculpted Multi-Section Fuselage (aligned along -Z forward) ---
         let rx_90 = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         // Main center fuselage
@@ -1073,14 +1111,18 @@ pub struct GearVisual;
 /// Extend or retract the gear group as the aircraft's gear position changes.
 fn update_gear_visual(
     aircraft: Query<&Aircraft>,
+    parents: Query<&ChildOf>,
     mut gear: Query<(&ChildOf, &mut Transform, &mut Visibility), With<GearVisual>>,
 ) {
     for (child_of, mut transform, mut visibility) in &mut gear {
+        let parent_ac = aircraft.get(child_of.parent()).ok().or_else(|| {
+            parents
+                .get(child_of.parent())
+                .ok()
+                .and_then(|gp| aircraft.get(gp.parent()).ok())
+        });
         // Remote players do not network their gear, so default to down.
-        let position = aircraft
-            .get(child_of.parent())
-            .map(|aircraft| aircraft.gear_position)
-            .unwrap_or(1.0);
+        let position = parent_ac.map(|aircraft| aircraft.gear_position).unwrap_or(1.0);
         *visibility = if position < 0.1 {
             Visibility::Hidden
         } else {
@@ -1135,7 +1177,7 @@ mod tests {
         let registry = AircraftRegistry {
             specs: specs.clone(),
         };
-        for plane in PLANES {
+        for plane in PLANES.iter() {
             assert!(
                 registry.get(plane.id).is_some(),
                 "PLANES lists '{}' but the registry has no spec for it",
@@ -1145,15 +1187,20 @@ mod tests {
         assert_eq!(specs.len(), PLANES.len(), "registry/PLANES length mismatch");
     }
 
-    /// Sanity-check that each aircraft's numbers are physically reasonable.
+    /// Sanity-check that each aircraft's numbers are physically reasonable
+    /// (covering ultralight biplanes like Po-2 through Tu-4 heavy bombers & Su-34 supersonic jets).
     #[test]
     fn aircraft_specs_are_sane() {
         for config in plane_config::default_planes() {
             let spec = AircraftSpec::from_config(&config);
-            assert!(spec.mass > 1_000.0 && spec.mass < 8_000.0, "{}", spec.name);
-            assert!(spec.max_power > 350_000.0, "{}", spec.name);
-            assert!(spec.g_limit >= 8.0, "{}", spec.name);
-            assert!(spec.max_ias > 125.0, "{}", spec.name);
+            assert!(spec.mass > 700.0 && spec.mass < 50_000.0, "{}", spec.name);
+            assert!(
+                spec.max_power > 75_000.0 || spec.static_thrust > 8_000.0,
+                "{}",
+                spec.name
+            );
+            assert!(spec.g_limit >= 5.5, "{}", spec.name);
+            assert!(spec.max_ias > 65.0, "{}", spec.name);
             assert!(!spec.guns.is_empty(), "{}", spec.name);
             assert!(
                 spec.flap_speed_limits[0] >= spec.flap_speed_limits[1]

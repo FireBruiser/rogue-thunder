@@ -17,12 +17,43 @@ use crate::aircraft::{Aircraft, AircraftRegistry, AircraftSpec, PlayerControlled
 use crate::damage::DamageModel;
 use crate::flight::MouseAim;
 use crate::net::NetClient;
+use crate::ui_theme::*;
+use crate::roguelike_ui::{air_art::{Stationery,Print,painting},poster::{at,block,sprite}};
+#[derive(Component)]
+struct DossierPrint;
 
 /// True while the player is choosing a plane.
 #[derive(Resource, Default)]
 pub struct SpawnState {
     pub choosing: bool,
     pub selected: usize,
+    /// Nation filter: `0=All`, `1=USSR`, `2=USA`, `3=Germany`, `4=Great Britain`, `5=Japan`.
+    pub nation_filter: usize,
+}
+
+const NATION_FILTERS: [(&str, &str, Option<&str>); 6] = [
+    ("全部", "ALL", None),
+    ("苏系", "USSR", Some("USSR")),
+    ("美系", "USA", Some("USA")),
+    ("德系", "GER", Some("Germany")),
+    ("英系", "GBR", Some("Great Britain")),
+    ("日系", "JPN", Some("Japan")),
+];
+
+fn filtered_indices(registry: &AircraftRegistry, filter_idx: usize) -> Vec<usize> {
+    let target_nation = NATION_FILTERS
+        .get(filter_idx)
+        .and_then(|&(_, _, n)| n);
+    registry
+        .specs
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| match target_nation {
+            None => true,
+            Some(nat) => openthunder::planes::find(&s.name).is_some_and(|p| p.nation == nat),
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// Request raised when the player picks a plane in instant-combat mode so the
@@ -67,6 +98,441 @@ pub struct PlaneTacticalBrief {
 }
 
 pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
+    if let Some(u) = openthunder::ussr_tree_data::find_ussr_extra(plane_name) {
+        if u.is_jet {
+            if u.mach_max >= 1.75 {
+                return PlaneTacticalBrief {
+                    nation_zh: "苏系",
+                    role_zh: "现代超音速加力喷气战机",
+                    role_ascii: "Supersonic Afterburning Soviet Jet",
+                    ai_verdict_zh: "战雷原版拆包超音速喷气机: 真实战雷气动、涡扇加力推力与高马赫红线，内置战雷3D加力尾焰、AL-31/涡喷发动机音效及GSh机炮。",
+                    ai_verdict_ascii: "Unpacked WT Supersonic Jet: real thrust/afterburner curve, 3D afterburner cones & authentic Soviet jet audio.",
+                    tactics_zh: "推荐打法: 按住 Shift 开启加力燃烧室突破音障，保持高速能量切入并用高射速机炮精准短点。",
+                    tactics_ascii: "Tactics: Engage WEP afterburner past Mach 1; dictate vertical energy & snap-shoot with high-RoF cannons.",
+                };
+            } else if u.is_assault || u.is_bomber {
+                return PlaneTacticalBrief {
+                    nation_zh: "苏系",
+                    role_zh: "苏军喷气强击 / 战术轰炸机",
+                    role_ascii: "Soviet Jet Attacker / Strike Aircraft",
+                    ai_verdict_zh: "战雷原版拆包苏系喷气攻击机: 坚固高生存机体与重型前射航炮，配战雷涡喷引擎音效与可动气动舵面。",
+                    ai_verdict_ascii: "Unpacked WT Soviet Jet Striker: rugged airframe, heavy forward cannons & real WT turbojet audio.",
+                    tactics_zh: "推荐打法: 善用喷气高速突防与重炮火力，保持速度避免陷入低速缠斗。",
+                    tactics_ascii: "Tactics: Exploit jet speed & heavy cannons; stay fast and avoid slow turnfights.",
+                };
+            } else {
+                return PlaneTacticalBrief {
+                    nation_zh: "苏系",
+                    role_zh: "冷战初期苏系喷气截击机",
+                    role_ascii: "Early Cold War Soviet Jet Fighter",
+                    ai_verdict_zh: "战雷原版拆包苏系一代/二代喷气机: 迅猛高速爬升与大口径23mm/37mm机炮，搭配战雷原声涡喷与高空高速气动。",
+                    ai_verdict_ascii: "Unpacked WT Early Soviet Jet: brisk high-speed climb & heavy 23mm/37mm cannons with WT jet audio.",
+                    tactics_zh: "推荐打法: 保持600+ km/h高速能量打垂直大回环，贴近用大口径轴炮一击解体敌机。",
+                    tactics_ascii: "Tactics: Stay above 600 km/h in vertical energy loops; close in for devastating heavy-cannon bursts.",
+                };
+            }
+        } else if u.is_bomber {
+            return PlaneTacticalBrief {
+                nation_zh: "苏系",
+                role_zh: "苏军双发/四发重型轰炸机",
+                role_ascii: "Soviet Multi-Engine Bomber",
+                ai_verdict_zh: "战雷原版拆包苏系轰炸机: 完整多发螺旋桨动画、真实翼展气动与抗打击大型机体，已配置可操控前射防卫火力。",
+                ai_verdict_ascii: "Unpacked WT Soviet Bomber: multi-prop animations, authentic heavy airframe & playable gunnery.",
+                tactics_zh: "推荐打法: 善用高机体耐久稳健巡航迎敌，预判提前量用密集火力压制迫近截击机。",
+                tactics_ascii: "Tactics: Use high structural durability and steady flight paths to hammer approaching interceptors.",
+            };
+        } else if u.is_assault {
+            return PlaneTacticalBrief {
+                nation_zh: "苏系",
+                role_zh: "苏军装甲强击机 (飞行坦克)",
+                role_ascii: "Soviet Armored Stormovik Attacker",
+                ai_verdict_zh: "战雷原版拆包苏系强击机: 重甲高耐久与恐怖前射20/23/37mm航炮组合，中低空瞬时转向稳健且迎头对射极强。",
+                ai_verdict_ascii: "Unpacked WT Soviet Stormovik: armored high-HP hull with devastating 20/23/37mm forward cannons.",
+                tactics_zh: "推荐打法: 发挥装甲与重炮优势果断迎头截射，善用低速大襟翼瞬转反咬敌机。",
+                tactics_ascii: "Tactics: Dominate head-ons with heavy armor & cannons; use flaps for sharp defensive reversals.",
+            };
+        } else if u.is_biplane {
+            return PlaneTacticalBrief {
+                nation_zh: "苏系",
+                role_zh: "苏军早期双翼超轻格斗机",
+                role_ascii: "Soviet Early Biplane Turnfighter",
+                ai_verdict_zh: "战雷原版拆包苏系双翼战机: 超轻翼载原地掉头与高射速四挺机枪弹幕，近距狗斗几乎无人能及。",
+                ai_verdict_ascii: "Unpacked WT Soviet Biplane: ultra-light wing loading & rapid quad-MG firepower in tight turns.",
+                tactics_zh: "推荐打法: 拖入低速近距盘旋咬死六点持续扫射，切忌高速大俯冲。",
+                tactics_ascii: "Tactics: Force tight low-speed turnfights and hose hostile sixes; avoid steep high-speed dives.",
+            };
+        } else {
+            return PlaneTacticalBrief {
+                nation_zh: "苏系",
+                role_zh: "苏军二战活塞主力战斗机",
+                role_ascii: "Soviet WWII Piston Fighter",
+                ai_verdict_zh: "战雷原版拆包苏系战斗机: 真实战雷空战质量、翼面积、动力与全机鼻轴炮武装，中低空加速与格斗极度均衡。",
+                ai_verdict_ascii: "Unpacked WT Soviet Fighter: authentic WT mass, wing area, power & centerline cannon armament.",
+                tactics_zh: "推荐打法: 把握4000m以下中低空动力优势打持续能量格斗，靠机鼻轴炮精准点射要害。",
+                tactics_ascii: "Tactics: Own low-to-medium altitudes with strong acceleration and pinpoint centerline gunnery.",
+            };
+        }
+    }
+    if let Some(u) = openthunder::usa_tree_data::find_usa_extra(plane_name) {
+        if u.id.contains("A-10") {
+            return PlaneTacticalBrief {
+                nation_zh: "美系",
+                role_zh: "美军钛合金浴缸近距攻击机 (疣猪)",
+                role_ascii: "USAF A-10 Warthog Close Air Support Jet",
+                ai_verdict_zh: "战雷原版拆包A-10疣猪: 搭载传奇30mm GAU-8/A复仇者七管转管航炮与TF34高涵道涡扇引擎原声，厚重抗打击机身配合恐怖火力撕碎一切目标。",
+                ai_verdict_ascii: "Unpacked WT A-10 Warthog: 30mm GAU-8/A Avenger rotary cannon, authentic TF34 turbofan whine & rugged hull.",
+                tactics_zh: "推荐打法: 善用低速大升力平直翼切入内弯，迎头或咬尾短点GAU-8/A一瞬间融化敌机。",
+                tactics_ascii: "Tactics: Exploit low-speed straight-wing turn authority and shred targets with GAU-8/A bursts.",
+            };
+        } else if u.is_jet {
+            if u.mach_max >= 1.65 {
+                return PlaneTacticalBrief {
+                    nation_zh: "美系",
+                    role_zh: "美军现代超音速加力喷气战机",
+                    role_ascii: "Supersonic Afterburning US Jet Fighter",
+                    ai_verdict_zh: "战雷原版拆包美系超音速战机: 完整战雷气动、涡扇加力燃烧室、3D加力尾焰、F-14/美军喷气引擎原声及M61A1火神六管转管炮。",
+                    ai_verdict_ascii: "Unpacked WT Supersonic US Jet: real thrust/afterburner curve, 3D burner cones, US jet audio & M61 Vulcan.",
+                    tactics_zh: "推荐打法: 按住 Shift 开启全加力抢占高空与高速能量，俯冲切入并用M61A1高射速转管炮一击制胜。",
+                    tactics_ascii: "Tactics: Engage WEP afterburner to own speed & altitude; slash through with blazing M61A1 bursts.",
+                };
+            } else if u.is_assault || u.is_bomber {
+                return PlaneTacticalBrief {
+                    nation_zh: "美系",
+                    role_zh: "美军喷气攻击机 / 战术轰炸机",
+                    role_ascii: "US Jet Attacker / Tactical Bomber",
+                    ai_verdict_zh: "战雷原版拆包美系喷气强击平台: 具备强劲低空高速突防能力与高射速20/25/30mm前射航炮，搭配战雷原声涡喷与完整可动气动舵面。",
+                    ai_verdict_ascii: "Unpacked WT US Jet Striker: brisk low-alt penetration, rapid 20/25/30mm cannons & authentic WT jet audio.",
+                    tactics_zh: "推荐打法: 保持高速直线突袭与高悠悠重整，避免陷入低速持续绕圈。",
+                    tactics_ascii: "Tactics: Keep speed high in slashing attack runs; avoid prolonged low-speed turnfights.",
+                };
+            } else {
+                return PlaneTacticalBrief {
+                    nation_zh: "美系",
+                    role_zh: "美军冷战喷气战斗机 / 舰载截击机",
+                    role_ascii: "Cold War US Jet Fighter / Naval Interceptor",
+                    ai_verdict_zh: "战雷原版拆包美系冷战喷气机: 迅猛高速滚转与存能表现，配备高射速M3勃朗宁或20mm机炮与战雷原声喷气动力。",
+                    ai_verdict_ascii: "Unpacked WT Cold War US Jet: crisp high-speed roll & energy retention with rapid M3 .50s or 20mm cannons.",
+                    tactics_zh: "推荐打法: 保持650+ km/h巡航速度打垂直大回环与高速滚转切入，持续能量压制对手。",
+                    tactics_ascii: "Tactics: Maintain 650+ km/h in vertical sweeps and high-speed rolling cuts.",
+                };
+            }
+        } else if u.is_bomber {
+            return PlaneTacticalBrief {
+                nation_zh: "美系",
+                role_zh: "美军空中堡垒 / 战略轰炸机",
+                role_ascii: "US Multi-Engine Strategic Bomber",
+                ai_verdict_zh: "战雷原版拆包美系多发轰炸机: 完整多发星型螺旋桨动画、超大翼展真实气动与超高机体结构耐久，已配置可操控前射防卫机枪。",
+                ai_verdict_ascii: "Unpacked WT US Heavy Bomber: multi-prop animations, authentic heavy airframe & rugged defensive fire.",
+                tactics_zh: "推荐打法: 发挥重型轰炸机超高耐久与稳健飞行姿态，迎头压制来袭截击机群。",
+                tactics_ascii: "Tactics: Use heavy structural durability and steady aim to suppress incoming interceptors.",
+            };
+        } else if u.is_assault {
+            return PlaneTacticalBrief {
+                nation_zh: "美系",
+                role_zh: "美军俯冲轰炸 / 对地强击机",
+                role_ascii: "US Naval Dive Bomber / Heavy Attacker",
+                ai_verdict_zh: "战雷原版拆包美系强击机: 坚固耐打星型机身搭载密集.50机枪或大口径20/37/75mm前射炮组，低空瞬时转向稳健且火力凶猛。",
+                ai_verdict_ascii: "Unpacked WT US Attacker: sturdy airframe with heavy .50 cal or 20/37/75mm forward firepower.",
+                tactics_zh: "推荐打法: 善用坚固机体与大口径前射火力迎头截击，拉大襟翼做低速防御反杀。",
+                tactics_ascii: "Tactics: Punish head-ons with heavy nose armament and use flaps for tight defensive turns.",
+            };
+        } else if u.is_biplane {
+            return PlaneTacticalBrief {
+                nation_zh: "美系",
+                role_zh: "美军战前舰载双翼格斗机",
+                role_ascii: "US Navy Interwar Biplane Fighter",
+                ai_verdict_zh: "战雷原版拆包美系双翼机: 超轻翼载配合敏捷滚转与稳定机鼻火力，近距低速缠斗极易绕进对手内圈。",
+                ai_verdict_ascii: "Unpacked WT US Biplane: light wing loading & crisp agility for tight low-speed dogfights.",
+                tactics_zh: "推荐打法: 主动拉近拖入低速水平盘旋咬死六点持续输出，避免高速大俯冲。",
+                tactics_ascii: "Tactics: Pull targets into tight low-speed turns and stay glued to their six.",
+            };
+        } else {
+            return PlaneTacticalBrief {
+                nation_zh: "美系",
+                role_zh: "美军二战高速能量主力战机",
+                role_ascii: "US WWII High-Speed Energy Fighter",
+                ai_verdict_zh: "战雷原版拆包美系战机: 真实战雷空战质量、大马力星型/液冷引擎与充足.50/20mm备弹，高速俯冲红线与中远距火力压制极强。",
+                ai_verdict_ascii: "Unpacked WT US Fighter: authentic WT mass, high dive Vne & abundant .50 cal / 20mm firepower.",
+                tactics_zh: "推荐打法: 保持高速能量打BZ俯冲截击与高悠悠，善用平直弹道中远距精准点射。",
+                tactics_ascii: "Tactics: Stay fast with Boom-and-Zoom passes and flat-shooting medium-range bursts.",
+            };
+        }
+    }
+    if let Some(u) = openthunder::gbr_tree_data::find_gbr_extra(plane_name) {
+        if u.id.contains("Typhoon FGR") || u.id.contains("Typhoon (AESA)") || u.id.contains("JAS39") {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "皇家空军鸭式三角翼四代半超音速战机",
+                role_ascii: "RAF Canard-Delta 4.5-Gen Supersonic Fighter",
+                ai_verdict_zh: "战雷原版拆包欧洲台风/鹰狮战机: 配备EJ200/RM12原版加力引擎与尾焰、极高推重比与27mm毛瑟BK-27高初速转膛机炮，超音速加速与瞬时盘旋兼备。",
+                ai_verdict_ascii: "Unpacked WT Eurofighter/Gripen: authentic Typhoon EJ200 jet & afterburner audio, extreme T/W & 27mm BK-27.",
+                tactics_zh: "推荐打法: 全加力压制垂直能量并善用鸭翼大迎角瞬转切入射击窗口，BK-27短点即可摧毁目标。",
+                tactics_ascii: "Tactics: Dominate vertical energy on full burner and snap-turn with canard authority for 27mm kills.",
+            };
+        } else if u.id.contains("Harrier") {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "英国垂直起降矢量喷气强击机 (鹞式)",
+                role_ascii: "British V/STOL Harrier Jet Fighter-Bomber",
+                ai_verdict_zh: "战雷原版拆包英系鹞式战机: 佩加索斯大推力涡扇引擎带来惊人低空加速与爬升率，搭载30mm ADEN或25mm ADEN 25转膛航炮火力凶猛。",
+                ai_verdict_ascii: "Unpacked WT British Harrier: monstrous Pegasus low-alt thrust-to-weight & rapid 30mm/25mm ADEN cannons.",
+                tactics_zh: "推荐打法: 利用超高推重比打垂直能量压制与低空高速切入，贴近用ADEN转膛炮瞬间击溃敌机。",
+                tactics_ascii: "Tactics: Exploit monstrous low-alt acceleration and shred targets inside 600m with ADEN cannons.",
+            };
+        } else if u.is_jet {
+            if u.mach_max >= 1.65 {
+                return PlaneTacticalBrief {
+                    nation_zh: "英系",
+                    role_zh: "皇家空军超音速加力喷气战机",
+                    role_ascii: "RAF Supersonic Afterburning Jet",
+                    ai_verdict_zh: "战雷原版拆包英系超音速喷气机: 真实战雷高速气动与加力燃烧室推力，配备3D加力尾焰、战雷原声喷气音效与高初速机炮。",
+                    ai_verdict_ascii: "Unpacked WT Supersonic RAF Jet: authentic supersonic FM, 3D afterburner & heavy rotary/revolver cannons.",
+                    tactics_zh: "推荐打法: 按住 Shift 开启全加力抢占速度与高度，高速切入用密集航炮短点终结战斗。",
+                    tactics_ascii: "Tactics: Engage full afterburner to dictate speed & altitude; strike in high-speed passes.",
+                };
+            } else if u.is_assault || u.is_bomber {
+                return PlaneTacticalBrief {
+                    nation_zh: "英系",
+                    role_zh: "英军喷气攻击 / 战术轰炸机",
+                    role_ascii: "British Jet Attacker / Bomber",
+                    ai_verdict_zh: "战雷原版拆包英系喷气强击与堪培拉/掠夺者平台: 坚固耐打结构配合强劲喷气巡航速度与20/30mm航炮武装。",
+                    ai_verdict_ascii: "Unpacked WT British Jet Striker/Bomber: durable hull, brisk jet speed & punchy 20mm/30mm cannons.",
+                    tactics_zh: "推荐打法: 善用高速直线突袭与能量拉高重整，避免低速纠缠。",
+                    tactics_ascii: "Tactics: Keep speed high in straight slashing passes and zoom climbs.",
+                };
+            } else {
+                return PlaneTacticalBrief {
+                    nation_zh: "英系",
+                    role_zh: "皇家空军冷战喷气战斗机",
+                    role_ascii: "Cold War RAF / Fleet Air Arm Jet Fighter",
+                    ai_verdict_zh: "战雷原版拆包英系早期/冷战喷气机: 流星/吸血鬼/猎人/海鹰一脉相承的优雅盘旋与4门西斯帕诺/ADEN集中机鼻火力。",
+                    ai_verdict_ascii: "Unpacked WT Cold War British Jet: graceful turn handling paired with 4x nose Hispano/ADEN firepower.",
+                    tactics_zh: "推荐打法: 保持600+ km/h高速巡航，靠机鼻四联航炮中近距精准点射一击制胜。",
+                    tactics_ascii: "Tactics: Hold 600+ km/h energy and hammer targets with concentrated 4x nose cannon bursts.",
+                };
+            }
+        } else if u.is_bomber {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "皇家空军多发重型轰炸机",
+                role_ascii: "RAF Multi-Engine Heavy Bomber",
+                ai_verdict_zh: "战雷原版拆包英系兰开斯特/哈利法克斯/惠灵顿轰炸机: 原版兰开斯特四发梅林音效、完整多发螺旋桨动画与超高结构耐久。",
+                ai_verdict_ascii: "Unpacked WT RAF Bomber: authentic Lancaster 4x Merlin audio, multi-prop animations & heavy durability.",
+                tactics_zh: "推荐打法: 发挥重型机体超高耐久稳健飞航，用密集防卫机枪弹幕压制来袭截击机。",
+                tactics_ascii: "Tactics: Leverage high structural HP and steady defensive fire against interceptors.",
+            };
+        } else if u.is_assault {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "英军双发重战 / 强击截击机",
+                role_ascii: "British Twin-Engine Heavy Fighter / Attacker",
+                ai_verdict_zh: "战雷原版拆包蚊式/英俊战士/大黄蜂重型战机: 双发澎湃动力配四门机鼻20mm西斯帕诺或57mm莫林斯/40mm维克斯重炮，迎头毁伤极其恐怖。",
+                ai_verdict_ascii: "Unpacked WT British Heavy Fighter: twin-engine power with nose 4x 20mm Hispanos or 40mm/57mm cannons.",
+                tactics_zh: "推荐打法: 善用机鼻集中重炮火力果断迎头截射，保持速度打高悠悠避免低速死缠。",
+                tactics_ascii: "Tactics: Dominate head-ons with concentrated nose cannons and maintain speed in sweeping passes.",
+            };
+        } else if u.is_biplane {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "皇家空军 / 舰队航空兵双翼格斗机",
+                role_ascii: "RAF / Fleet Air Arm Biplane Turnfighter",
+                ai_verdict_zh: "战雷原版拆包英系狂怒/猎手/海斗士/剑鱼双翼机: 超大双翼升力实现极小盘旋半径，搭配战雷原声.303维克斯机枪近身缠斗无往不利。",
+                ai_verdict_ascii: "Unpacked WT British Biplane: tightest turn radius with authentic .303 Vickers machine gun fire.",
+                tactics_zh: "推荐打法: 拖入低速水平绕圈粘死敌机六点持续扫射，避免高速大角度俯冲。",
+                tactics_ascii: "Tactics: Force tight low-speed turnfights and glue to bandit tails.",
+            };
+        } else {
+            return PlaneTacticalBrief {
+                nation_zh: "英系",
+                role_zh: "皇家空军主力活塞战斗机",
+                role_ascii: "RAF / Fleet Air Arm WWII Piston Fighter",
+                ai_verdict_zh: "战雷原版拆包英系喷火/海喷/飓风/海怒战机: 真实战雷梅林/格里芬/星型动力与原版声浪，兼顾优雅盘旋敏捷与高初速西斯帕诺航炮火力。",
+                ai_verdict_ascii: "Unpacked WT British Fighter: authentic Merlin/Griffon/radial audio, crisp turn agility & Hispano punch.",
+                tactics_zh: "推荐打法: 中低速切内弯压制重型对手，借西斯帕诺平直弹道中距截射要害。",
+                tactics_ascii: "Tactics: Out-turn heavy fighters at medium speed and snipe with flat-shooting 20mm Hispanos.",
+            };
+        }
+    }
+    if let Some(u) = openthunder::jpn_tree_data::find_jpn_extra(plane_name) {
+        if u.id == "Ki-200" {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "日系无尾火箭动力截击机 (秋水)",
+                role_ascii: "Japanese Rocket-Powered Interceptor (Shusui)",
+                ai_verdict_zh: "战雷原版拆包秋水火箭战机: 搭载原版火箭发动机轰鸣与极端推重比，几乎垂直爬升并配备双30mm五式重炮瞬间解体敌机。",
+                ai_verdict_ascii: "Unpacked WT Ki-200 Shusui: authentic rocket motor roar, vertical climb & twin 30mm Type 5 cannons.",
+                tactics_zh: "推荐打法: 发挥逆天火箭推重比打极致垂直大回环，俯冲贴近用30mm重炮一击必杀。",
+                tactics_ascii: "Tactics: Dominate vertically with rocket thrust and erase targets with twin 30mm snapshots.",
+            };
+        } else if u.id == "J7W1" {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "日系后推鸭式高空截击机 (震电)",
+                role_ascii: "Japanese Canard-Pusher Interceptor (Shinden)",
+                ai_verdict_zh: "战雷原版拆包震电鸭翼推进式战机: 机鼻集中四门30mm五式机炮零交汇误差，高空极速与俯冲红线极佳，迎头对射近乎无敌。",
+                ai_verdict_ascii: "Unpacked WT J7W1 Shinden: iconic canard-pusher layout with 4x nose 30mm Type 5 cannons.",
+                tactics_zh: "推荐打法: 善用高速俯冲与机鼻四门30mm迎头截击，保持高速切忌陷入低速绕圈。",
+                tactics_ascii: "Tactics: Pure high-speed BnZ & lethal 4x30mm head-ons; never slow-turnfight.",
+            };
+        } else if u.is_jet {
+            if u.mach_max >= 1.70 {
+                return PlaneTacticalBrief {
+                    nation_zh: "日系",
+                    role_zh: "空自 / 东盟现代超音速加力战机",
+                    role_ascii: "JASDF / ASEAN Supersonic Afterburning Jet",
+                    ai_verdict_zh: "战雷原版拆包日系超音速战机 (F-15J/F-2A/F-4EJ/F-16AJ/T-2/苏-30MKM): 真实战雷加力推力、3D尾焰、F-4EJ/涡扇原声及火神/GSh/BK-27航炮。",
+                    ai_verdict_ascii: "Unpacked WT Supersonic Japan Jet: real afterburner thrust, 3D cones & authentic jet/cannon audio.",
+                    tactics_zh: "推荐打法: 按住 Shift 全加力掌控高空高速主动权，切入窗口用高射速航炮精准短点。",
+                    tactics_ascii: "Tactics: Engage WEP afterburner to dictate speed & vertical energy; finish with rapid cannon bursts.",
+                };
+            } else {
+                return PlaneTacticalBrief {
+                    nation_zh: "日系",
+                    role_zh: "战后喷气截击 / 对地支援机",
+                    role_ascii: "Post-War Jet Fighter / Strike Aircraft",
+                    ai_verdict_zh: "战雷原版拆包日系橘花/佩刀/阿尔法喷气/天鹰喷气平台: 敏捷高速滚转配合原版喷气声浪与集中机鼻火力。",
+                    ai_verdict_ascii: "Unpacked WT Post-War Jet: agile high-speed handling with WT jet audio & punchy nose armament.",
+                    tactics_zh: "推荐打法: 保持600+ km/h巡航能量打高速掠袭与垂直高悠悠。",
+                    tactics_ascii: "Tactics: Keep speed above 600 km/h for slashing passes and vertical sweeps.",
+                };
+            }
+        } else if u.is_bomber {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "日系多发重型轰炸机 / 舰攻 / 水上飞行艇",
+                role_ascii: "Japanese Bomber / Flying Boat / Carrier Attacker",
+                ai_verdict_zh: "战雷原版拆包连山/深山/二式大艇/一式陆攻/流星平台: 完整多发螺旋桨动画与大翼展气动，已配置前射防卫/俯冲火力。",
+                ai_verdict_ascii: "Unpacked WT Japanese Bomber/Flying Boat: multi-prop animation, wide-span FM & playable gunnery.",
+                tactics_zh: "推荐打法: 借大型机体稳健航线与防卫火力压制来袭截击机，流星/彗星亦可俯冲切入空战。",
+                tactics_ascii: "Tactics: Hold steady flight paths to hammer interceptors; agile dive bombers can slash opportunistically.",
+            };
+        } else if u.is_assault {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "日系大口径双发重型截击机",
+                role_ascii: "Japanese Heavy Twin-Engine Cannon Interceptor",
+                ai_verdict_zh: "战雷原版拆包屠龙/Ki-102/Ki-109/Ki-93双发重战: 搭载37mm/57mm/75mm战雷原声巨炮，一发高爆弹即可瞬间撕碎任何目标。",
+                ai_verdict_ascii: "Unpacked WT Japanese Heavy Interceptor: twin-engine frame carrying devastating 37/57/75mm cannons.",
+                tactics_zh: "推荐打法: 善用双发爬升抢占高空势能，近距稳准预判提前量用大口径机鼻巨炮一击必杀。",
+                tactics_ascii: "Tactics: Climb high and line up clean close-range shots with massive nose cannons.",
+            };
+        } else if u.is_biplane {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "九五式双翼 / 零式水观超轻格斗机",
+                role_ascii: "Japanese Ultralight Biplane Turnfighter",
+                ai_verdict_zh: "战雷原版拆包日系双翼轻战: 极致轻盈翼载实现原地掉头级盘旋半径，近距低速狗斗轻松咬死对手六点。",
+                ai_verdict_ascii: "Unpacked WT Japanese Biplane: featherweight wing loading for effortless low-speed turnfights.",
+                tactics_zh: "推荐打法: 强迫敌机进入低速近距绕圈，贴死尾部持续扫射座舱与引擎。",
+                tactics_ascii: "Tactics: Drag every opponent into slow turning circles and hose their six.",
+            };
+        } else {
+            return PlaneTacticalBrief {
+                nation_zh: "日系",
+                role_zh: "日系轻量化高机动主力战机",
+                role_ascii: "Japanese High-Agility WWII Fighter",
+                ai_verdict_zh: "战雷原版拆包零战/烈风/雷电/紫电/飞燕/五式战/疾风: 真实战雷低翼载气动、星型/液冷原声引擎及20mm九九式/Ho-5航炮。",
+                ai_verdict_ascii: "Unpacked WT Japanese Fighter: authentic low wing loading, radial/inline audio & lethal 20mm cannons.",
+                tactics_zh: "推荐打法: 发挥极佳瞬盘与爬升优势抢占内圈，用20mm机炮近中距精准短点终结对手。",
+                tactics_ascii: "Tactics: Seize the inside turn circle with superior agility and finish cleanly with 20mm bursts.",
+            };
+        }
+    }
+    if let Some(u) = openthunder::ger_tree_data::find_ger_extra(plane_name) {
+        if u.id.starts_with("Me 163") {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军无尾火箭动力截击机 (彗星)",
+                role_ascii: "Luftwaffe Rocket-Powered Interceptor (Komet)",
+                ai_verdict_zh: "战雷原版拆包Me 163彗星火箭战机: 搭载原版火箭发动机咆哮与逆天推重比，近乎垂直爬升并配备双30mm MK 108或20mm MG 151高爆航炮。",
+                ai_verdict_ascii: "Unpacked WT Me 163 Komet: authentic rocket motor roar, vertical climb & lethal 30mm/20mm firepower.",
+                tactics_zh: "推荐打法: 借极端推重比打垂直能量陷阱，高速掠袭用双炮短点瞬间解体敌机。",
+                tactics_ascii: "Tactics: Dictate vertical energy with rocket thrust and shred targets in slashing bursts.",
+            };
+        } else if u.id.starts_with("Ho 229") {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军全飞翼喷气隐身原型机 (蝙蝠)",
+                role_ascii: "Luftwaffe Flying-Wing Jet Fighter (Horten)",
+                ai_verdict_zh: "战雷原版拆包Ho 229飞翼喷气战机: 无尾飞翼带来超低翼载与惊人水平瞬盘，内置双30mm MK 103高初速穿甲高爆炮一轮即可撕碎目标。",
+                ai_verdict_ascii: "Unpacked WT Ho 229 V3: iconic flying wing with outrageous turn rate & twin 30mm MK 103 cannons.",
+                tactics_zh: "推荐打法: 发挥中高速逆天水平盘旋半径切入内弯，用双30mm MK 103高初速连射终结对手。",
+                tactics_ascii: "Tactics: Out-turn nearly every jet on the deck and hammer them with twin high-velocity 30mm MK 103s.",
+            };
+        } else if u.id.starts_with("EF-2000") {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德国空军欧洲台风四代半超音速战机",
+                role_ascii: "Luftwaffe Eurofighter EF-2000 4.5-Gen Jet",
+                ai_verdict_zh: "战雷原版拆包德国空军EF-2000台风: 配备EJ200双发加力原声与3D尾焰、2.46马赫红线、鸭翼大迎角瞬转及27mm毛瑟BK-27转膛炮。",
+                ai_verdict_ascii: "Unpacked WT Luftwaffe EF-2000: authentic EJ200 jet & afterburner audio, Mach 2.46 & 27mm BK-27.",
+                tactics_zh: "推荐打法: 全加力主导垂直空域并善用鸭式三角翼瞬时指向，BK-27高初速短点即分胜负。",
+                tactics_ascii: "Tactics: Rule vertical energy on full afterburner and snap-shoot with 27mm BK-27 bursts.",
+            };
+        } else if u.is_jet {
+            if u.mach_max >= 1.65 {
+                return PlaneTacticalBrief {
+                    nation_zh: "德系",
+                    role_zh: "联邦/人民军/瑞士超音速加力战机",
+                    role_ascii: "German / Swiss Supersonic Afterburning Jet",
+                    ai_verdict_zh: "战雷原版拆包德系超音速战机 (MiG-29G/狂风IDS/F-4F/F-104G/幻影IIIS/瑞士F/A-18C): 真实战雷加力气动、3D尾焰与原版喷气及航炮音效。",
+                    ai_verdict_ascii: "Unpacked WT Supersonic German Jet: real afterburner FM, 3D cones & authentic jet/cannon audio.",
+                    tactics_zh: "推荐打法: 按住 Shift 开启全加力抢占高空高速势能，俯冲切入并用高射速机炮精准点射。",
+                    tactics_ascii: "Tactics: Engage full afterburner for altitude & speed dominance; finish with rapid cannon bursts.",
+                };
+            } else {
+                return PlaneTacticalBrief {
+                    nation_zh: "德系",
+                    role_zh: "德军初代 / 冷战喷气战机与轰炸机",
+                    role_ascii: "German Early / Cold War Jet Aircraft",
+                    ai_verdict_zh: "战雷原版拆包Me 262燕子/He 162国民战机/Ar 234闪电/CL-13佩刀/G.91平台: 澎湃涡喷加速与四门30mm MK 108或50mm BK 5机鼻重炮。",
+                    ai_verdict_ascii: "Unpacked WT German Jet: brisk turbojet energy paired with devastating 30mm/50mm nose firepower.",
+                    tactics_zh: "推荐打法: 严格保持650+ km/h高速能量打直线掠袭与大垂直回环，绝不低速平盘。",
+                    tactics_ascii: "Tactics: Stay fast above 650 km/h in straight Boom-and-Zoom sweeps; never slow-turn.",
+                };
+            }
+        } else if u.is_bomber {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军双发 / 四发远程战略轰炸机",
+                role_ascii: "Luftwaffe Multi-Engine Bomber",
+                ai_verdict_zh: "战雷原版拆包He 111/Ju 88/Me 264/He 177狮鹫/Fw 200秃鹰轰炸机: 原版多发重轰引擎声浪、完整多桨动画与超高结构耐久。",
+                ai_verdict_ascii: "Unpacked WT Luftwaffe Bomber: authentic heavy bomber audio, multi-prop animation & high durability.",
+                tactics_zh: "推荐打法: 借重型轰炸机高耐久稳健巡航，用前射/防卫MG 151与MG 131火力压制来袭敌机。",
+                tactics_ascii: "Tactics: Leverage high HP and steady defensive fire to punish interceptors.",
+            };
+        } else if u.is_assault {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军俯冲轰炸 / 反坦克重炮强击机",
+                role_ascii: "Luftwaffe Stuka / Heavy Cannon Destroyer",
+                ai_verdict_zh: "战雷原版拆包斯图卡/Hs 129鸭子/Bf 110/Me 410/Do 335箭式重战: 原版尤莫斯图卡引擎声及37mm BK 3.7 / 50mm BK 5 / 75mm BK 7.5反坦克重炮。",
+                ai_verdict_ascii: "Unpacked WT Luftwaffe Attacker: authentic Stuka/DB audio & thunderous 37/50/75mm BK cannons.",
+                tactics_zh: "推荐打法: 发挥极强机鼻集中炮组与厚重机身果断迎头截射，高空高速掠袭轰杀重型目标。",
+                tactics_ascii: "Tactics: Dominate head-ons with heavy nose cannons and run fast slashing attacks.",
+            };
+        } else if u.is_biplane {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军战前双翼格斗 / 强击机",
+                role_ascii: "Luftwaffe Interwar Biplane Fighter",
+                ai_verdict_zh: "战雷原版拆包He 51/Hs 123双翼机: 超轻翼载配合敏捷低速盘旋与双联7.92mm MG 17机鼻射速，近身格斗极易绕进对手内圈。",
+                ai_verdict_ascii: "Unpacked WT Luftwaffe Biplane: tight low-speed turning paired with rapid nose MG 17 fire.",
+                tactics_zh: "推荐打法: 主动拖入低速水平绕圈咬死六点持续扫射，避免高速大角度俯冲。",
+                tactics_ascii: "Tactics: Pull targets into slow turnfights and stay glued to their tail.",
+            };
+        } else {
+            return PlaneTacticalBrief {
+                nation_zh: "德系",
+                role_zh: "德军高速垂直能量主力战机",
+                role_ascii: "Luftwaffe High-Climb Energy Fighter",
+                ai_verdict_zh: "战雷原版拆包Bf 109 / Fw 190 / Ta 152主力战机: 真实战雷DB液冷/BMW星型动力、惊人爬升与滚转率及20mm MG 151薄壳弹秒杀火力。",
+                ai_verdict_ascii: "Unpacked WT Luftwaffe Fighter: fierce climb/roll authority with lethal 20mm MG 151/20 Minengeschoss.",
+                tactics_zh: "推荐打法: 抢占高空能量打垂直高悠悠与高速BZ俯冲截击，MG 151短点即可重创机翼。",
+                tactics_ascii: "Tactics: Seize altitude for High Yo-Yo & Boom-and-Zoom passes; crisp MG 151 bursts shatter wings.",
+            };
+        }
+    }
     let k = plane_name.to_ascii_lowercase();
     if k.contains("p-36") {
         PlaneTacticalBrief {
@@ -367,7 +833,8 @@ impl Plugin for SpawnMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SpawnState>()
             .init_resource::<PendingPlaneSwitch>()
-            .add_systems(Startup, (init_spawn, spawn_menu_ui).chain())
+            .add_systems(Startup,init_spawn)
+            .add_systems(PostStartup,spawn_menu_ui)
             .add_systems(Update, (spawn_menu_input, update_spawn_ui));
     }
 }
@@ -395,134 +862,110 @@ fn init_spawn(mut state: ResMut<SpawnState>, registry: Res<AircraftRegistry>) {
     state.choosing = !crate::p0_probe::instant_combat_enabled();
 }
 
-fn spawn_menu_ui(mut commands: Commands, registry: Res<AircraftRegistry>) {
-    let show = !crate::p0_probe::instant_combat_enabled();
+fn spawn_menu_ui(mut commands: Commands, art: Res<Stationery>) {
     commands
         .spawn((
             Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                display: if show { Display::Flex } else { Display::None },
-                flex_direction: FlexDirection::Column,
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                padding: UiRect::all(px(32)),
-                row_gap: px(16),
-                ..default()
+                display: Display::None,
+                ..at(0., 0., 100., 100.)
             },
-            BackgroundColor(Color::srgba(0.04, 0.06, 0.09, 0.94)),
+            BackgroundColor(INK),
             GlobalZIndex(20),
             SpawnRoot,
         ))
-        .with_children(|parent| {
-            parent.spawn((
-                Text::new("选择战机 · 冠军AI试飞档案"),
+        .with_children(|p| {
+            p.spawn((at(0., 0., 100., 100.), art.scene(1)));
+            block(p, at(0., 0., 100., 100.), BG_OVERLAY_DARK);
+            p.spawn((at(2., 2., 14., 10.), sprite(&art.title, Color::WHITE)));
+            p.spawn((
+                at(18., 4.2, 64., 7.),
+                Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(30.0),
+                    font_size: FontSize::Vw(2.32),
                     ..default()
                 },
-                TextColor(Color::srgb(0.95, 0.97, 1.0)),
+                TextColor(PAPER),
                 SpawnTitle,
             ));
-            parent.spawn((
-                Text::new("↑/↓ 或 W/S 切换机型    Enter 立即升空接战    Esc 返回"),
+            p.spawn((
+                at(2.5, 91., 94., 6.),
+                Text::new(""),
                 TextFont {
-                    font_size: FontSize::Px(15.0),
+                    font_size: FontSize::Vw(1.39),
                     ..default()
                 },
-                TextColor(Color::srgb(0.66, 0.72, 0.80)),
+                TextColor(PAPER),
                 SpawnSubtitle,
             ));
-
-            // Two-column layout: Left = aircraft roster, Right = live tactical dossier.
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::FlexStart,
-                    justify_content: JustifyContent::Center,
-                    column_gap: px(28),
-                    width: percent(90),
-                    max_width: px(1080.0),
+            for row in 0..9usize {
+                p.spawn((
+                    Button,
+                    Node {
+                        padding: UiRect {
+                            left: vw(2.0),
+                            top: vh(2.2),
+                            ..default()
+                        },
+                        border: UiRect::bottom(px(1.)),
+                        ..at(2., 16. + 8. * row as f32, 32., 7.9)
+                    },
+                    BorderColor::all(BORDER_SUBTLE),
+                    BackgroundColor(INK),
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.25),
+                        ..default()
+                    },
+                    TextColor(PAPER),
+                    SpawnItem(row),
+                ));
+            }
+            block(p, at(36., 15., 61.5, 73.), PANEL_BG);
+            p.spawn((
+                at(38., 17., 30., 30.),
+                painting(crate::roguelike::STARTER_PLANES[0]),
+                DossierPrint,
+            ));
+            p.spawn((
+                at(70., 24., 25., 19.),
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Vw(1.88),
                     ..default()
-                })
-                .with_children(|row| {
-                    // Left column: aircraft list.
-                    row.spawn((
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(10),
-                            padding: UiRect::all(px(18)),
-                            min_width: px(320.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.08, 0.11, 0.16, 0.90)),
-                    ))
-                    .with_children(|list| {
-                        for (index, spec) in registry.specs.iter().enumerate() {
-                            list.spawn((
-                                Text::new(spec.name.clone()),
-                                TextFont {
-                                    font_size: FontSize::Px(21.0),
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                                SpawnItem(index),
-                            ));
-                        }
-                    });
-
-                    // Right column: WT specs + Champion AI tactical verdict.
-                    row.spawn((
-                        Node {
-                            flex_direction: FlexDirection::Column,
-                            row_gap: px(12),
-                            padding: UiRect::all(px(22)),
-                            flex_grow: 1.0,
-                            max_width: px(680.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(0.08, 0.11, 0.16, 0.90)),
-                    ))
-                    .with_children(|card| {
-                        card.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: FontSize::Px(23.0),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(1.0, 0.86, 0.36)),
-                            SpawnDossierHeader,
-                        ));
-                        card.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: FontSize::Px(16.0),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.78, 0.92, 1.0)),
-                            SpawnDossierStats,
-                        ));
-                        card.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: FontSize::Px(16.0),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.96, 0.94, 0.88)),
-                            SpawnDossierAiVerdict,
-                        ));
-                        card.spawn((
-                            Text::new(""),
-                            TextFont {
-                                font_size: FontSize::Px(16.0),
-                                ..default()
-                            },
-                            TextColor(Color::srgb(0.62, 0.96, 0.68)),
-                            SpawnDossierTactics,
-                        ));
-                    });
-                });
+                },
+                TextColor(ACCENT_GOLD),
+                SpawnDossierHeader,
+            ));
+            p.spawn((
+                at(38., 48., 57., 14.),
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Vw(1.11),
+                    ..default()
+                },
+                TextColor(TEXT_SECONDARY),
+                SpawnDossierStats,
+            ));
+            p.spawn((
+                at(38., 63., 57., 12.),
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Vw(1.17),
+                    ..default()
+                },
+                TextColor(PAPER),
+                SpawnDossierAiVerdict,
+            ));
+            p.spawn((
+                at(38., 75., 57., 12.),
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Vw(1.17),
+                    ..default()
+                },
+                TextColor(ACCENT_CYAN),
+                SpawnDossierTactics,
+            ));
         });
 }
 
@@ -540,6 +983,7 @@ fn spawn_menu_input(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     existing: Query<Entity, With<PlayerControlled>>,
+    row_clicks: Query<(&Interaction, &SpawnItem), Changed<Interaction>>,
 ) {
     if !state.choosing {
         return;
@@ -549,22 +993,64 @@ fn spawn_menu_input(
             return;
         }
     }
-    let count = registry.specs.len();
-    if count == 0 {
+    if registry.specs.is_empty() {
         return;
     }
 
+    // Switch nation filter tabs with A/D or Left/Right!
+    let mut filter_changed = false;
+    if keys.just_pressed(KeyCode::KeyA) || keys.just_pressed(KeyCode::ArrowLeft) {
+        state.nation_filter = (state.nation_filter + NATION_FILTERS.len() - 1) % NATION_FILTERS.len();
+        filter_changed = true;
+    }
+    if keys.just_pressed(KeyCode::KeyD) || keys.just_pressed(KeyCode::ArrowRight) {
+        state.nation_filter = (state.nation_filter + 1) % NATION_FILTERS.len();
+        filter_changed = true;
+    }
+
+    let list = filtered_indices(&registry, state.nation_filter);
+    if list.is_empty() {
+        return;
+    }
+    if filter_changed || !list.contains(&state.selected) {
+        state.selected = list[0];
+    }
+    let mut pos = list.iter().position(|&idx| idx == state.selected).unwrap_or(0);
+
     if keys.just_pressed(KeyCode::ArrowUp) || keys.just_pressed(KeyCode::KeyW) {
-        state.selected = state.selected.saturating_sub(1);
+        pos = pos.saturating_sub(1);
     }
     if keys.just_pressed(KeyCode::ArrowDown) || keys.just_pressed(KeyCode::KeyS) {
-        state.selected = (state.selected + 1).min(count - 1);
+        pos = (pos + 1).min(list.len() - 1);
     }
+    if keys.just_pressed(KeyCode::PageUp) {
+        pos = pos.saturating_sub(9);
+    }
+    if keys.just_pressed(KeyCode::PageDown) {
+        pos = (pos + 9).min(list.len() - 1);
+    }
+
+    let page_start = (pos / 9) * 9;
+    let mut clicked_confirm = false;
+    for (inter, item) in &row_clicks {
+        if *inter == Interaction::Pressed {
+            let target_pos = page_start + item.0;
+            if target_pos < list.len() {
+                if target_pos == pos {
+                    clicked_confirm = true;
+                } else {
+                    pos = target_pos;
+                }
+            }
+        }
+    }
+    state.selected = list[pos];
+
     if keys.just_pressed(KeyCode::Escape) && !existing.is_empty() {
         state.choosing = false;
         return;
     }
-    if !(keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space)) {
+    if !(clicked_confirm || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Space)) {
         return;
     }
 
@@ -616,25 +1102,55 @@ fn spawn_menu_input(
 
 fn format_stats(spec: &AircraftSpec, cjk: bool) -> String {
     let wing_load = spec.mass / spec.wing_area.max(1.0);
-    let wep_hp = (spec.max_power * if spec.has_wep { spec.wep_multiplier } else { 1.0 }) / 745.7;
     let vne_kmh = spec.max_ias * 3.6;
     let roll_lock = spec.aileron_effective_speed * 3.6;
     let guns = spec
         .guns
         .iter()
-        .map(|g| format!("{}x{}({:.0}mm/{})", g.muzzles.len(), g.name, g.caliber_mm, g.ammo))
+        .map(|g| {
+            format!(
+                "{}x{}({:.0}mm/{})",
+                g.muzzles.len(),
+                g.name,
+                g.caliber_mm,
+                g.ammo
+            )
+        })
         .collect::<Vec<_>>()
         .join(" + ");
-    if cjk {
-        format!(
-            "战雷实测参数:\n空战质量 {:.0} kg  |  翼面积 {:.1} m2  |  翼载荷 {:.0} kg/m2\n加力功率 {:.0} hp  |  极限速度 Vne {:.0} km/h  |  副翼锁舵 {:.0} km/h\n机载武装: {guns}",
-            spec.mass, spec.wing_area, wing_load, wep_hp, vne_kmh, roll_lock
-        )
+    if spec.is_jet {
+        let dry_kn = spec.static_thrust / 1000.0;
+        let wet_kn = dry_kn * if spec.has_wep { spec.wep_multiplier } else { 1.0 };
+        if cjk {
+            format!(
+                "战雷喷气实测参数:\n空战质量 {:.0} kg  |  翼面积 {:.1} m2  |  翼载荷 {:.0} kg/m2\n军用推力 {:.1} kN (加力 {:.1} kN)  |  极限表速 {:.0} km/h  |  最大马赫 M{:.2}\n机载武装: {guns}",
+                spec.mass, spec.wing_area, wing_load, dry_kn, wet_kn, vne_kmh, spec.stiffening_mach
+            )
+        } else {
+            format!(
+                "WT Jet Specs:\nMass {:.0} kg | Wing {:.1} m2 | Loading {:.0} kg/m2\nThrust {:.1} kN (AB {:.1} kN) | Vne {:.0} km/h | Max M{:.2}\nGuns: {guns}",
+                spec.mass, spec.wing_area, wing_load, dry_kn, wet_kn, vne_kmh, spec.stiffening_mach
+            )
+        }
     } else {
-        format!(
-            "WT Flight Specs:\nMass {:.0} kg | Wing {:.1} m2 | Loading {:.0} kg/m2\nWEP {:.0} hp | Vne {:.0} km/h | Aileron lock {:.0} km/h\nGuns: {guns}",
-            spec.mass, spec.wing_area, wing_load, wep_hp, vne_kmh, roll_lock
-        )
+        let wep_hp = (spec.max_power
+            * if spec.has_wep {
+                spec.wep_multiplier
+            } else {
+                1.0
+            })
+            / 745.7;
+        if cjk {
+            format!(
+                "战雷实测参数:\n空战质量 {:.0} kg  |  翼面积 {:.1} m2  |  翼载荷 {:.0} kg/m2\n加力功率 {:.0} hp  |  极限速度 Vne {:.0} km/h  |  副翼锁舵 {:.0} km/h\n机载武装: {guns}",
+                spec.mass, spec.wing_area, wing_load, wep_hp, vne_kmh, roll_lock
+            )
+        } else {
+            format!(
+                "WT Flight Specs:\nMass {:.0} kg | Wing {:.1} m2 | Loading {:.0} kg/m2\nWEP {:.0} hp | Vne {:.0} km/h | Aileron lock {:.0} km/h\nGuns: {guns}",
+                spec.mass, spec.wing_area, wing_load, wep_hp, vne_kmh, roll_lock
+            )
+        }
     }
 }
 
@@ -644,13 +1160,98 @@ fn update_spawn_ui(
     registry: Res<AircraftRegistry>,
     font: Res<NameplateFont>,
     mut root: Query<&mut Node, With<SpawnRoot>>,
-    mut title: Query<(&mut Text, &mut TextFont), (With<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnItem>, Without<SpawnDossierHeader>, Without<SpawnDossierStats>, Without<SpawnDossierAiVerdict>, Without<SpawnDossierTactics>)>,
-    mut subtitle: Query<(&mut Text, &mut TextFont), (With<SpawnSubtitle>, Without<SpawnTitle>, Without<SpawnItem>, Without<SpawnDossierHeader>, Without<SpawnDossierStats>, Without<SpawnDossierAiVerdict>, Without<SpawnDossierTactics>)>,
-    mut items: Query<(&SpawnItem, &mut Text, &mut TextColor, &mut TextFont), (Without<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnDossierHeader>, Without<SpawnDossierStats>, Without<SpawnDossierAiVerdict>, Without<SpawnDossierTactics>)>,
-    mut header: Query<(&mut Text, &mut TextFont), (With<SpawnDossierHeader>, Without<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnItem>, Without<SpawnDossierStats>, Without<SpawnDossierAiVerdict>, Without<SpawnDossierTactics>)>,
-    mut stats: Query<(&mut Text, &mut TextFont), (With<SpawnDossierStats>, Without<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnItem>, Without<SpawnDossierHeader>, Without<SpawnDossierAiVerdict>, Without<SpawnDossierTactics>)>,
-    mut verdict: Query<(&mut Text, &mut TextFont), (With<SpawnDossierAiVerdict>, Without<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnItem>, Without<SpawnDossierHeader>, Without<SpawnDossierStats>, Without<SpawnDossierTactics>)>,
-    mut tactics: Query<(&mut Text, &mut TextFont), (With<SpawnDossierTactics>, Without<SpawnTitle>, Without<SpawnSubtitle>, Without<SpawnItem>, Without<SpawnDossierHeader>, Without<SpawnDossierStats>, Without<SpawnDossierAiVerdict>)>,
+    mut title: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierAiVerdict>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut subtitle: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnSubtitle>,
+            Without<SpawnTitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierAiVerdict>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut photo: Query<&mut Print, With<DossierPrint>>,
+    mut items: Query<
+        (
+            &SpawnItem,
+            &mut Text,
+            &mut TextColor,
+            &mut TextFont,
+            &mut Node,
+            &mut BackgroundColor,
+        ),
+        (
+            Without<SpawnRoot>,
+            Without<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierAiVerdict>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut header: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnDossierHeader>,
+            Without<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierAiVerdict>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut stats: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnDossierStats>,
+            Without<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierAiVerdict>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut verdict: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnDossierAiVerdict>,
+            Without<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierTactics>,
+        ),
+    >,
+    mut tactics: Query<
+        (&mut Text, &mut TextFont),
+        (
+            With<SpawnDossierTactics>,
+            Without<SpawnTitle>,
+            Without<SpawnSubtitle>,
+            Without<SpawnItem>,
+            Without<SpawnDossierHeader>,
+            Without<SpawnDossierStats>,
+            Without<SpawnDossierAiVerdict>,
+        ),
+    >,
 ) {
     if let Ok(mut node) = root.single_mut() {
         node.display = if state.choosing {
@@ -664,14 +1265,31 @@ fn update_spawn_ui(
     }
 
     let cjk = font.supports_cjk;
+    let list = filtered_indices(&registry, state.nation_filter);
+    let pos = list.iter().position(|&idx| idx == state.selected).unwrap_or(0);
+    let page_start = (pos / 9) * 9;
+    let (nf_zh, nf_en, _) = NATION_FILTERS[state.nation_filter.min(NATION_FILTERS.len() - 1)];
+
     if let Ok((mut t, mut tf)) = title.single_mut() {
         if tf.font != font.source {
             tf.font = font.source.clone();
         }
         **t = if cjk {
-            "选择战机 · 冠军AI试飞档案".to_string()
+            format!(
+                "选择战机  [{nf_zh}]  {:03} / {:03}  (第 {}/{} 页)",
+                pos + 1,
+                list.len().max(1),
+                pos / 9 + 1,
+                (list.len().max(1) + 8) / 9
+            )
         } else {
-            "Select Aircraft - Champion AI Dossier".to_string()
+            format!(
+                "AIRCRAFT [{nf_en}]  {:03} / {:03}  (Page {}/{})",
+                pos + 1,
+                list.len().max(1),
+                pos / 9 + 1,
+                (list.len().max(1) + 8) / 9
+            )
         };
     }
     if let Ok((mut t, mut tf)) = subtitle.single_mut() {
@@ -679,29 +1297,38 @@ fn update_spawn_ui(
             tf.font = font.source.clone();
         }
         **t = if cjk {
-            "↑/↓ 或 W/S 切换机型    Enter 立即升空接战    Esc 返回".to_string()
+            "A/D 切换国家筛选 (全部/苏系/美系/德系/英系/日系)   W/S 选择   PgUp/PgDn 翻页   Enter 升空   Esc 返回".to_string()
         } else {
-            "Up/Down or W/S: select    Enter: deploy into combat    Esc: back".to_string()
+            "A/D: Nation Filter   W/S: Select   PgUp/PgDn: Page   Enter: Fly   Esc: Back".to_string()
         };
     }
 
-    for (item, mut text, mut color, mut tf) in &mut items {
+    for (item, mut text, mut color, mut tf, mut node, mut bg) in &mut items {
+        let slot_pos = page_start + item.0;
+        let Some(&spec_idx) = list.get(slot_pos) else {
+            node.display = Display::None;
+            continue;
+        };
+        node.display = Display::Flex;
+        let is_sel = spec_idx == state.selected;
+        bg.0 = if is_sel { RED } else { INK };
         if tf.font != font.source {
             tf.font = font.source.clone();
         }
-        if let Some(spec) = registry.specs.get(item.0) {
+        if let Some(spec) = registry.specs.get(spec_idx) {
             let brief = tactical_brief(&spec.name);
-            let marker = if item.0 == state.selected { "→ " } else { "  " };
+            let br = openthunder::planes::find(&spec.name).map_or(2.0, |p| p.battle_rating);
+            let marker = if is_sel { "→ " } else { "  " };
             **text = if cjk {
-                format!("{marker}[{}] {}", brief.nation_zh, spec.name)
+                format!("{marker}[{} {:.1}] {}", brief.nation_zh, br, spec.name)
             } else {
-                format!("{} {}", if item.0 == state.selected { ">" } else { " " }, spec.name)
+                format!("{} [{:.1}] {}", if is_sel { ">" } else { " " }, br, spec.name)
             };
         }
-        *color = if item.0 == state.selected {
-            TextColor(Color::srgb(1.0, 0.86, 0.30))
+        *color = if is_sel {
+            TextColor(PAPER)
         } else {
-            TextColor(Color::srgb(0.86, 0.90, 0.95))
+            TextColor(TEXT_SECONDARY)
         };
     }
 
@@ -709,15 +1336,27 @@ fn update_spawn_ui(
         return;
     };
     let brief = tactical_brief(&spec.name);
+    if let Ok(mut img) = photo.single_mut()
+        && let Some(plane) = openthunder::planes::find(&spec.name)
+        && img.0 != plane.id
+    {
+        img.0 = plane.id;
+    }
 
     if let Ok((mut t, mut tf)) = header.single_mut() {
         if tf.font != font.source {
             tf.font = font.source.clone();
         }
+        let br = openthunder::planes::find(&spec.name).map_or(2.0, |p| p.battle_rating);
+        let wr = openthunder::planes::wt_rank(&spec.name);
+        let rlbl = openthunder::planes::rank_label(wr, cjk);
+        let zh_tag = openthunder::planes::name_zh(&spec.name)
+            .map(|z| format!(" ({z})"))
+            .unwrap_or_default();
         **t = if cjk {
-            format!("{}  [{} · {}]", spec.name, brief.nation_zh, brief.role_zh)
+            format!("{}{zh_tag}\n[{} · {rlbl} · BR {br:.1} · {}]", spec.name, brief.nation_zh, brief.role_zh)
         } else {
-            format!("{}  [{}]", spec.name, brief.role_ascii)
+            format!("{}\n[{rlbl} · BR {br:.1} · {}]", spec.name, brief.role_ascii)
         };
     }
     if let Ok((mut t, mut tf)) = stats.single_mut() {
