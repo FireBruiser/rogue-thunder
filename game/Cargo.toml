@@ -62,6 +62,8 @@ rewrite-bridge = "0.4"
 
 [features]
 default = []
+# Desktop release with an independent set of default assets and no console window.
+standalone = []
 # Optional native NVIDIA DLSS Super Resolution via Bevy 0.19 `dlss_wgpu`.
 # Requires NVIDIA DLSS SDK (`DLSS_SDK`), Vulkan SDK (`VULKAN_SDK`), and `clang` at build time.
 dlss = ["bevy/dlss"]

@@ -1,9 +1,8 @@
 //! ROGUE THUNDER 肉鸽雷霆 — a War Thunder "Air Realistic Battle"-style flight prototype.
 //!
-//! A small flight prototype: several aircraft, a simple map, a physical flight
-//! model with stalls, and a per-section damage model. There is no combat yet.
-//!
 //! Run with `cargo run --release` (or `cargo run`).
+
+#![cfg_attr(all(windows, feature = "standalone", not(test)), windows_subsystem = "windows")]
 
 mod ai;
 mod ai_arena;

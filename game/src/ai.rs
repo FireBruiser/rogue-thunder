@@ -1164,6 +1164,15 @@ fn load_cjk_nameplate_font(
             }
         }
     }
+    // Keep the Chinese UI on PCs without the optional Windows language pack.
+    #[cfg(feature = "standalone")]
+    {
+        let bytes = include_bytes!("../art/fonts/NotoSansSC.ttf");
+        nameplate_font.source = FontSource::Handle(fonts.add(Font::from_bytes(bytes.to_vec())));
+        nameplate_font.supports_cjk = true;
+        info!("Using embedded Noto Sans SC for the portable UI");
+    }
+    #[cfg(not(any(windows, feature = "standalone")))]
     let _ = (&mut fonts, &mut nameplate_font);
 }
 

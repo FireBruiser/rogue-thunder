@@ -130,6 +130,11 @@ pub fn detect_wt_game_dir() -> Option<PathBuf> {
             return Some(p);
         }
     }
+    // Portable releases use the same built-in assets on every PC unless a
+    // local asset directory was explicitly selected above.
+    if cfg!(feature = "standalone") {
+        return None;
+    }
     let candidates = [
         r"D:\WarThunderOffline\0.9.5+\client",
         r"C:\Program Files (x86)\Steam\steamapps\common\War Thunder",
