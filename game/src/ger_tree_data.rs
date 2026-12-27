@@ -56,7 +56,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 B-1",
         slug: "ger_bf_109b_2",
-        name_zh: "Bf 109 B-1",
+        name_zh: "梅塞施密特 Bf 109 B-1",
         wt_unit_id: "bf-109b_2",
         br: 1.3,
         wt_rank: 1,
@@ -91,7 +91,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 C-1",
         slug: "ger_bf_109c_1",
-        name_zh: "Bf 109 C-1",
+        name_zh: "梅塞施密特 Bf 109 C-1",
         wt_unit_id: "bf-109c_1",
         br: 2.0,
         wt_rank: 1,
@@ -126,7 +126,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 E-3",
         slug: "ger_bf_109e_3",
-        name_zh: "Bf 109 E-3",
+        name_zh: "梅塞施密特 Bf 109 E-3",
         wt_unit_id: "bf-109e-3",
         br: 2.3,
         wt_rank: 2,
@@ -162,7 +162,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 F-1",
         slug: "ger_bf_109f_1",
-        name_zh: "Bf 109 F-1",
+        name_zh: "梅塞施密特 Bf 109 F-1",
         wt_unit_id: "bf-109f-1",
         br: 2.7,
         wt_rank: 2,
@@ -198,7 +198,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 F-2",
         slug: "ger_bf_109f_2",
-        name_zh: "Bf 109 F-2",
+        name_zh: "梅塞施密特 Bf 109 F-2",
         wt_unit_id: "bf-109f-2",
         br: 3.0,
         wt_rank: 2,
@@ -234,7 +234,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 F-4/trop",
         slug: "ger_bf_109f_4_trop",
-        name_zh: "Bf 109 F-4/Trop",
+        name_zh: "梅塞施密特 Bf 109 F-4 热带型",
         wt_unit_id: "bf-109f-4_trop",
         br: 4.0,
         wt_rank: 3,
@@ -270,7 +270,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 G-2/trop",
         slug: "ger_bf_109g_2",
-        name_zh: "Bf 109 G-2/Trop",
+        name_zh: "梅塞施密特 Bf 109 G-2 热带型",
         wt_unit_id: "bf-109g-2",
         br: 4.3,
         wt_rank: 4,
@@ -306,7 +306,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 G-14",
         slug: "ger_bf_109g_14",
-        name_zh: "Bf 109 G-14",
+        name_zh: "梅塞施密特 Bf 109 G-14",
         wt_unit_id: "bf-109g-14",
         br: 5.3,
         wt_rank: 4,
@@ -342,7 +342,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 109 G-10",
         slug: "ger_bf_109g_10",
-        name_zh: "Bf 109 G-10",
+        name_zh: "梅塞施密特 Bf 109 G-10",
         wt_unit_id: "bf-109g-10",
         br: 5.7,
         wt_rank: 4,
@@ -378,7 +378,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 262 A-1a",
         slug: "ger_me_262a_1a",
-        name_zh: "Me 262 A-1a",
+        name_zh: "Me 262 A-1a 燕子",
         wt_unit_id: "me-262a-1a",
         br: 7.0,
         wt_rank: 5,
@@ -413,7 +413,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 262 C-1a",
         slug: "ger_me_262c_1a",
-        name_zh: "Me 262 C-1a",
+        name_zh: "Me 262 C-1a 燕子",
         wt_unit_id: "me-262c-1a",
         br: 7.3,
         wt_rank: 5,
@@ -448,7 +448,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 262 C-2b",
         slug: "ger_me_262c_2b",
-        name_zh: "Me 262 C-2b",
+        name_zh: "Me 262 C-2b 燕子",
         wt_unit_id: "me-262c-2b",
         br: 7.7,
         wt_rank: 5,
@@ -483,7 +483,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 163 B",
         slug: "ger_me_163b",
-        name_zh: "Me 163 B",
+        name_zh: "Me 163 B 彗星",
         wt_unit_id: "me-163b",
         br: 8.0,
         wt_rank: 5,
@@ -518,7 +518,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 163 B-0",
         slug: "ger_me_163b_0",
-        name_zh: "Me 163 B-0",
+        name_zh: "Me 163 B-0 彗星",
         wt_unit_id: "me-163b-0",
         br: 8.3,
         wt_rank: 5,
@@ -553,7 +553,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "CL-13A Mk 5 (DE)",
         slug: "ger_f_86_canadair_german",
-        name_zh: "CL-13A Mk 5 (德)",
+        name_zh: "CL-13A Mk 5 军刀（德）",
         wt_unit_id: "f-86_canadair_german",
         br: 8.7,
         wt_rank: 6,
@@ -588,7 +588,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "CL-13B Mk.6",
         slug: "ger_f_86_cl_13b_mk6",
-        name_zh: "CL-13B Mk.6",
+        name_zh: "CL-13B Mk.6 军刀",
         wt_unit_id: "f-86_cl_13b_mk6",
         br: 9.0,
         wt_rank: 6,
@@ -623,7 +623,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-86K (DE)",
         slug: "ger_f_86k_late_german",
-        name_zh: "F-86K (德)",
+        name_zh: "F-86K 军刀（德）",
         wt_unit_id: "f-86k_late_german",
         br: 9.0,
         wt_rank: 6,
@@ -658,7 +658,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-104G",
         slug: "ger_f_104g",
-        name_zh: "F-104G",
+        name_zh: "F-104G 星式",
         wt_unit_id: "f-104g",
         br: 11.0,
         wt_rank: 7,
@@ -693,7 +693,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-4F",
         slug: "ger_f_4f_late",
-        name_zh: "F-4F",
+        name_zh: "F-4F 鬼怪Ⅱ",
         wt_unit_id: "f-4f_late",
         br: 11.0,
         wt_rank: 7,
@@ -728,7 +728,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-4F KWS LV",
         slug: "ger_f_4f_kws_lv",
-        name_zh: "F-4F KWS LV",
+        name_zh: "F-4F 鬼怪Ⅱ KWS LV",
         wt_unit_id: "f-4f_kws_lv",
         br: 13.3,
         wt_rank: 8,
@@ -763,7 +763,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "EF-2000",
         slug: "ger_ef_2000_block_10",
-        name_zh: "EF-2000",
+        name_zh: "EF-2000 台风",
         wt_unit_id: "ef_2000_block_10",
         br: 14.7,
         wt_rank: 9,
@@ -798,7 +798,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "EF-2000 (AESA)",
         slug: "ger_ef_2000_aesa",
-        name_zh: "EF-2000 (AESA)",
+        name_zh: "EF-2000 台风 (AESA)",
         wt_unit_id: "ef_2000_aesa",
         br: 15.0,
         wt_rank: 9,
@@ -833,7 +833,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 51 A-1",
         slug: "ger_he51a1",
-        name_zh: "He 51 A-1",
+        name_zh: "亨克尔 He 51 A-1",
         wt_unit_id: "he51a1",
         br: 1.0,
         wt_rank: 1,
@@ -868,7 +868,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 51 B-1",
         slug: "ger_he51b1",
-        name_zh: "He 51 B-1",
+        name_zh: "亨克尔 He 51 B-1",
         wt_unit_id: "he51b1",
         br: 1.0,
         wt_rank: 1,
@@ -903,7 +903,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 51 C-1",
         slug: "ger_he51c1",
-        name_zh: "He 51 C-1",
+        name_zh: "亨克尔 He 51 C-1",
         wt_unit_id: "he51c1",
         br: 1.0,
         wt_rank: 1,
@@ -938,7 +938,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 51 C-1/L",
         slug: "ger_he51c1_late",
-        name_zh: "He 51 C-1 后期型",
+        name_zh: "亨克尔 He 51 C-1 后期型",
         wt_unit_id: "he51c1_late",
         br: 1.0,
         wt_rank: 1,
@@ -973,7 +973,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 112 V-5",
         slug: "ger_he_112v_5",
-        name_zh: "He 112 V-5",
+        name_zh: "亨克尔 He 112 V-5",
         wt_unit_id: "he_112v_5",
         br: 1.3,
         wt_rank: 1,
@@ -1008,7 +1008,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 112 A-0",
         slug: "ger_he_112a_0",
-        name_zh: "He 112 A-0",
+        name_zh: "亨克尔 He 112 A-0",
         wt_unit_id: "he_112a_0",
         br: 2.0,
         wt_rank: 1,
@@ -1043,7 +1043,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "C-3604",
         slug: "ger_c_3604",
-        name_zh: "C-3604",
+        name_zh: "瑞士 C-3604 攻击机",
         wt_unit_id: "c_3604",
         br: 2.7,
         wt_rank: 2,
@@ -1080,7 +1080,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 A-1",
         slug: "ger_fw_190a_1",
-        name_zh: "Fw 190 A-1",
+        name_zh: "Fw 190 A-1 百舌鸟",
         wt_unit_id: "fw-190a-1",
         br: 3.0,
         wt_rank: 2,
@@ -1116,7 +1116,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 A-4",
         slug: "ger_fw_190a_4",
-        name_zh: "Fw 190 A-4",
+        name_zh: "Fw 190 A-4 百舌鸟",
         wt_unit_id: "fw-190a-4",
         br: 4.0,
         wt_rank: 3,
@@ -1153,7 +1153,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 A-5/U2",
         slug: "ger_fw_190a_5_u2",
-        name_zh: "Fw 190 A-5/U2",
+        name_zh: "Fw 190 A-5/U2 百舌鸟",
         wt_unit_id: "fw-190a-5_u2",
         br: 4.0,
         wt_rank: 3,
@@ -1188,7 +1188,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 A-5/U12",
         slug: "ger_fw_190a_5_cannons",
-        name_zh: "Fw 190 A-5",
+        name_zh: "Fw 190 A-5/U12 百舌鸟",
         wt_unit_id: "fw-190a-5_cannons",
         br: 4.3,
         wt_rank: 4,
@@ -1225,7 +1225,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 A-8",
         slug: "ger_fw_190a_8",
-        name_zh: "Fw 190 A-8",
+        name_zh: "Fw 190 A-8 百舌鸟",
         wt_unit_id: "fw-190a-8",
         br: 5.3,
         wt_rank: 4,
@@ -1261,7 +1261,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 D-12",
         slug: "ger_fw_190d_12",
-        name_zh: "Fw 190 D-12",
+        name_zh: "Fw 190 D-12 百舌鸟",
         wt_unit_id: "fw-190d-12",
         br: 5.0,
         wt_rank: 4,
@@ -1297,7 +1297,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ta 152 C-3",
         slug: "ger_ta_152c",
-        name_zh: "Ta 152 C-3",
+        name_zh: "福克-沃尔夫 Ta 152 C-3",
         wt_unit_id: "ta-152c",
         br: 6.3,
         wt_rank: 4,
@@ -1333,7 +1333,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 162 A-2",
         slug: "ger_he_162a_2",
-        name_zh: "He 162 A-2",
+        name_zh: "He 162 A-2 火蜥蜴",
         wt_unit_id: "he-162a-2",
         br: 6.0,
         wt_rank: 5,
@@ -1404,7 +1404,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Lim-5P",
         slug: "ger_mig_17p_lim_5p",
-        name_zh: "Lim-5P",
+        name_zh: "波兰 Lim-5P 截击机",
         wt_unit_id: "mig-17p_lim_5p",
         br: 8.7,
         wt_rank: 6,
@@ -1649,7 +1649,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 17 Z-7",
         slug: "ger_do_17z_7",
-        name_zh: "Do 17 Z-7",
+        name_zh: "Do 17 Z-7 飞行铅笔",
         wt_unit_id: "do_17z_7",
         br: 1.3,
         wt_rank: 1,
@@ -1685,7 +1685,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 J-1",
         slug: "ger_do_217j_1",
-        name_zh: "Do 217 J-1",
+        name_zh: "多尼尔 Do 217 J-1",
         wt_unit_id: "do_217j_1",
         br: 2.0,
         wt_rank: 1,
@@ -1721,7 +1721,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 J-2",
         slug: "ger_do_217j_2",
-        name_zh: "Do 217 J-2",
+        name_zh: "多尼尔 Do 217 J-2",
         wt_unit_id: "do_217j_2",
         br: 2.3,
         wt_rank: 1,
@@ -1757,7 +1757,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 88 C-6",
         slug: "ger_ju_88c_6",
-        name_zh: "Ju 88 C-6",
+        name_zh: "容克斯 Ju 88 C-6",
         wt_unit_id: "ju-88c-6",
         br: 2.3,
         wt_rank: 2,
@@ -1793,7 +1793,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 N-1",
         slug: "ger_do_217n_1",
-        name_zh: "Do 217 N-1",
+        name_zh: "多尼尔 Do 217 N-1",
         wt_unit_id: "do_217n_1",
         br: 2.3,
         wt_rank: 2,
@@ -1829,7 +1829,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 N-2",
         slug: "ger_do_217n_2",
-        name_zh: "Do 217 N-2",
+        name_zh: "多尼尔 Do 217 N-2",
         wt_unit_id: "do_217n_2",
         br: 2.7,
         wt_rank: 2,
@@ -1865,7 +1865,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 110 C-7",
         slug: "ger_bf_110c_4",
-        name_zh: "Bf 110 C-7",
+        name_zh: "梅塞施密特 Bf 110 C-7",
         wt_unit_id: "bf-110c-4",
         br: 2.7,
         wt_rank: 2,
@@ -1901,7 +1901,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 110 F-2",
         slug: "ger_bf_110f_2",
-        name_zh: "Bf 110 F-2",
+        name_zh: "梅塞施密特 Bf 110 F-2",
         wt_unit_id: "bf-110f-2",
         br: 3.0,
         wt_rank: 2,
@@ -1937,7 +1937,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 110 G-2",
         slug: "ger_bf_110g_2",
-        name_zh: "Bf 110 G-2",
+        name_zh: "梅塞施密特 Bf 110 G-2",
         wt_unit_id: "bf-110g-2",
         br: 3.7,
         wt_rank: 3,
@@ -1972,7 +1972,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Bf 110 G-4",
         slug: "ger_bf_110g_4",
-        name_zh: "Bf 110 G-4",
+        name_zh: "梅塞施密特 Bf 110 G-4",
         wt_unit_id: "bf_110g_4",
         br: 3.7,
         wt_rank: 3,
@@ -2009,7 +2009,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 A-1/U2",
         slug: "ger_me_410a_1_u2",
-        name_zh: "Me 410 A-1/U2",
+        name_zh: "Me 410 A-1/U2 大黄蜂",
         wt_unit_id: "me-410a-1_u2",
         br: 3.7,
         wt_rank: 3,
@@ -2045,7 +2045,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 B-1/U2",
         slug: "ger_me_410b_1_u2",
-        name_zh: "Me 410 B-1/U2",
+        name_zh: "Me 410 B-1/U2 大黄蜂",
         wt_unit_id: "me-410b-1_u2",
         br: 4.3,
         wt_rank: 3,
@@ -2081,7 +2081,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 B-6/R3",
         slug: "ger_me_410b_6_r3",
-        name_zh: "Me 410 B-6/R3",
+        name_zh: "Me 410 B-6/R3 大黄蜂",
         wt_unit_id: "me-410b-6_r3",
         br: 5.0,
         wt_rank: 4,
@@ -2117,7 +2117,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ho 229 V3",
         slug: "ger_go229_v3",
-        name_zh: "Ho 229 V3",
+        name_zh: "霍顿 Ho 229 V3",
         wt_unit_id: "go229_v3",
         br: 7.0,
         wt_rank: 5,
@@ -2152,7 +2152,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "G.91 R/3",
         slug: "ger_fiat_g91_r3",
-        name_zh: "G.91 R/3",
+        name_zh: "菲亚特 G.91 R/3",
         wt_unit_id: "fiat_g91_r3",
         br: 8.7,
         wt_rank: 6,
@@ -2292,7 +2292,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Hs 123 A-1",
         slug: "ger_hs_123a_1",
-        name_zh: "Hs 123 A-1",
+        name_zh: "亨舍尔 Hs 123 A-1",
         wt_unit_id: "hs-123a-1",
         br: 1.0,
         wt_rank: 1,
@@ -2327,7 +2327,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 B-2",
         slug: "ger_ju_87b_2",
-        name_zh: "Ju 87 B-2",
+        name_zh: "Ju 87 B-2 斯图卡",
         wt_unit_id: "ju-87b-2",
         br: 1.0,
         wt_rank: 1,
@@ -2362,7 +2362,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 R-2",
         slug: "ger_ju_87r_2",
-        name_zh: "Ju 87 R-2",
+        name_zh: "Ju 87 R-2 斯图卡",
         wt_unit_id: "ju-87r-2",
         br: 1.3,
         wt_rank: 1,
@@ -2397,7 +2397,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 G-1",
         slug: "ger_ju_87g_1",
-        name_zh: "Ju 87 G-1",
+        name_zh: "Ju 87 G-1 斯图卡",
         wt_unit_id: "ju-87g_1",
         br: 1.3,
         wt_rank: 1,
@@ -2432,7 +2432,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 G-2",
         slug: "ger_ju_87g_2",
-        name_zh: "Ju 87 G-2",
+        name_zh: "Ju 87 G-2 斯图卡",
         wt_unit_id: "ju-87g_2",
         br: 1.7,
         wt_rank: 1,
@@ -2467,7 +2467,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Hs 129 B-3",
         slug: "ger_hs_129b_3",
-        name_zh: "Hs 129 B-3",
+        name_zh: "亨舍尔 Hs 129 B-3",
         wt_unit_id: "hs-129b-3",
         br: 2.0,
         wt_rank: 2,
@@ -2503,7 +2503,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Hs 129 B-2",
         slug: "ger_hs_129b_2",
-        name_zh: "Hs 129 B-2",
+        name_zh: "亨舍尔 Hs 129 B-2",
         wt_unit_id: "hs-129b-2",
         br: 2.3,
         wt_rank: 2,
@@ -2539,7 +2539,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 D-3",
         slug: "ger_ju_87d_3",
-        name_zh: "Ju 87 D-3",
+        name_zh: "Ju 87 D-3 斯图卡",
         wt_unit_id: "ju-87d-3",
         br: 2.0,
         wt_rank: 2,
@@ -2574,7 +2574,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 87 D-5",
         slug: "ger_ju_87d_5",
-        name_zh: "Ju 87 D-5",
+        name_zh: "Ju 87 D-5 斯图卡",
         wt_unit_id: "ju-87d-5",
         br: 3.3,
         wt_rank: 2,
@@ -2609,7 +2609,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 210 A-1",
         slug: "ger_me_210a_1",
-        name_zh: "Me 210 A-1",
+        name_zh: "梅塞施密特 Me 210 A-1",
         wt_unit_id: "me_210a_1",
         br: 2.7,
         wt_rank: 2,
@@ -2645,7 +2645,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 A-1/U4",
         slug: "ger_me_410a_1_u4",
-        name_zh: "Me 410 A-1/U4",
+        name_zh: "Me 410 A-1/U4 大黄蜂",
         wt_unit_id: "me-410a-1_u4",
         br: 2.7,
         wt_rank: 2,
@@ -2681,7 +2681,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 B-2/U4",
         slug: "ger_me_410b_2_u4",
-        name_zh: "Me 410 B-2/U4",
+        name_zh: "Me 410 B-2/U4 大黄蜂",
         wt_unit_id: "me-410b-2_u4",
         br: 3.0,
         wt_rank: 2,
@@ -2717,7 +2717,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 A-1",
         slug: "ger_me_410a_1",
-        name_zh: "Me 410 A-1",
+        name_zh: "Me 410 A-1 大黄蜂",
         wt_unit_id: "me-410a-1",
         br: 3.3,
         wt_rank: 3,
@@ -2753,7 +2753,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 410 B-1",
         slug: "ger_me_410b_1",
-        name_zh: "Me 410 B-1",
+        name_zh: "Me 410 B-1 大黄蜂",
         wt_unit_id: "me-410b-1",
         br: 3.7,
         wt_rank: 3,
@@ -2789,7 +2789,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 335 A-1",
         slug: "ger_do_335a_1",
-        name_zh: "Do 335 A-1",
+        name_zh: "Do 335 A-1 箭",
         wt_unit_id: "do_335a_1",
         br: 4.0,
         wt_rank: 3,
@@ -2825,7 +2825,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 335 A-0",
         slug: "ger_do_335a_0",
-        name_zh: "Do 335 A-0",
+        name_zh: "Do 335 A-0 箭",
         wt_unit_id: "do_335a_0",
         br: 4.3,
         wt_rank: 3,
@@ -2860,7 +2860,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 190 F-8",
         slug: "ger_fw_190f_8",
-        name_zh: "Fw 190 F-8",
+        name_zh: "Fw 190 F-8 百舌鸟",
         wt_unit_id: "fw-190f-8",
         br: 5.0,
         wt_rank: 4,
@@ -2896,7 +2896,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 262 A-1/U4",
         slug: "ger_me_262a_1a_u4",
-        name_zh: "Me 262 A-1/U4",
+        name_zh: "Me 262 A-1/U4 燕子",
         wt_unit_id: "me-262a-1a_u4",
         br: 6.0,
         wt_rank: 4,
@@ -2931,7 +2931,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 262 A-1a/Jabo",
         slug: "ger_me_262a_1a_early",
-        name_zh: "Me 262 A-1a/Jabo",
+        name_zh: "Me 262 A-1a 战轰型 燕子",
         wt_unit_id: "me-262a-1a_early",
         br: 7.0,
         wt_rank: 5,
@@ -2966,7 +2966,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-84F (DE)",
         slug: "ger_f_84f_germany",
-        name_zh: "F-84F (德)",
+        name_zh: "F-84F 雷霆（德）",
         wt_unit_id: "f-84f_germany",
         br: 8.3,
         wt_rank: 6,
@@ -3106,7 +3106,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 17 E-1",
         slug: "ger_do_17e_1",
-        name_zh: "Do 17 E-1",
+        name_zh: "Do 17 E-1 飞行铅笔",
         wt_unit_id: "do_17e_1",
         br: 1.0,
         wt_rank: 1,
@@ -3141,7 +3141,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 17 Z-2",
         slug: "ger_do_17z_2",
-        name_zh: "Do 17 Z-2",
+        name_zh: "Do 17 Z-2 飞行铅笔",
         wt_unit_id: "do_17z_2",
         br: 1.7,
         wt_rank: 1,
@@ -3176,7 +3176,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 115 C-1",
         slug: "ger_he_115c_1",
-        name_zh: "He 115 C-1",
+        name_zh: "亨克尔 He 115 C-1",
         wt_unit_id: "he_115c_1",
         br: 1.3,
         wt_rank: 1,
@@ -3211,7 +3211,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "BV 138 C-1",
         slug: "ger_bv_138c_1",
-        name_zh: "BV 138 C-1",
+        name_zh: "布洛姆与福斯 BV 138 C-1",
         wt_unit_id: "bv-138c-1",
         br: 1.7,
         wt_rank: 1,
@@ -3246,7 +3246,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 111 H-3",
         slug: "ger_he_111h_2",
-        name_zh: "He 111 H-3",
+        name_zh: "亨克尔 He 111 H-3",
         wt_unit_id: "he-111h-2",
         br: 2.0,
         wt_rank: 1,
@@ -3281,7 +3281,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Fw 200 C-1",
         slug: "ger_fw_200c_1",
-        name_zh: "Fw 200 C-1",
+        name_zh: "Fw 200 C-1 秃鹰",
         wt_unit_id: "fw_200c_1",
         br: 2.0,
         wt_rank: 2,
@@ -3316,7 +3316,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 88 A-1",
         slug: "ger_ju_88a_1",
-        name_zh: "Ju 88 A-1",
+        name_zh: "容克斯 Ju 88 A-1",
         wt_unit_id: "ju-88a-1",
         br: 2.0,
         wt_rank: 2,
@@ -3351,7 +3351,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 88 A-4",
         slug: "ger_ju_88a_4",
-        name_zh: "Ju 88 A-4",
+        name_zh: "容克斯 Ju 88 A-4",
         wt_unit_id: "ju-88a-4",
         br: 3.0,
         wt_rank: 2,
@@ -3386,7 +3386,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 111 H-6",
         slug: "ger_he_111h_6",
-        name_zh: "He 111 H-6",
+        name_zh: "亨克尔 He 111 H-6",
         wt_unit_id: "he-111h-6",
         br: 2.7,
         wt_rank: 2,
@@ -3421,7 +3421,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 111 H-16",
         slug: "ger_he_111h_16_winter",
-        name_zh: "He 111 H-16",
+        name_zh: "亨克尔 He 111 H-16",
         wt_unit_id: "he-111h-16_winter",
         br: 3.0,
         wt_rank: 2,
@@ -3456,7 +3456,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Me 264",
         slug: "ger_me_264",
-        name_zh: "Me 264",
+        name_zh: "梅塞施密特 Me 264",
         wt_unit_id: "me_264",
         br: 5.0,
         wt_rank: 3,
@@ -3492,7 +3492,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 E-2",
         slug: "ger_do_217e_2",
-        name_zh: "Do 217 E-2",
+        name_zh: "多尼尔 Do 217 E-2",
         wt_unit_id: "do_217e_2",
         br: 4.3,
         wt_rank: 3,
@@ -3527,7 +3527,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 E-4",
         slug: "ger_do_217e_4",
-        name_zh: "Do 217 E-4",
+        name_zh: "多尼尔 Do 217 E-4",
         wt_unit_id: "do_217e_4",
         br: 4.7,
         wt_rank: 3,
@@ -3562,7 +3562,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 K-1",
         slug: "ger_do_217k_1",
-        name_zh: "Do 217 K-1",
+        name_zh: "多尼尔 Do 217 K-1",
         wt_unit_id: "do_217k_1",
         br: 4.7,
         wt_rank: 4,
@@ -3598,7 +3598,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Do 217 M-1",
         slug: "ger_do_217m_1",
-        name_zh: "Do 217 M-1",
+        name_zh: "多尼尔 Do 217 M-1",
         wt_unit_id: "do_217m_1",
         br: 4.7,
         wt_rank: 4,
@@ -3634,7 +3634,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ju 188 A-2",
         slug: "ger_ju_188a_2",
-        name_zh: "Ju 188 A-2",
+        name_zh: "容克斯 Ju 188 A-2",
         wt_unit_id: "ju-188a-2",
         br: 5.3,
         wt_rank: 4,
@@ -3670,7 +3670,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "He 177 A-5",
         slug: "ger_he_177a_5",
-        name_zh: "He 177 A-5",
+        name_zh: "He 177 A-5 狮鹫",
         wt_unit_id: "he-177a-5",
         br: 6.0,
         wt_rank: 4,
@@ -3706,7 +3706,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ar 234 B-2",
         slug: "ger_arado_234",
-        name_zh: "Ar 234 B-2",
+        name_zh: "Ar 234 B-2 闪电",
         wt_unit_id: "arado-234",
         br: 6.3,
         wt_rank: 5,
@@ -3741,7 +3741,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "Ar 234 C-3",
         slug: "ger_arado_234c_3",
-        name_zh: "Ar 234 C-3",
+        name_zh: "Ar 234 C-3 闪电",
         wt_unit_id: "arado-234c-3",
         br: 7.3,
         wt_rank: 5,
@@ -3881,7 +3881,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F-5E (CH)",
         slug: "ger_f_5e_switzerland",
-        name_zh: "F-5E (瑞士)",
+        name_zh: "F-5E 虎Ⅱ（瑞士）",
         wt_unit_id: "f-5e_switzerland",
         br: 11.0,
         wt_rank: 7,
@@ -3916,7 +3916,7 @@ pub const GER_EXTRA_PLANES: &[GerPlaneDef] = &[
     GerPlaneDef {
         id: "F/A-18C Late (CH)",
         slug: "ger_fa_18c_late_switzerland",
-        name_zh: "F/A-18C 后期型 (瑞士)",
+        name_zh: "F/A-18C 大黄蜂后期型（瑞士）",
         wt_unit_id: "fa_18c_late_switzerland",
         br: 14.0,
         wt_rank: 8,
@@ -4213,10 +4213,12 @@ pub fn ger_plane_infos() -> Vec<PlaneInfo> {
         .map(|p| PlaneInfo {
             id: p.id,
             label: p.id,
+            name_zh: p.name_zh,
             nation: "Germany",
             battle_rating: p.br,
             rarity: PlaneRarity::from_br(p.br),
             description: p.description,
+            description_zh: crate::planes::armament_text(p.description),
         })
         .collect()
 }

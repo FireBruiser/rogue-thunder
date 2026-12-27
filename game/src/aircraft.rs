@@ -252,6 +252,7 @@ impl FlapSetting {
 /// Runtime state of a flying aircraft.
 #[derive(Component, Clone, Debug)]
 pub struct Aircraft {
+    pub kit: crate::rewards::FlightKit,
     pub spec: AircraftSpec,
 
     /// Velocity in world space, m/s.
@@ -328,6 +329,7 @@ impl Aircraft {
         let fire_timer = vec![0.0; spec.guns.len()];
         Self {
             spec,
+            kit: Default::default(),
             velocity: Vec3::ZERO,
             angular_velocity: Vec3::ZERO,
             angular_acceleration: Vec3::ZERO,
@@ -628,6 +630,12 @@ fn spawn_aircraft_model_styled(
     }
 
     let key = spec.name.to_ascii_lowercase();
+    let flying_wing = spec.is_jet && key.starts_with("ho 229");
+    let wing_engines = flying_wing
+        || key.starts_with("me 262")
+        || key.contains("meteor")
+        || matches!(key.as_str(), "kikka" | "su-9");
+    let swept_wing = spec.is_jet && (flying_wing || key.starts_with("f-86") || key.starts_with("mig-15"));
     let is_corsair = key.contains("f4u") || key.contains("corsair") || key.contains("f2a") || key.contains("f8f");
     let is_109 = key.contains("109");
     let is_190_or_ta = key.contains("190") || key.contains("ta 152") || key.contains("ta-152");
@@ -662,7 +670,9 @@ fn spawn_aircraft_model_styled(
 
     // Authentic per-aircraft historical camo & accent palette, overridden with
     // imperial gold / blazing crimson ace warpaint for Mini-Boss & Big Boss!
-    let (base_col, belly_col, nose_col, accent_col) = if is_corsair {
+    let (base_col, belly_col, nose_col, accent_col) = if spec.is_jet {
+        (spec.body_color, Color::srgb(0.54, 0.58, 0.62), spec.body_color, Color::srgb(0.82, 0.16, 0.12))
+    } else if is_corsair {
         (
             Color::srgb(0.11, 0.21, 0.36), // US Navy Glossy Sea Blue
             Color::srgb(0.16, 0.26, 0.42),
@@ -818,14 +828,6 @@ fn spawn_aircraft_model_styled(
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
-    let prop_blur = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.14, 0.15, 0.16, 0.26),
-        perceptual_roughness: 0.2,
-        alpha_mode: AlphaMode::Blend,
-        unlit: true,
-        ..default()
-    });
-
     let len = spec.length.max(7.5);
     let half_len = len * 0.5;
     let span = spec.wing_span.max(8.5);
@@ -835,12 +837,17 @@ fn spawn_aircraft_model_styled(
     // Sculpted procedural meshes: tapered fuselage segments, cowling, airfoil wings, roundels!
     let main_fuse = meshes.add(Cylinder::new(0.58, len * 0.46));
     let nose_cowl = meshes.add(Cylinder::new(if is_radial { 0.62 } else { 0.50 }, len * 0.24));
-    let tail_cone = meshes.add(Cone::new(0.55, len * 0.48));
+    let tail_cone = if spec.is_jet && !wing_engines {
+        meshes.add(ConicalFrustum {
+            radius_top: 0.48,
+            radius_bottom: 0.55,
+            height: len * 0.36,
+        })
+    } else {
+        meshes.add(Cone::new(0.55, len * 0.48))
+    };
     let canopy_mesh = meshes.add(Sphere::new(0.46));
     let canopy_frame = meshes.add(Cuboid::new(0.62, 0.22, 1.55));
-    let spinner_mesh = meshes.add(Cone::new(0.32, 0.72));
-    let blade = meshes.add(Cuboid::new(0.11, 1.55, 0.05));
-    let blur_disc = meshes.add(Cylinder::new(1.52, 0.03));
     let roundel = meshes.add(Cylinder::new(0.56, 0.05));
     let tailplane = meshes.add(Cuboid::new(tail_span, 0.13, 0.92));
     let fin = meshes.add(Cuboid::new(0.16, 1.45, 1.15));
@@ -918,7 +925,18 @@ fn spawn_aircraft_model_styled(
         ));
 
         // --- Authentic Wing Planforms per Aircraft Archetype ---
-        if is_biplane {
+        if swept_wing {
+            let sweep = if flying_wing { 0.38_f32 } else { 0.55 };
+            let panel = meshes.add(Cuboid::new(span * 0.5 / sweep.cos(), 0.18, chord));
+            for side in [-1.0, 1.0] {
+                parent.spawn((
+                    Mesh3d(panel.clone()),
+                    MeshMaterial3d(body_mat.clone()),
+                    Transform::from_xyz(side * span * 0.25, -0.1, span * 0.25 * sweep.tan() - chord * 0.5)
+                        .with_rotation(Quat::from_rotation_y(-side * sweep)),
+                ));
+            }
+        } else if is_biplane {
             // Iconic I-153 Chaika Gull-Upper Biplane Wings + Interplane Struts!
             let upper_w = meshes.add(Cuboid::new(span * 0.96, 0.14, chord * 0.96));
             let lower_w = meshes.add(Cuboid::new(span * 0.78, 0.14, chord * 0.84));
@@ -1028,60 +1046,104 @@ fn spawn_aircraft_model_styled(
             }
         }
 
-        // --- Tailplane, Vertical Stabilizer & Accent Rudder ---
-        parent.spawn((
-            Mesh3d(tailplane),
-            MeshMaterial3d(body_mat.clone()),
-            Transform::from_xyz(0.0, 0.22, half_len - 0.65),
-        ));
-        parent.spawn((
-            Mesh3d(fin),
-            MeshMaterial3d(body_mat.clone()),
-            Transform::from_xyz(0.0, 0.85, half_len - 0.70),
-        ));
-        parent.spawn((
-            Mesh3d(rudder_tip),
-            MeshMaterial3d(accent_mat.clone()),
-            Transform::from_xyz(0.0, 0.84, half_len - 0.08),
-        ));
-        // Rear fuselage tactical band (Spitfire / Boss stripe)
-        parent.spawn((
-            Mesh3d(meshes.add(Cylinder::new(0.42, 0.55))),
-            MeshMaterial3d(accent_mat.clone()),
-            Transform::from_xyz(0.0, 0.04, half_len * 0.48).with_rotation(rx_90),
-        ));
+        if !flying_wing {
+            // --- Tailplane, Vertical Stabilizer & Accent Rudder ---
+            parent.spawn((
+                Mesh3d(tailplane),
+                MeshMaterial3d(body_mat.clone()),
+                Transform::from_xyz(0.0, 0.22, half_len - 0.65),
+            ));
+            parent.spawn((
+                Mesh3d(fin),
+                MeshMaterial3d(body_mat.clone()),
+                Transform::from_xyz(0.0, 0.85, half_len - 0.70),
+            ));
+            parent.spawn((
+                Mesh3d(rudder_tip),
+                MeshMaterial3d(accent_mat.clone()),
+                Transform::from_xyz(0.0, 0.84, half_len - 0.08),
+            ));
+            // Rear fuselage tactical band (Spitfire / Boss stripe)
+            parent.spawn((
+                Mesh3d(meshes.add(Cylinder::new(0.42, 0.55))),
+                MeshMaterial3d(accent_mat.clone()),
+                Transform::from_xyz(0.0, 0.04, half_len * 0.48).with_rotation(rx_90),
+            ));
+        }
 
-        // --- Nose Spinner + 3-Blade Propeller + Translucent Blur Disc ---
-        parent
-            .spawn((
-                Transform::from_xyz(0.0, -0.02, -(half_len + 0.10)),
-                Visibility::default(),
-                Propeller { angle: 0.0 },
-            ))
-            .with_children(|hub| {
-                hub.spawn((
-                    Mesh3d(spinner_mesh),
-                    MeshMaterial3d(nose_mat.clone()),
-                    Transform::from_xyz(0.0, 0.0, -0.25)
-                        .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
-                ));
-                hub.spawn((
-                    Mesh3d(blur_disc),
-                    MeshMaterial3d(prop_blur),
-                    Transform::from_xyz(0.0, 0.0, 0.02)
-                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-                ));
-                for index in 0..3 {
-                    let rotation =
-                        Quat::from_rotation_z(index as f32 * std::f32::consts::TAU / 3.0);
-                    hub.spawn((
-                        Mesh3d(blade.clone()),
+        if spec.is_jet {
+            // Standalone visuals still need to distinguish jet intakes from propeller hubs.
+            if wing_engines {
+                let offset = span * if flying_wing { 0.08 } else { 0.18 };
+                let pod = meshes.add(Cylinder::new(0.43, len * 0.38));
+                let opening = meshes.add(Cylinder::new(0.35, 0.08));
+                for x in [-offset, offset] {
+                    parent.spawn((
+                        Mesh3d(pod.clone()),
+                        MeshMaterial3d(body_mat.clone()),
+                        Transform::from_xyz(x, -0.22, 0.0).with_rotation(rx_90),
+                    ));
+                    for z in [-0.19 * len, 0.19 * len] {
+                        parent.spawn((
+                            Mesh3d(opening.clone()),
+                            MeshMaterial3d(dark.clone()),
+                            Transform::from_xyz(x, -0.22, z).with_rotation(rx_90),
+                        ));
+                    }
+                }
+            } else {
+                let opening = meshes.add(Cylinder::new(0.36, 0.12));
+                for z in [-0.46 * len, 0.49 * len] {
+                    parent.spawn((
+                        Mesh3d(opening.clone()),
                         MeshMaterial3d(dark.clone()),
-                        Transform::from_rotation(rotation)
-                            .with_translation(rotation * Vec3::new(0.0, 0.78, 0.0)),
+                        Transform::from_xyz(0.0, 0.0, z).with_rotation(rx_90),
                     ));
                 }
+            }
+        } else {
+            let prop_blur = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.14, 0.15, 0.16, 0.26),
+                perceptual_roughness: 0.2,
+                alpha_mode: AlphaMode::Blend,
+                unlit: true,
+                ..default()
             });
+            let spinner_mesh = meshes.add(Cone::new(0.32, 0.72));
+            let blade = meshes.add(Cuboid::new(0.11, 1.55, 0.05));
+            let blur_disc = meshes.add(Cylinder::new(1.52, 0.03));
+            // --- Nose Spinner + 3-Blade Propeller + Translucent Blur Disc ---
+            parent
+                .spawn((
+                    Transform::from_xyz(0.0, -0.02, -(half_len + 0.10)),
+                    Visibility::default(),
+                    Propeller { angle: 0.0 },
+                ))
+                .with_children(|hub| {
+                    hub.spawn((
+                        Mesh3d(spinner_mesh),
+                        MeshMaterial3d(nose_mat.clone()),
+                        Transform::from_xyz(0.0, 0.0, -0.25)
+                            .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+                    ));
+                    hub.spawn((
+                        Mesh3d(blur_disc),
+                        MeshMaterial3d(prop_blur),
+                        Transform::from_xyz(0.0, 0.0, 0.02)
+                            .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
+                    ));
+                    for index in 0..3 {
+                        let rotation =
+                            Quat::from_rotation_z(index as f32 * std::f32::consts::TAU / 3.0);
+                        hub.spawn((
+                            Mesh3d(blade.clone()),
+                            MeshMaterial3d(dark.clone()),
+                            Transform::from_rotation(rotation)
+                                .with_translation(rotation * Vec3::new(0.0, 0.78, 0.0)),
+                        ));
+                    }
+                });
+        }
 
         // --- Retractable Landing Gear ---
         parent
@@ -1148,15 +1210,25 @@ fn queue_aircraft_models(
 /// Spin the propeller visual at a rate proportional to engine throttle.
 fn spin_propellers(
     time: Res<Time>,
+    real: Res<Time<Real>>,
+    menu: Option<Res<crate::menu::GameMenu>>,
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
     player: Query<&Aircraft, With<PlayerControlled>>,
     mut propellers: Query<(&mut Transform, &mut Propeller)>,
 ) {
     let throttle = player.single().map(|ac| ac.throttle).unwrap_or(0.0);
+    let dt = if run.as_deref().is_some_and(|r| r.phase == crate::roguelike::RunPhase::BossIntro)
+        && !menu.as_deref().is_some_and(|m| m.open)
+    {
+        real.delta_secs().min(0.075)
+    } else {
+        time.delta_secs()
+    };
     let spin_rate = 30.0 + throttle * 80.0; // rad/s (purely cosmetic)
     for (mut transform, mut propeller) in &mut propellers {
         // Wrap the angle so it never loses precision during long flights.
         propeller.angle =
-            (propeller.angle + spin_rate * time.delta_secs()).rem_euclid(std::f32::consts::TAU);
+            (propeller.angle + spin_rate * dt).rem_euclid(std::f32::consts::TAU);
         transform.rotation = Quat::from_rotation_z(propeller.angle);
     }
 }
@@ -1165,6 +1237,26 @@ fn spin_propellers(
 mod tests {
     use super::*;
     use openthunder::planes::PLANES;
+
+    #[test]
+    fn built_in_jet_models_have_no_propeller() {
+        let configs = plane_config::default_planes();
+        for id in ["Me 262 C-2b", "Ho 229 V3", "F-86A-5", "MiG-9", "P-40E Warhawk"] {
+            let spec = AircraftSpec::from_config(configs.iter().find(|c| c.name == id).unwrap());
+            let mut world = World::new();
+            let root = world.spawn_empty().id();
+            spawn_aircraft_model(
+                &mut world.commands(),
+                &mut Assets::default(),
+                &mut Assets::default(),
+                &spec,
+                root,
+            );
+            world.flush();
+            assert!(world.query::<&Mesh3d>().iter(&world).count() > 0, "{id}");
+            assert_eq!(world.query::<&Propeller>().iter(&world).count(), usize::from(!spec.is_jet), "{id}");
+        }
+    }
 
     /// Every plane offered by the launcher must have a spec in the game registry,
     /// and vice versa.

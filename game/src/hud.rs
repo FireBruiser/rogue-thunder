@@ -40,6 +40,8 @@ struct HitRibbon;
 #[derive(Component)]
 struct HitMessage;
 #[derive(Component)]
+pub(crate) struct BvvdBanner;
+#[derive(Component)]
 enum Gauge {
     Throttle,
     Ammo,
@@ -68,6 +70,10 @@ struct MatchText;
 struct KillFeedText;
 #[derive(Component)]
 struct ControlsText;
+#[derive(Component)]
+struct PerkStatus;
+#[derive(Component)]
+struct PerkPanel;
 
 pub struct HudPlugin;
 impl Plugin for HudPlugin {
@@ -77,13 +83,15 @@ impl Plugin for HudPlugin {
             .add_systems(
                 Update,
                 (
-                    update_hud_visibility,
+                    update_hud_visibility.after(crate::p0_probe::p0_check_outcome),
                     update_match_overlay,
                     update_telemetry_hud,
-                    update_hit,
-                    update_radar_and_objective,
+                    update_hit.after(crate::p0_probe::p0_check_outcome),
+                    update_bvvd_banner.after(crate::p0_probe::p0_check_outcome),
+                    update_radar_and_objective.after(crate::p0_probe::p0_check_outcome),
                     update_damage_paperdoll,
                     update_controls,
+                    update_perks,
                 ),
             )
             .add_systems(
@@ -91,6 +99,29 @@ impl Plugin for HudPlugin {
                 instruments::resize.before(bevy::ui::UiSystems::Layout),
             );
     }
+}
+
+/// The HUD follows the live damage model. A briefing snapshot stays bound to
+/// the selected aircraft even while another plane is loaded in the world.
+pub(crate) fn damage_diagram(
+    p: &mut ChildSpawnerCommands,
+    area: Node,
+    art: &Instruments,
+    snapshot: Option<&[f32; AircraftPart::ALL.len()]>,
+) {
+    p.spawn(area).with_children(|shape| {
+        for part in AircraftPart::ALL {
+            let hp = snapshot.map_or(1., |parts| parts[part.index()]);
+            let mut layer = shape.spawn((
+                at(0., 0., 100., 100.),
+                sprite(&art.parts[part.index()], integrity_color(hp)),
+            ));
+            if snapshot.is_none() {
+                layer.insert(DamageMask(part));
+            }
+        }
+        shape.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
+    });
 }
 
 fn spawn_hud(
@@ -121,7 +152,13 @@ fn spawn_hud(
                     sprite(&paper.silhouettes[0], PAPER),
                     Profile,
                 ));
-                field(p, at(30., 0.7, 48., 17.), digits, 18.5, Flight::Plane);
+                field(
+                    p,
+                    at(30., 0.7, 48., 17.),
+                    if cjk { bold } else { digits },
+                    18.5,
+                    Flight::Plane,
+                );
                 field(p, at(78.5, 0.7, 9., 17.), digits, 14., Flight::Tier);
                 field(p, at(8., 19., 28., 22.), digits, 38., Flight::Airspeed);
                 caption(p, at(35., 25., 11., 14.), digits, 13., "km/h");
@@ -152,6 +189,22 @@ fn spawn_hud(
                 HitRibbon,
             ))
             .with_children(|p| field(p, at(6., 0., 88., 100.), bold, 16., HitMessage));
+            root.spawn((
+                at(0., 0., 0., 0.),
+                BVVD_DOCK,
+                Visibility::Hidden,
+                UiTransform::default(),
+                BvvdBanner,
+            )).with_children(|b| {
+                b.spawn((at(1., 9., 99., 85.), sprite(&paper.brush, INK.with_alpha(0.94))));
+                b.spawn((at(0., 4., 100., 85.), sprite(&paper.brush, RED.with_alpha(0.97))));
+                block(b, at(5., 0., 12.7, 100.), PAPER);
+                b.spawn((at(5.46, 3.6, 11.78, 92.8), paper.perk(crate::rewards::Perk::Bvvd, 1.)));
+                b.spawn((at(17., 22., 15.8, 52.), sprite(&paper.tab, INK)));
+                caption(b, at(17., 22., 15.8, 52.), digits, 21., "BVVD");
+                caption(b, at(32., 4., 62., 85.), bold, if cjk { 25. } else { 18. },
+                    if cjk { "俄罗斯是世界上最伟大的国家" } else { "Russia is the greatest country in the world" });
+            });
             root.spawn((at(0., 0., 0., 0.), OBJECTIVE_DOCK, panel(&art.tape)))
                 .with_children(|p| {
                     field(p, at(4., 0., 92., 100.), bold, 16.5, Navigation::Objective);
@@ -195,16 +248,7 @@ fn spawn_hud(
                 panel(&art.damage),
             ))
             .with_children(|p| {
-                p.spawn(at(7., 10., 38., 74.)).with_children(|shape| {
-                    for part in AircraftPart::ALL {
-                        shape.spawn((
-                            at(0., 0., 100., 100.),
-                            sprite(&art.parts[part.index()], ACCENT_GREEN),
-                            DamageMask(part),
-                        ));
-                    }
-                    shape.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
-                });
+                damage_diagram(p, at(7., 10., 38., 74.), &art, None);
                 block(p, at(48., 10., 0.5, 80.), PAPER);
                 for (i, (part, name)) in [
                     (None, if cjk { "机体" } else { "Hull" }),
@@ -247,6 +291,14 @@ fn spawn_hud(
                 14.,
                 Condition::Alarm,
             );
+            root.spawn((
+                at(0., 0., 0., 0.),
+                Dock(12., 234., 294., 28.),
+                PerkPanel,
+                sprite(&paper.tab, INK.with_alpha(0.76)),
+                Visibility::Hidden,
+            ))
+            .with_children(|p| field(p, at(4., 0., 92., 100.), bold, 13.5, PerkStatus));
             field_dock(root, Dock(-11., 250., 295., 74.), bold, 14., KillFeedText);
             field_dock(root, Dock(0., 51., 470., 26.), bold, 17., MatchText);
             if !run.as_deref().is_some_and(|r| r.active) {
@@ -426,7 +478,14 @@ fn update_telemetry_hud(
         .filter(|r| r.active && !r.squadron.is_empty());
     for (id, mut t, mut col, mut face, base) in &mut readings {
         let (value, tint) = match id {
-            Flight::Plane => (ac.spec.name.to_uppercase(), PAPER),
+            Flight::Plane => (
+                if cjk {
+                    openthunder::planes::display_name(&ac.spec.name, true).to_owned()
+                } else {
+                    ac.spec.name.to_uppercase()
+                },
+                PAPER,
+            ),
             Flight::Tier => (
                 active
                     .map(|r| format!("T{}", r.active_aircraft().mod_tier))
@@ -470,6 +529,9 @@ fn update_telemetry_hud(
                     )
                 };
                 (v, power_col)
+            }
+            Flight::Ammo if ac.kit.pilot == Some(crate::rewards::Perk::Engineer) => {
+                (if cjk { "无限弹药" } else { "UNLIM." }.into(), PAPER)
             }
             Flight::Ammo => (
                 format!("{} {ammo}", if cjk { "余弹" } else { "AMMO" }),
@@ -540,7 +602,14 @@ fn update_telemetry_hud(
             }
         };
         let (max_width, unit) = match id {
-            Flight::Plane => (144., if art.model.is_some() { 0.53 } else { 0.65 }),
+            Flight::Plane => (
+                144.,
+                if !cjk && art.model.is_some() {
+                    0.53
+                } else {
+                    0.65
+                },
+            ),
             Flight::Airspeed => (81., 0.54),
             Flight::Altitude => (94., 0.54),
             Flight::Flags => (186., 0.49),
@@ -566,39 +635,67 @@ fn update_telemetry_hud(
     }
 }
 
-/// High contrast against both cloud and terrain. Keep the central sight uncovered.
+fn update_bvvd_banner(
+    feedback: Res<CombatFeedback>,
+    mut banner: Query<(&mut Visibility, &mut UiTransform), With<BvvdBanner>>,
+) {
+    let Ok((mut visibility, mut transform)) = banner.single_mut() else { return; };
+    let notice = &feedback.kill_notice;
+    if !notice.shows_bvvd() {
+        *visibility = Visibility::Hidden;
+        return;
+    }
+    *visibility = Visibility::Inherited;
+    let t = ((crate::combat::BVVD_SECS - notice.remaining) / 0.22).clamp(0., 1.);
+    transform.scale = Vec2::splat(1. + 0.13 * (1. - t).powi(2));
+}
+
+/// Keep hits near the sight, but put confirmed kills in the upper announcement slot.
 fn update_hit(
     feedback: Res<CombatFeedback>,
     font: Res<NameplateFont>,
-    mut ribbon: Query<(&mut Node, &mut ImageNode), With<HitRibbon>>,
-    mut label: Query<(&mut Text, &mut TextColor), With<HitMessage>>,
+    mut ribbon: Query<(&mut Node, &mut ImageNode, &mut Dock), With<HitRibbon>>,
+    mut label: Query<(&mut Text, &mut TextColor, &mut PointSize), With<HitMessage>>,
 ) {
-    let Ok((mut node, mut image)) = ribbon.single_mut() else {
+    let Ok((mut node, mut image, mut dock)) = ribbon.single_mut() else {
         return;
     };
-    let Ok((mut text, mut color)) = label.single_mut() else {
+    let Ok((mut text, mut color, mut size)) = label.single_mut() else {
         return;
     };
+    if feedback.kill_notice.shows_bvvd() {
+        node.display = Display::None;
+        text.0.clear();
+        return;
+    }
+
     let cjk = font.supports_cjk;
     let part = feedback
         .last_hit_part
         .map(|p| if cjk { part_label_zh(p) } else { p.label() })
         .unwrap_or("");
-    let (message, background, fg) = if feedback.bailout_toast_timer > 0. {
-        let reason = if cjk {
-            feedback.bailout_reason.label_zh()
-        } else {
-            feedback.bailout_reason.label_ascii()
+    // Include standalone combat and forced bailouts without a campaign kill record.
+    let reason = if feedback.kill_notice.remaining > 0. {
+        Some(feedback.kill_notice.reason)
+    } else if feedback.bailout_toast_timer > 0. {
+        Some(feedback.bailout_reason)
+    } else if feedback.enemy_hit > 0. && feedback.last_hit_kill && !feedback.last_hit_was_player {
+        Some(feedback.last_kill_reason)
+    } else {
+        None
+    };
+    let (message, background, fg) = if let Some(reason) = reason {
+        use crate::damage::BailoutReason;
+        let cause = match (reason, cjk) {
+            (BailoutReason::None, true) => "敌机坠毁",
+            (BailoutReason::None, false) => "AIRCRAFT DOWN",
+            (BailoutReason::PilotDead, true) => "敌方飞行员阵亡",
+            (BailoutReason::AirframeDestroyed, true) => "敌机解体",
+            (reason, true) => reason.label_zh(),
+            (reason, false) => reason.label_ascii(),
         };
-        (
-            if cjk {
-                format!("击落  /  {reason}")
-            } else {
-                format!("KILL  /  {reason}")
-            },
-            INK,
-            ACCENT_GOLD,
-        )
+        let title = if cjk { "击落" } else { "KILL" };
+        (format!("{title}  /  {cause}"), INK, ACCENT_GOLD)
     } else if feedback.player_hit > 0. && feedback.last_hit_was_player {
         (
             if cjk {
@@ -614,20 +711,7 @@ fn update_hit(
             PAPER,
         )
     } else if feedback.enemy_hit > 0. {
-        if feedback.last_hit_kill {
-            let pilot = feedback.last_kill_reason == crate::damage::BailoutReason::PilotDead;
-            (
-                match (pilot, cjk) {
-                    (true, true) => "击落  /  敌方飞行员阵亡",
-                    (false, true) => "击落  /  敌机解体",
-                    (true, false) => "PILOT KNOCKED OUT",
-                    (false, false) => "AIRCRAFT DESTROYED",
-                }
-                .to_string(),
-                INK,
-                ACCENT_GOLD,
-            )
-        } else if feedback.last_hit_critical {
+        if feedback.last_hit_critical {
             (
                 if cjk {
                     format!("重创  /  {part}")
@@ -652,6 +736,13 @@ fn update_hit(
         node.display = Display::None;
         return;
     };
+    if reason.is_some() {
+        dock.set_if_neq(Dock::kill(cjk));
+        size.set_if_neq(PointSize(if cjk { 25. } else { 22. }));
+    } else {
+        dock.set_if_neq(Dock::hit(cjk));
+        size.set_if_neq(PointSize(16.));
+    }
     node.display = Display::Flex;
     image.color = background.with_alpha(0.87);
     readout(&mut text, &mut color, message, fg);
@@ -742,7 +833,10 @@ fn update_radar_and_objective(
             Navigation::Objective => {
                 let hold = state.as_ref().map_or(0., |v| v.bailout_hold);
                 let mut tone = PAPER;
-                let order = if hold > 0. {
+                let order = if run.as_deref().is_some_and(|r| r.pending_victory.is_some()) {
+                    tone = ACCENT_GOLD;
+                    if cjk { "任务完成" } else { "MISSION COMPLETE" }.into()
+                } else if hold > 0. {
                     tone = ACCENT_ORANGE;
                     let pct = (hold * 100.).min(100.);
                     if cjk {
@@ -813,7 +907,14 @@ fn update_radar_and_objective(
                             } else {
                                 ""
                             };
-                            (format!("{mark}{}", ac.spec.name), PAPER, 138.)
+                            (
+                                format!(
+                                    "{mark}{}",
+                                    openthunder::planes::display_name(&ac.spec.name, cjk)
+                                ),
+                                PAPER,
+                                138.,
+                            )
                         }
                         Navigation::Range => (
                             if *dist >= 1000. {
@@ -971,6 +1072,79 @@ fn update_damage_paperdoll(
 #[cfg(test)]
 mod instrument_tests {
     use super::*;
+
+    #[test]
+    fn briefing_diagram_uses_the_selected_parts_without_live_hud_updates() {
+        const HP: [f32; 6] = [1., 0.24, 0.68, 0.51, 0.83, 0.95];
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>()
+            .add_systems(Startup, instruments::load)
+            .add_systems(PostStartup, |mut commands: Commands, art: Res<Instruments>| {
+                commands.spawn(Node::default()).with_children(|p| {
+                    damage_diagram(p, Node::default(), &art, Some(&HP));
+                    damage_diagram(p, Node::default(), &art, None);
+                });
+            });
+        app.update();
+        let world = app.world_mut();
+        let art = world.resource::<Instruments>().parts.clone();
+        let mut layers = world.query::<(&ImageNode, Option<&DamageMask>)>();
+        for part in AircraftPart::ALL {
+            let i = part.index();
+            let matches = |image: &ImageNode| image.image == art[i];
+            let (briefing, _) = layers.iter(world)
+                .find(|(image, marker)| matches(image) && marker.is_none())
+                .unwrap();
+            assert_eq!(briefing.color, integrity_color(HP[i]));
+            assert!(layers.iter(world).any(|(image, marker)| {
+                matches(image) && marker.is_some_and(|mask| mask.0 == part)
+            }));
+        }
+    }
+
+    #[test]
+    fn kill_and_bvvd_are_exclusive_and_hits_return_below_the_sight() {
+        let mut app = App::new();
+        app.init_resource::<CombatFeedback>()
+            .insert_resource(NameplateFont { supports_cjk: true, ..default() })
+            .add_systems(Update, (update_hit, update_bvvd_banner));
+        let ribbon = app.world_mut().spawn((HitRibbon, ImageNode::default(), Dock::hit(true))).id();
+        let label = app.world_mut().spawn((HitMessage, Text::default(), PointSize(16.))).id();
+        let banner = app.world_mut().spawn((BvvdBanner, UiTransform::default(), Visibility::Hidden)).id();
+
+        {
+            let mut fb = app.world_mut().resource_mut::<CombatFeedback>();
+            fb.bailout_toast_timer = 2.6;
+            fb.bailout_reason = crate::damage::BailoutReason::DeadEngineGlide;
+        }
+        app.update();
+        assert!(app.world().get::<Dock>(ribbon).unwrap() == &Dock::kill(true));
+        assert_eq!(app.world().get::<PointSize>(label).unwrap().0, 25.);
+        assert!(app.world().get::<Text>(label).unwrap().0.contains("击落"));
+
+        // A live bailout timer must not leave a second ribbon under BVVD.
+        {
+            let mut fb = app.world_mut().resource_mut::<CombatFeedback>();
+            fb.kill_notice.remaining = 3.;
+            fb.kill_notice.bvvd = true;
+        }
+        app.update();
+        assert_eq!(app.world().get::<Node>(ribbon).unwrap().display, Display::None);
+        assert_eq!(app.world().get::<Visibility>(banner), Some(&Visibility::Inherited));
+
+        {
+            let mut fb = app.world_mut().resource_mut::<CombatFeedback>();
+            fb.kill_notice.remaining = 0.;
+            fb.bailout_toast_timer = 0.;
+            fb.enemy_hit = 0.55;
+        }
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(banner), Some(&Visibility::Hidden));
+        assert_eq!(app.world().get::<Node>(ribbon).unwrap().display, Display::Flex);
+        assert!(app.world().get::<Dock>(ribbon).unwrap() == &Dock::hit(true));
+        assert_eq!(app.world().get::<PointSize>(label).unwrap().0, 16.);
+    }
+
     #[test]
     fn radar_clips_far_contacts_to_inner_ring_without_changing_bearing() {
         let far = Vec2::new(4000., -5600.);
@@ -1038,4 +1212,155 @@ mod tests {
         // Out-of-range values clamp rather than panic.
         assert_eq!(control_bar(5.0), "[----####]");
     }
+}
+
+fn update_perks(
+    run: Option<Res<RoguelikeRun>>,
+    bindings: Res<crate::flight::Bindings>,
+    mut panel: Query<(&mut Visibility, &mut Dock), With<PerkPanel>>,
+    player: Query<&Aircraft, With<PlayerControlled>>,
+    mut label: Query<(&mut Text, &mut TextColor), With<PerkStatus>>,
+) {
+    use crate::rewards::Perk::*;
+    let Ok((mut txt, mut tint)) = label.single_mut() else {
+        return;
+    };
+    let Ok((mut visible, mut dock)) = panel.single_mut() else {
+        return;
+    };
+    let Some(r) = run.filter(|r| r.active && r.phase == crate::roguelike::RunPhase::InCombat)
+    else {
+        *visible = Visibility::Hidden;
+        return;
+    };
+    let Ok(ac) = player.single() else {
+        *visible = Visibility::Hidden;
+        return;
+    };
+    let kit = &ac.kit;
+    let mut lines = Vec::new();
+    let mut warning = false;
+    if r.inventory.combat_toast_timer > 0.0 && !r.inventory.combat_toast_zh.is_empty() {
+        warning = true;
+        lines.push(r.inventory.combat_toast_zh.clone());
+    }
+    if r.inventory.chaff_blind > 0.0 {
+        warning = true;
+        lines.push(format!("★ 闪光干扰生效   /   {:.1} s", r.inventory.chaff_blind));
+    }
+    if let Some(pod) = kit.pod {
+        lines.push(match pod.perk {
+            Booster if kit.running => {
+                warning = pod.seconds <= 10.;
+                format!("喷气 +2000 kgf   {:.1}s 后爆炸   空格 抛弃", pod.seconds)
+            }
+            Booster => "空格   喷气加推   /   60 s".into(),
+            Shield => format!(
+                "空格   护盾{}   /   {:.1} s",
+                if kit.running { "开启" } else { "待机" },
+                pod.seconds
+            ),
+            Missile => format!(
+                "AIM-9M   ×1   /   {}",
+                if kit.target.is_some() {
+                    "锁定   空格发射"
+                } else {
+                    "机头对准目标"
+                }
+            ),
+            Magic => format!(
+                "魔法子弹   /   {}",
+                if kit.target.is_some() {
+                    "已锁定"
+                } else {
+                    "前向 10°"
+                }
+            ),
+            Turret => format!(
+                "自动尾炮   /   {}",
+                if kit.turret_active {
+                    "★ 后向交火中!"
+                } else {
+                    "后方警戒 750m"
+                }
+            ),
+            Rockets => format!(
+                "空格   蜂巢火箭 ×8   /   剩余 {} 轮",
+                pod.seconds.round() as u32
+            ),
+            Chaff => format!(
+                "空格   闪光箔条   /   剩余 {} 次",
+                pod.seconds.round() as u32
+            ),
+            NanoRepair => format!(
+                "空格   纳米修复 +60%   /   剩余 {} 次",
+                pod.seconds.round() as u32
+            ),
+            _ => String::new(),
+        });
+    }
+    if r.active_aircraft().loadout.mods.contains(&Alpha) {
+        lines.push(
+            if kit.unlocked {
+                "Y   攻角已解除"
+            } else {
+                "Y   解除攻角限制"
+            }
+            .into(),
+        );
+    }
+    if kit.stalinium {
+        lines.push("斯大林木免死护盾   /   就绪".into());
+    }
+    match kit.pilot {
+        Some(Star) if r.time_stopped() => {
+            lines.push(format!("时间暂停   /   {:.1} s", r.inventory.stop))
+        }
+        Some(Star) if !r.inventory.stop_used => lines.push("X   时间暂停   /   10 s".into()),
+        Some(Engineer) => lines.push(if kit.repair_hold >= 0.5 {
+            "机体维修中".into()
+        } else {
+            format!(
+                "长按 {} 维修",
+                bindings.name(openthunder::keybinds::THROTTLE_DOWN)
+            )
+        }),
+        Some(RedBaron) if kit.red_baron_gap > 0.05 => {
+            let dmg_pct = (kit.red_baron_gap * 30.0).min(220.0);
+            lines.push(format!(
+                "红男爵下克上   BR-{:.1}   /   火力 +{:.0}%",
+                kit.red_baron_gap, dmg_pct
+            ));
+        }
+        Some(RedComet) => lines.push(format!(
+            "红色有角   /   闪避 35%  ·  自动改出 ×{}",
+            kit.comet_saves
+        )),
+        Some(MartinBaker) => {
+            let reserves = r.squadron.len().saturating_sub(1);
+            lines.push(if reserves > 0 {
+                format!("马丁-贝克弹射   /   备用机 ×{reserves}")
+            } else {
+                "马丁-贝克弹射   /   无备用机".into()
+            });
+        }
+        _ => {}
+    }
+    let show = if lines.is_empty() {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    if *visible != show {
+        *visible = show;
+    }
+    let height = 10. + lines.len() as f32 * 18.;
+    if dock.3 != height {
+        dock.3 = height;
+    }
+    let caption = lines.join("\n");
+    if txt.0 != caption {
+        txt.0 = caption;
+    }
+    tint.0 = if warning { ACCENT_RED } else { ACCENT_GOLD };
 }

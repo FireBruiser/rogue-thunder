@@ -24,6 +24,10 @@ pub(crate) struct Plot {
 }
 #[derive(Component)]
 pub(crate) struct Label(usize);
+
+/// Own aircraft in normalized chart coordinates, including the player's Q/E orbit.
+#[derive(Component)]
+pub(crate) struct LaunchPoint(pub Vec2);
 #[derive(Default)]
 pub(crate) struct Sheet {
     terrain: Option<Relief>,
@@ -48,6 +52,7 @@ pub(super) fn build(
             ..at(24.1, 14.85, 74.77, 65.75)
         },
         ImageNode::default(),
+        LaunchPoint(Vec2::splat(0.5)),
         Plot {
             env: env.clone(),
             entries: options.each_ref().map(|a| a.player_pos),
@@ -136,7 +141,7 @@ pub(super) fn build(
 }
 
 pub(crate) fn update(
-    mut plot: Query<(&Plot, &mut ImageNode)>,
+    mut plot: Query<(&Plot, &mut ImageNode, &mut LaunchPoint)>,
     mut labels: Query<(&Label, &mut Node, Option<&Interaction>)>,
     mut sheet: Local<Sheet>,
     ground: Res<Ground>,
@@ -150,11 +155,12 @@ pub(crate) fn update(
     if ground.is_changed() {
         sheet.terrain = None;
     }
-    let Ok((plot, mut node)) = plot.single_mut() else {
+    let Ok((plot, mut node, mut launch)) = plot.single_mut() else {
         sheet.orbit = 0.;
         return;
     };
-    let blocked = menu.open || overlay.open || maps.is_some_and(|m| m.picker_open);
+    let blocked = menu.open || overlay.open || overlay.confirm.is_some()
+        || maps.is_some_and(|m| m.picker_open);
     let turn = if blocked {
         0
     } else {
@@ -175,6 +181,7 @@ pub(crate) fn update(
     sheet.orbit = (sheet.orbit + turn as f32 * time.delta_secs().min(0.05) * 1.05)
         .rem_euclid(std::f32::consts::TAU);
     let view = View::new(plot, sheet.orbit);
+    launch.0 = view.point(plot.env.player_pos) / Vec2::new(WIDTH, HEIGHT);
     let terrain = sheet.terrain.get_or_insert_with(|| Relief::sample(&ground));
     let (map, rects) = paint(plot, &view, terrain, hover);
     for (id, mut n, _) in &mut labels {

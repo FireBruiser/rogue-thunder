@@ -126,7 +126,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "Hurricane Mk IIB/Trop",
         slug: "gbr_hurricanemkii",
-        name_zh: "飓风 Mk IIB/Trop",
+        name_zh: "飓风 Mk IIB 热带型",
         wt_unit_id: "hurricanemkii",
         br: 2.3,
         wt_rank: 2,
@@ -406,7 +406,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "JAS39C (SA)",
         slug: "gbr_saab_jas39c_south_africa",
-        name_zh: "JAS 39C",
+        name_zh: "JAS 39C 鹰狮（南非）",
         wt_unit_id: "saab_jas39c_south_africa",
         br: 13.7,
         wt_rank: 8,
@@ -724,7 +724,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "Spitfire Mk Vc/trop",
         slug: "gbr_spitfire_mk5c",
-        name_zh: "喷火 Mk VC/Trop",
+        name_zh: "喷火 Mk VC 热带型",
         wt_unit_id: "spitfire_mk5c",
         br: 4.7,
         wt_rank: 3,
@@ -1742,7 +1742,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "CA-27 Mk.32 (RAAF)",
         slug: "gbr_ca_27_mk32_raaf",
-        name_zh: "CA-27 Mk.32 (RAAF)",
+        name_zh: "CA-27 Mk.32 军刀（澳）",
         wt_unit_id: "ca_27_mk32_raaf",
         br: 9.3,
         wt_rank: 6,
@@ -1847,7 +1847,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "F/A-18A (RAAF)",
         slug: "gbr_fa_18a_raaf",
-        name_zh: "F/A-18A (RAAF)",
+        name_zh: "F/A-18A 大黄蜂（澳）",
         wt_unit_id: "fa_18a_raaf",
         br: 12.3,
         wt_rank: 8,
@@ -1882,7 +1882,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "AF/A-18A Late (RAAF)",
         slug: "gbr_fa_18a_hug_2_raaf",
-        name_zh: "AF/A-18A 后期型 (RAAF)",
+        name_zh: "AF/A-18A 大黄蜂后期型（澳）",
         wt_unit_id: "fa_18a_hug_2_raaf",
         br: 14.0,
         wt_rank: 8,
@@ -1952,7 +1952,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "F/A-18F (RAAF)",
         slug: "gbr_fa_18f_block_2_raaf",
-        name_zh: "F/A-18F (RAAF)",
+        name_zh: "F/A-18F 超级大黄蜂（澳）",
         wt_unit_id: "fa_18f_block_2_raaf",
         br: 14.7,
         wt_rank: 9,
@@ -2269,7 +2269,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "Tempest Mk V (Vickers P)",
         slug: "gbr_tempest_mkv_vikkers",
-        name_zh: "暴风 Mk V (维克斯 P 级炮)",
+        name_zh: "暴风 Mk V（维克斯 P 炮）",
         wt_unit_id: "tempest_mkv_vikkers",
         br: 3.7,
         wt_rank: 2,
@@ -3637,7 +3637,7 @@ pub const GBR_EXTRA_PLANES: &[GbrPlaneDef] = &[
     GbrPlaneDef {
         id: "F-111C (RAAF)",
         slug: "gbr_f_111c_raaf",
-        name_zh: "F-111C (RAAF)",
+        name_zh: "F-111C 土豚（澳）",
         wt_unit_id: "f_111c_raaf",
         br: 11.7,
         wt_rank: 7,
@@ -3994,10 +3994,12 @@ pub fn gbr_plane_infos() -> Vec<PlaneInfo> {
         .map(|p| PlaneInfo {
             id: p.id,
             label: p.id,
+            name_zh: p.name_zh,
             nation: "Great Britain",
             battle_rating: p.br,
             rarity: PlaneRarity::from_br(p.br),
             description: p.description,
+            description_zh: crate::planes::armament_text(p.description),
         })
         .collect()
 }

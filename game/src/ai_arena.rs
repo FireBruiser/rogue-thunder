@@ -1944,6 +1944,10 @@ fn simulate_full_campaign(
                 run.launch_from_briefing();
             }
 
+            // Headless combat skips the camera shot and uses the same briefing geometry.
+            if run.phase == RunPhase::BossIntro {
+                run.phase = RunPhase::InCombat;
+            }
             if run.phase == RunPhase::InCombat {
                 let enc_title = run
                     .active_encounter
@@ -2002,9 +2006,9 @@ fn simulate_full_campaign(
                     run.squadron.len(),
                     run.gold
                 ));
-            } else if let Some(kit) = run.field_offer.filter(|_| (seed + step_idx) % 3 == 0) {
-                run.claim_kit();
-                trace.push(format!("   -> Field kit: {kit:?}"));
+            } else if run.hangar_full() {
+                run.skip_post_combat_plane();
+                trace.push("   -> Hangar full, salvaged parts (+20G)".into());
             } else if let Some((best_i, offer)) = run
                 .reward_choices
                 .iter()

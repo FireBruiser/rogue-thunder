@@ -176,6 +176,16 @@ pub enum EncounterOutcome {
     Crashed,
 }
 
+/// Pending mid-air Martin-Baker ejection hot-swap request.
+#[derive(Clone, Debug)]
+pub struct HotSwapRequest {
+    pub eject_pos: Vec3,
+    pub eject_vel: Vec3,
+    pub lost_plane: String,
+    pub next_plane: String,
+    pub remaining_reserves: usize,
+}
+
 #[derive(Resource)]
 pub struct P0State {
     initialized: bool,
@@ -193,6 +203,7 @@ pub struct P0State {
     pub hint_timer: f32,
     pub bailout_hold: f32,
     pub show_hint_override: bool,
+    pub pending_hot_swap: Option<HotSwapRequest>,
     rng_state: u64,
 }
 
@@ -219,6 +230,7 @@ impl Default for P0State {
             hint_timer: 10.0,
             bailout_hold: 0.0,
             show_hint_override: false,
+            pending_hot_swap: None,
             rng_state: seed,
         }
     }
@@ -239,6 +251,9 @@ impl P0State {
     }
 }
 
+#[path = "boss_intro.rs"]
+pub(crate) mod boss_intro;
+
 pub struct P0Plugin;
 
 impl Plugin for P0Plugin {
@@ -257,8 +272,16 @@ impl Plugin for P0Plugin {
             (
                 // Resolve the old formation before transitions queue the replacement
                 // entities. Never score a just-restarted run against the old wreck.
-                p0_check_outcome.before(p0_handle_transitions),
-                p0_handle_transitions.after(FlightSet),
+                p0_check_outcome
+                    .after(FlightSet)
+                    .after(crate::combat::decay_feedback)
+                    .before(crate::roguelike_ui::PreparePage)
+                    .before(p0_handle_transitions),
+                p0_handle_transitions.after(FlightSet).after(crate::menu::toggle_menu)
+                    .after(crate::roguelike_ui::PreparePage),
+                boss_intro::animate
+                    .after(p0_handle_transitions)
+                    .before(crate::camera::CameraSet),
                 p0_update_overlay,
             ),
         )
@@ -547,7 +570,7 @@ fn spawn_combat_encounter(
             let params = slot.ai_params(&enemy_spec.name);
             let mark = idx == 0 && run.objective == crate::roguelike::Objective::Intercept;
             let callsign = if mark && supports_cjk {
-                format!("★ 长机 {}", slot.plane_name)
+                format!("★ 长机 {}", openthunder::planes::display_name(slot.plane_name, true))
             } else if mark {
                 format!("* LEAD {}", slot.plane_name)
             } else if supports_cjk {
@@ -627,13 +650,13 @@ fn p0_bootstrap_encounter(
 }
 
 fn is_aircraft_destroyed(ac: &Aircraft, dmg: &DamageModel) -> bool {
-    dmg.is_out_of_action() || ac.on_ground
+    dmg.is_out_of_action() || (ac.on_ground && !dmg.invulnerable)
 }
 
 /// Step fire damage, active unrecoverable bailouts (spawning 3D parachutes!),
 /// manual player [J] bailout, and detect authentic room victory / player defeat!
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn p0_check_outcome(
+pub(crate) fn p0_check_outcome(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     ground: Option<Res<crate::world::Ground>>,
@@ -660,12 +683,24 @@ fn p0_check_outcome(
         state.show_hint_override = !state.show_hint_override;
     }
 
-    if !state.initialized || state.outcome != EncounterOutcome::Active {
+    if !state.initialized || (run.active && (run.phase != RunPhase::InCombat || run.pending_launch_encounter)) {
         return;
     }
-    if run.active && (run.phase != RunPhase::InCombat || run.pending_launch_encounter) {
+    // The outcome is final even if the player touches the ground during the fly-out.
+    // Keep the camera and HUD live until the very same notice shown on screen expires.
+    let showing_kill = |fb: &crate::combat::CombatFeedback| {
+        fb.kill_notice.remaining > 0. || fb.kill_notice.just_expired
+    };
+    if let Some(kills) = run.pending_victory {
+        if !feedback.as_deref().is_some_and(showing_kill)
+            && let Ok((player, damage, _)) = player_q.single()
+        {
+            run.pending_victory = None;
+            run.on_room_cleared(player, damage, kills);
+        }
         return;
     }
+    if state.outcome != EncounterOutcome::Active { return; }
 
     // 1. Step every enemy's fire propagation & physical unrecoverable-flight active bailout!
     // Merely clipping a wing or knocking out an engine is NOT an instant win — enemies
@@ -681,13 +716,13 @@ fn p0_check_outcome(
         let terrain_y = ground
             .as_deref()
             .map_or(0.0, |g| g.height_at(e_tf.translation.x, e_tf.translation.z));
-        let freshly_bailed = e_dmg.step_survival_and_bailout(e_tf, e_ac, terrain_y, dt, true);
+        let freshly_bailed = !run.time_stopped() && e_dmg.step_survival_and_bailout(e_tf, e_ac, terrain_y, dt, true);
         if freshly_bailed {
             if let Some(ref mut v) = vfx {
                 v.push_parachute(e_tf.translation, e_ac.velocity);
             }
             if let Some(ref mut fb) = feedback {
-                fb.bailout_toast_timer = 2.6;
+                fb.bailout_toast_timer = crate::combat::BAILOUT_SECS;
                 fb.bailout_reason = e_dmg.bailout_reason;
             }
         }
@@ -701,6 +736,10 @@ fn p0_check_outcome(
             }
         }
         if e_ai.downed {
+            // AI, impact and forced bailouts can each be first to report a downing.
+            if run.active && let Some(fb) = feedback.as_deref_mut() {
+                fb.confirm_kill(e_ent, &e_dmg, run.inventory.pilot, &p_ac.spec.name);
+            }
             kills += 1;
             leader_down |= state.bot_entity == Some(e_ent);
         } else {
@@ -727,6 +766,30 @@ fn p0_check_outcome(
     }
 
     if is_aircraft_destroyed(p_ac, &p_dmg) {
+        // Martin-Baker ejection ace: instead of ending the run, rocket-eject and
+        // seamlessly hot-swap mid-air into the best surviving reserve aircraft!
+        if run.active
+            && state.pending_hot_swap.is_none()
+            && let Some((lost_plane, next_plane, remaining_reserves)) =
+                run.martin_baker_hot_swap(p_ac)
+        {
+            p_dmg.invulnerable = true;
+            if let Some(ref mut v) = vfx {
+                v.push_explosion(p_tf.translation, 1.65);
+                if !p_dmg.bailed_out {
+                    v.push_parachute(p_tf.translation, p_ac.velocity);
+                }
+            }
+            state.bailout_hold = 0.0;
+            state.pending_hot_swap = Some(HotSwapRequest {
+                eject_pos: p_tf.translation,
+                eject_vel: p_ac.velocity,
+                lost_plane,
+                next_plane,
+                remaining_reserves,
+            });
+            return;
+        }
         state.outcome = if p_ac.on_ground && p_dmg.overall_integrity() > 0.55 && !p_dmg.is_pilot_dead() {
             EncounterOutcome::Crashed
         } else {
@@ -739,6 +802,7 @@ fn p0_check_outcome(
             }
         }
         if run.active {
+            run.finish_pod(p_ac);
             run.defeat_cause = if player_manual_bailed {
                 "主动跳伞撤离".into()
             } else if p_dmg.is_pilot_dead() {
@@ -786,7 +850,13 @@ fn p0_check_outcome(
         state.outcome = EncounterOutcome::Victory;
         state.wins += 1;
         if run.active {
-            run.on_room_cleared(p_ac, &p_dmg, kills as u32);
+            if feedback.as_deref().is_some_and(showing_kill) {
+                run.pending_victory = Some(kills as u32);
+                p_dmg.invulnerable = true;
+            } else {
+                // A breakaway may finish well after the last kill has disappeared.
+                run.on_room_cleared(p_ac, &p_dmg, kills as u32);
+            }
         }
     }
 }
@@ -802,14 +872,25 @@ struct EncounterSpawner<'w, 's> {
     assist: Option<ResMut<'w, crate::pilot_assist::PilotAssistState>>,
     death_replay: Option<ResMut<'w, crate::death_replay::DeathReplayState>>,
     feedback: Option<ResMut<'w, crate::combat::CombatFeedback>>,
+    vfx: Option<ResMut<'w, crate::vfx::VfxQueue>>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
-    existing_aircraft: Query<'w, 's, Entity, Or<(With<PlayerControlled>, With<AiControlled>)>>,
-    existing_projectiles: Query<'w, 's, Entity, With<Projectile>>,
+    existing_aircraft: Query<
+        'w,
+        's,
+        (
+            Entity,
+            Has<PlayerControlled>,
+            &'static Transform,
+            Option<&'static FighterAi>,
+        ),
+        Or<(With<PlayerControlled>, With<AiControlled>)>,
+    >,
+    existing_projectiles: Query<'w, 's, (Entity, &'static Transform), With<Projectile>>,
 }
 
 /// Handle combat launches from Route Map, Hangar showcase plane refreshes,
-/// and instant rematches in `--p0-probe` / non-Roguelike mode.
+/// Martin-Baker mid-air ejection hot-swaps, and instant rematches.
 #[allow(clippy::too_many_arguments)]
 fn p0_handle_transitions(
     mut spawner: EncounterSpawner,
@@ -825,9 +906,110 @@ fn p0_handle_transitions(
     mut mouse_aim: ResMut<MouseAim>,
     mut free_look: ResMut<FreeLook>,
 ) {
+    // 0. Martin-Baker mid-air ejection hot-swap: keep all enemies intact & drop in the reserve plane!
+    if run.active && let Some(req) = state.pending_hot_swap.take() {
+        let mut nearest_enemy: Option<Vec3> = None;
+        let mut nearest_sq = f32::INFINITY;
+        for (e, is_player, tf, ai) in &spawner.existing_aircraft {
+            if is_player {
+                spawner.commands.entity(e).despawn();
+            } else if ai.is_some_and(|a| !a.downed) {
+                let dsq = tf.translation.distance_squared(req.eject_pos);
+                if dsq < nearest_sq {
+                    nearest_sq = dsq;
+                    nearest_enemy = Some(tf.translation);
+                }
+            }
+        }
+        let away = nearest_enemy
+            .map(|ep| {
+                let mut v = req.eject_pos - ep;
+                v.y = 0.0;
+                v.normalize_or(Vec3::Z)
+            })
+            .unwrap_or_else(|| {
+                let mut v = -req.eject_vel;
+                v.y = 0.0;
+                v.normalize_or(Vec3::Z)
+            });
+        let raw_arrive = req.eject_pos + away * 240.0 + Vec3::Y * 320.0;
+        let terrain_y = spawner
+            .ground
+            .as_deref()
+            .map_or(0.0, |g| g.height_at(raw_arrive.x, raw_arrive.z));
+        let arrive_pos = Vec3::new(raw_arrive.x, raw_arrive.y.max(terrain_y + 680.0), raw_arrive.z);
+        let look_target = nearest_enemy
+            .map(|ep| Vec3::new(ep.x, arrive_pos.y - 60.0, ep.z))
+            .unwrap_or(arrive_pos - away * 500.0);
+        let arrive_rot = Transform::from_translation(arrive_pos)
+            .looking_at(look_target, Vec3::Y)
+            .rotation;
+        let arrive_fwd = arrive_rot * Vec3::NEG_Z;
+
+        // Clear any stray projectiles near the reinforcement arrival point.
+        for (p_ent, p_tf) in &spawner.existing_projectiles {
+            if p_tf.translation.distance_squared(arrive_pos) < 180.0 * 180.0 {
+                spawner.commands.entity(p_ent).despawn();
+            }
+        }
+
+        if let Some(mut spec) = pick_spec(&spawner.registry, &req.next_plane) {
+            run.apply_upgrades_to_spec(&mut spec);
+            run.apply_to_crew(&mut crew);
+            state.player_plane = spec.name.clone();
+            let entry_spd = (spec.cruise_speed * 0.96).clamp(105.0, 185.0);
+            let mut next_ac = Aircraft::new(spec.clone());
+            next_ac.velocity = arrive_fwd * entry_spd;
+            next_ac.throttle = 1.0;
+            next_ac.gear_down = false;
+            let mut next_dmg = DamageModel::new(spec.max_health);
+            run.apply_carryover_to_player(&mut next_ac, &mut next_dmg);
+            // 3.5 seconds of glowing arrival invulnerability!
+            next_ac.kit.grace_invuln = 3.5;
+            next_dmg.invulnerable = true;
+
+            let new_ent = spawn_aircraft(
+                &mut spawner.commands,
+                &mut spawner.meshes,
+                &mut spawner.materials,
+                next_ac,
+                Transform::from_translation(arrive_pos).with_rotation(arrive_rot),
+            );
+            spawner
+                .commands
+                .entity(new_ent)
+                .insert((PlayerControlled, next_dmg));
+            mouse_aim.engage_along(arrive_fwd);
+            *free_look = FreeLook::default();
+            if let Some(ref mut a) = spawner.assist {
+                a.reset_brain();
+            }
+            if let Some(ref mut v) = spawner.vfx {
+                v.push_hot_swap_arrival(req.eject_pos, arrive_pos, arrive_fwd, arrive_fwd * entry_spd);
+            }
+            let lost_zh = openthunder::planes::display_name(&req.lost_plane, true);
+            let next_zh = openthunder::planes::display_name(&req.next_plane, true);
+            run.set_combat_toast(
+                format!(
+                    "★ 弹射换乘！{lost_zh} → {next_zh}（剩余备用机 {} 架 · 3.5s 护盾）",
+                    req.remaining_reserves
+                ),
+                format!(
+                    "EJECTION HOT-SWAP! {} -> {} ({} reserves left · 3.5s shield)",
+                    req.lost_plane, req.next_plane, req.remaining_reserves
+                ),
+                4.2,
+            );
+        }
+        state.outcome = EncounterOutcome::Active;
+        run.phase = RunPhase::InCombat;
+        return;
+    }
+
     // 1. Launch combat encounter from Pre-Combat Briefing!
     if run.active && run.pending_launch_encounter {
         run.pending_launch_encounter = false;
+        state.pending_hot_swap = None;
         if let Some(ref mut a) = spawner.assist {
             a.reset_brain();
         }
@@ -835,12 +1017,12 @@ fn p0_handle_transitions(
             dr.reset_for_new_combat();
         }
         if let Some(ref mut fb) = spawner.feedback {
-            fb.last_player_attacker = None;
+            **fb = crate::combat::CombatFeedback::default();
         }
-        for e in &spawner.existing_aircraft {
+        for (e, ..) in &spawner.existing_aircraft {
             spawner.commands.entity(e).despawn();
         }
-        for p in &spawner.existing_projectiles {
+        for (p, _) in &spawner.existing_projectiles {
             spawner.commands.entity(p).despawn();
         }
         let plane = run.player_plane.clone();
@@ -864,10 +1046,11 @@ fn p0_handle_transitions(
     // 2. Refresh 3D Hangar showcase fighter when switching planes or returning to Hangar/Map!
     if run.active && run.pending_hangar_refresh {
         run.pending_hangar_refresh = false;
-        for e in &spawner.existing_aircraft {
+        state.pending_hot_swap = None;
+        for (e, ..) in &spawner.existing_aircraft {
             spawner.commands.entity(e).despawn();
         }
-        for p in &spawner.existing_projectiles {
+        for (p, _) in &spawner.existing_projectiles {
             spawner.commands.entity(p).despawn();
         }
         let plane = run.player_plane.clone();
@@ -900,10 +1083,10 @@ fn p0_handle_transitions(
     }
 
     let next_plane = switched_plane.unwrap_or_else(|| state.player_plane.clone());
-    for e in &spawner.existing_aircraft {
+    for (e, ..) in &spawner.existing_aircraft {
         spawner.commands.entity(e).despawn();
     }
-    for p in &spawner.existing_projectiles {
+    for (p, _) in &spawner.existing_projectiles {
         spawner.commands.entity(p).despawn();
     }
     spawn_combat_encounter(
@@ -1070,5 +1253,112 @@ fn p0_post_update(
             }
             std::process::exit(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod victory_tests {
+    use super::*;
+    use crate::combat::{CombatFeedback, decay_feedback};
+    use crate::damage::{AircraftPart, BailoutReason};
+    use crate::rewards::Perk;
+    use crate::roguelike::Objective;
+    use std::time::Duration;
+
+    fn tick(app: &mut App, seconds: f32) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(Duration::from_secs_f32(seconds));
+        app.update();
+    }
+
+    #[test]
+    fn last_kill_stays_visible_then_settles_once() {
+        let soviet = "I-153 M-62";
+        for (plane, pilot, bailout, bvvd, seconds) in [
+            (soviet, Some(Perk::Bvvd), false, true, 3.0),
+            ("P-36A Hawk", Some(Perk::Bvvd), false, false, 1.45),
+            (soviet, None, false, false, 1.45),
+            (soviet, None, true, false, 2.6),
+        ] {
+            let mut run = RoguelikeRun::new_campaign(true, plane.into(), 123, RunPhase::InCombat);
+            run.objective = Objective::Sweep;
+            run.inventory.pilot = pilot;
+            let mut app = App::new();
+            app.insert_resource(Time::<()>::default())
+                .init_resource::<ButtonInput<KeyCode>>()
+                .insert_resource(P0State { initialized: true, ..default() })
+                .insert_resource(run)
+                .init_resource::<CombatFeedback>()
+                .add_systems(Update, (decay_feedback, p0_check_outcome).chain());
+            let config = openthunder::plane_config::default_planes()
+                .into_iter()
+                .find(|p| p.name == plane)
+                .unwrap();
+            let aircraft = || Aircraft::new(AircraftSpec::from_config(&config));
+            let player = app.world_mut().spawn((
+                aircraft(),
+                DamageModel::new(100.),
+                Transform::from_xyz(0., 1000., 0.),
+                PlayerControlled,
+            )).id();
+            let mut damage = DamageModel::new(100.);
+            let mut ai = FighterAi::new("Test", 1, false);
+            if bailout {
+                damage.bailed_out = true;
+                damage.bailout_reason = BailoutReason::StructuralLoss;
+                ai.downed = true;
+            } else {
+                damage.apply_damage(AircraftPart::Fuselage, 500.);
+            }
+            app.world_mut().spawn((
+                aircraft(),
+                damage,
+                Transform::from_xyz(0., 1000., -250.),
+                ai,
+                AiControlled,
+            ));
+
+            tick(&mut app, 0.016);
+            let notice = &app.world().resource::<CombatFeedback>().kill_notice;
+            assert_eq!((notice.bvvd, notice.remaining), (bvvd, seconds));
+            assert_eq!(app.world().resource::<P0State>().outcome, EncounterOutcome::Victory);
+            assert!(app.world().get::<DamageModel>(player).unwrap().invulnerable);
+            app.world_mut().get_mut::<Aircraft>(player).unwrap().on_ground = true;
+            tick(&mut app, seconds - 0.05);
+            let run = app.world().resource::<RoguelikeRun>();
+            assert_eq!(run.pending_victory, Some(1));
+            assert_eq!((run.kills, run.rooms_cleared), (0, 0));
+            assert!(app.world().resource::<CombatFeedback>().kill_notice.remaining > 0.);
+            tick(&mut app, 0.06);
+            assert_eq!(app.world().resource::<CombatFeedback>().kill_notice.remaining, 0.);
+            assert_eq!(app.world().resource::<RoguelikeRun>().phase, RunPhase::InCombat);
+            tick(&mut app, 0.016);
+            tick(&mut app, 0.016);
+            let run = app.world().resource::<RoguelikeRun>();
+            assert_eq!(run.phase, RunPhase::PostCombatReward);
+            assert_eq!(run.pending_victory, None);
+            assert_eq!((run.kills, run.rooms_cleared), (1, 1));
+            let state = app.world().resource::<P0State>();
+            assert_eq!((state.wins, state.losses), (1, 0));
+        }
+    }
+
+    #[test]
+    fn bvvd_refreshes_only_for_another_enemy() {
+        let mut world = World::new();
+        let first = world.spawn_empty().id();
+        let second = world.spawn_empty().id();
+        let mut feedback = CombatFeedback::default();
+        let down = |fb: &mut CombatFeedback, entity| {
+            fb.confirm_kill(entity, &DamageModel::new(100.), Some(Perk::Bvvd), "I-153 M-62");
+        };
+        down(&mut feedback, first);
+        feedback.kill_notice.remaining = 0.25;
+        down(&mut feedback, first);
+        assert_eq!(feedback.kill_notice.remaining, 0.25);
+        down(&mut feedback, second);
+        assert_eq!(feedback.kill_notice.remaining, 3.);
+        assert!(feedback.kill_notice.bvvd);
     }
 }

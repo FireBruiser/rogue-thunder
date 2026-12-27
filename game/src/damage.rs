@@ -156,6 +156,11 @@ pub struct DamageModel {
     pub unrecoverable_secs: f32,
     /// Incoming damage multiplier applied to cockpit Pilot hits (`<1.0` = armored cockpit).
     pub pilot_damage_mult: f32,
+    pub invulnerable: bool,
+    /// Stalinium frame perk: auto-extinguishes fires and intercepts one fatal structural hit.
+    pub stalinium_guard: bool,
+    pub stalinium_saved: bool,
+    pub stalinium_flash: f32,
 }
 
 impl DamageModel {
@@ -173,6 +178,10 @@ impl DamageModel {
             bailout_reason: BailoutReason::None,
             unrecoverable_secs: 0.0,
             pilot_damage_mult: 1.0,
+            invulnerable: false,
+            stalinium_guard: false,
+            stalinium_saved: false,
+            stalinium_flash: 0.0,
         }
     }
 
@@ -205,6 +214,7 @@ impl DamageModel {
 
     /// Apply `amount` damage (in hit points) to a section, clamped at 0.
     pub fn apply_damage(&mut self, part: AircraftPart, amount: f32) {
+        if self.invulnerable || (part == AircraftPart::Pilot && self.pilot_damage_mult == 0.) { return; }
         let scaled = if part == AircraftPart::Pilot {
             amount * self.pilot_damage_mult.clamp(0.25, 2.0)
         } else {
@@ -212,6 +222,32 @@ impl DamageModel {
         };
         let state = &mut self.parts[part.index()];
         state.health = (state.health - scaled.max(0.0)).max(0.0);
+
+        // Stalinium frame: intercept one catastrophic structural kill/wing/tail loss per sortie!
+        if self.stalinium_guard
+            && !self.stalinium_saved
+            && matches!(
+                part,
+                AircraftPart::Fuselage
+                    | AircraftPart::LeftWing
+                    | AircraftPart::RightWing
+                    | AircraftPart::Tail
+            )
+            && state.is_destroyed()
+        {
+            self.stalinium_saved = true;
+            self.stalinium_flash = 3.0;
+            self.invulnerable = true;
+            for p in AircraftPart::AIRFRAME {
+                let ps = &mut self.parts[p.index()];
+                ps.health = ps.health.max(ps.max_health * 0.28);
+            }
+            self.on_fire = false;
+            self.fire_timer = 0.0;
+            self.unrecoverable_secs = 0.0;
+            self.bailout_reason = BailoutReason::None;
+            return;
+        }
 
         if part == AircraftPart::Pilot && state.is_destroyed() && !self.bailed_out {
             self.bailout_reason = BailoutReason::PilotDead;
@@ -236,6 +272,16 @@ impl DamageModel {
         self.fire_timer = 0.0;
         self.bailed_out = false;
         self.bailout_reason = BailoutReason::None;
+        self.unrecoverable_secs = 0.0;
+    }
+
+    /// Emergency field nano-repair: heal every section (including pilot) by `frac` of max HP and put out fire.
+    pub fn repair_fraction(&mut self, frac: f32) {
+        for state in &mut self.parts {
+            state.health = (state.health + state.max_health * frac).min(state.max_health);
+        }
+        self.on_fire = false;
+        self.fire_timer = 0.0;
         self.unrecoverable_secs = 0.0;
     }
 
@@ -308,7 +354,7 @@ impl DamageModel {
         dt: f32,
         allow_auto_bailout: bool,
     ) -> bool {
-        if dt <= 0.0 || self.is_out_of_action() {
+        if self.invulnerable || dt <= 0.0 || self.is_out_of_action() {
             return false;
         }
 
@@ -320,10 +366,26 @@ impl DamageModel {
             self.parts[AircraftPart::Fuselage.index()].health =
                 (self.parts[AircraftPart::Fuselage.index()].health - 3.6 * dt).max(0.0);
             if self.is_destroyed(AircraftPart::Fuselage) {
+                if self.stalinium_guard && !self.stalinium_saved {
+                    self.stalinium_saved = true;
+                    self.stalinium_flash = 3.0;
+                    self.invulnerable = true;
+                    for p in AircraftPart::AIRFRAME {
+                        let ps = &mut self.parts[p.index()];
+                        ps.health = ps.health.max(ps.max_health * 0.28);
+                    }
+                    self.on_fire = false;
+                    self.fire_timer = 0.0;
+                    self.unrecoverable_secs = 0.0;
+                    return false;
+                }
                 self.bailout_reason = BailoutReason::AirframeDestroyed;
                 return false;
             }
-            if (aircraft.ias > 128.0 || aircraft.throttle < 0.25)
+            if self.stalinium_guard && self.fire_timer >= 1.5 {
+                self.on_fire = false;
+                self.fire_timer = 0.0;
+            } else if (aircraft.ias > 128.0 || aircraft.throttle < 0.25)
                 && self.integrity(AircraftPart::Fuselage) > 0.20
                 && self.fire_timer > 2.8
             {

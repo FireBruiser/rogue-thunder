@@ -2,6 +2,10 @@
 # Keep the note describing this folder, ignore the extracted files themselves.
 artifacts/local-only/*
 !artifacts/local-only/README.md
+/models/
+
+# Local screen recordings (too large for Git history; attach to Releases if needed)
+/artifacts/*.mp4
 
 # Rust build output / local scratch / portable release bundles
 **/target/
@@ -15,3 +19,5 @@ __pycache__/
 *.tmp
 .DS_Store
 Thumbs.db
+/music/*.mp3
+/bgm/*.mp3

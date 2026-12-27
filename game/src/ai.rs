@@ -2206,7 +2206,8 @@ pub(crate) fn step_fighter_ai(
 
 /// Bevy Update system driving all local `AiControlled` fighters against the player.
 #[allow(clippy::type_complexity)]
-fn fighter_ai_step(
+pub(crate) fn fighter_ai_step(
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
     time: Res<Time>,
     ground: Option<Res<Ground>>,
     player_q: Query<(Entity, &Transform, &Aircraft), (With<PlayerControlled>, Without<AiControlled>)>,
@@ -2220,6 +2221,7 @@ fn fighter_ai_step(
     if dt <= 0.0 {
         return;
     }
+    if run.as_deref().is_some_and(|r| r.time_stopped()) { return; }
     let Ok((player_entity, player_tf, player_ac)) = player_q.single() else {
         return;
     };
@@ -2230,12 +2232,35 @@ fn fighter_ai_step(
     };
     let now = time.elapsed_secs();
 
+    let chaff_active = run
+        .as_deref()
+        .is_some_and(|r| r.active && r.inventory.chaff_blind > 0.0);
+
     for (tf, mut aircraft, damage, mut ai) in &mut bots {
         let terrain_h = ground
             .as_deref()
             .map(|g| g.height_at(tf.translation.x, tf.translation.z))
             .unwrap_or(0.0);
         let agl = (tf.translation.y - terrain_h).max(0.0);
+
+        // Flare & Chaff countermeasure pod: blind nearby enemies so they break off & stop firing!
+        if chaff_active
+            && !ai.downed
+            && !damage.is_out_of_action()
+            && tf.translation.distance_squared(player_tf.translation) <= 950.0 * 950.0
+        {
+            let away = (tf.translation - player_tf.translation).normalize_or(Vec3::Y);
+            let evade_pos = tf.translation + (away + Vec3::Y * 0.55).normalize_or(Vec3::Y) * 1400.0;
+            let decoy = TargetSnapshot {
+                pos: evade_pos,
+                vel: Vec3::ZERO,
+                fwd: away,
+            };
+            step_fighter_ai(&mut ai, tf, &mut aircraft, damage, decoy, true, agl, now, dt);
+            aircraft.trigger = false;
+            ai.planned = None;
+            continue;
+        }
 
         let mut incoming_fire = false;
         for (proj_tf, proj) in &projectiles {
@@ -2520,13 +2545,14 @@ fn update_ai_nameplates(
         let model = planes
             .get(entity)
             .map_or(ai.callsign.as_str(), |ac| ac.spec.name.as_str());
+        let model = openthunder::planes::display_name(model, cjk);
         let star = if leader && !model.starts_with('★') {
             if cjk { "★ " } else { "* " }
         } else {
             ""
         };
-        let width =
-            (126. + model.len() as f32 * 4.5 + if leader { 10. } else { 0. }).min(208.) * scale;
+        let model_width: f32 = model.chars().map(|c| if c.is_ascii() { 4.5 } else { 8. }).sum();
+        let width = (126. + model_width + if leader { 10. } else { 0. }).min(208.) * scale;
         root_node.width = px(width);
         root_node.height = px(38. * scale);
         if let Some(art) = &art {
@@ -2605,7 +2631,7 @@ fn update_ai_nameplates(
                 "DOWN"
             };
             **title_text = if cjk {
-                format!("× {}  {reason} ({dist_str})", ai.callsign)
+                format!("× {star}{model}  {reason} ({dist_str})")
             } else {
                 format!("X {}  {reason} ({dist_str})", ai.callsign)
             };

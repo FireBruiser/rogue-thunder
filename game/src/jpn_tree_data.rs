@@ -557,7 +557,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-86F-30 (JP)",
         slug: "jpn_f_86f_30_japan",
-        name_zh: "F-86F-30",
+        name_zh: "F-86F-30 军刀（日）",
         wt_unit_id: "f-86f-30_japan",
         br: 8.3,
         wt_rank: 5,
@@ -592,7 +592,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-86F-40 (JP)",
         slug: "jpn_f_86f_40_japan",
-        name_zh: "F-86F-40",
+        name_zh: "F-86F-40 军刀（日）",
         wt_unit_id: "f-86f-40_japan",
         br: 9.0,
         wt_rank: 5,
@@ -627,7 +627,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-104J",
         slug: "jpn_f_104j",
-        name_zh: "F-104J",
+        name_zh: "F-104J 星式",
         wt_unit_id: "f-104j",
         br: 10.3,
         wt_rank: 6,
@@ -662,7 +662,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-4EJ Phantom II",
         slug: "jpn_f_4ej",
-        name_zh: "F-4EJ",
+        name_zh: "F-4EJ 鬼怪Ⅱ",
         wt_unit_id: "f-4ej",
         br: 11.0,
         wt_rank: 7,
@@ -697,7 +697,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-4EJ Kai Phantom II",
         slug: "jpn_f_4ej_kai",
-        name_zh: "F-4EJ 改",
+        name_zh: "F-4EJ 改 鬼怪Ⅱ",
         wt_unit_id: "f-4ej_kai",
         br: 12.3,
         wt_rank: 8,
@@ -732,7 +732,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-15J",
         slug: "jpn_f_15j",
-        name_zh: "F-15J",
+        name_zh: "F-15J 鹰",
         wt_unit_id: "f_15j",
         br: 12.7,
         wt_rank: 8,
@@ -767,7 +767,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-15J(M)",
         slug: "jpn_f_15j_kai",
-        name_zh: "F-15J(M)",
+        name_zh: "F-15J(M) 鹰",
         wt_unit_id: "f_15j_kai",
         br: 14.0,
         wt_rank: 8,
@@ -942,7 +942,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-44-I",
         slug: "jpn_ki_44_1",
-        name_zh: "二式战一型甲",
+        name_zh: "Ki-44 钟馗一型",
         wt_unit_id: "ki_44_1",
         br: 2.7,
         wt_rank: 2,
@@ -978,7 +978,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-61-I Ko",
         slug: "jpn_ki_61_1a_ko",
-        name_zh: "三式战一型甲",
+        name_zh: "飞燕一型甲",
         wt_unit_id: "ki_61_1a_ko",
         br: 3.3,
         wt_rank: 2,
@@ -1014,7 +1014,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-61-I Otsu",
         slug: "jpn_ki_61_1a_otsu",
-        name_zh: "三式战一型乙",
+        name_zh: "飞燕一型乙",
         wt_unit_id: "ki_61_1a_otsu",
         br: 3.7,
         wt_rank: 2,
@@ -1049,7 +1049,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-43-III Otsu",
         slug: "jpn_ki_43_3_otsu",
-        name_zh: "一式战三型乙",
+        name_zh: "Ki-43 隼三型乙",
         wt_unit_id: "ki_43_3_otsu",
         br: 4.0,
         wt_rank: 3,
@@ -1084,7 +1084,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-61-I Tei",
         slug: "jpn_ki_61_1a_tei",
-        name_zh: "三式战一型丁",
+        name_zh: "飞燕一型丁",
         wt_unit_id: "ki_61_1a_tei",
         br: 4.3,
         wt_rank: 3,
@@ -1120,7 +1120,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-61-II Otsu Kai",
         slug: "jpn_ki_61_2_early",
-        name_zh: "三式战二型",
+        name_zh: "飞燕二型乙改",
         wt_unit_id: "ki_61_2_early",
         br: 4.7,
         wt_rank: 3,
@@ -1192,7 +1192,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-61-I Hei",
         slug: "jpn_ki_61_1a_hei",
-        name_zh: "三式战一型丙",
+        name_zh: "飞燕一型丙",
         wt_unit_id: "ki_61_1a_hei",
         br: 4.7,
         wt_rank: 4,
@@ -1228,7 +1228,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-84 Otsu",
         slug: "jpn_ki_84_otsu",
-        name_zh: "四式战一型乙",
+        name_zh: "Ki-84 疾风乙型",
         wt_unit_id: "ki_84_otsu",
         br: 5.7,
         wt_rank: 4,
@@ -1263,7 +1263,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-200",
         slug: "jpn_j8m1",
-        name_zh: "秋水",
+        name_zh: "Ki-200 秋水",
         wt_unit_id: "j8m1",
         br: 8.3,
         wt_rank: 5,
@@ -1298,7 +1298,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "T-2",
         slug: "jpn_t2",
-        name_zh: "T-2",
+        name_zh: "三菱 T-2",
         wt_unit_id: "t2",
         br: 9.7,
         wt_rank: 6,
@@ -1333,7 +1333,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-1",
         slug: "jpn_f1",
-        name_zh: "F-1",
+        name_zh: "三菱 F-1",
         wt_unit_id: "f1",
         br: 10.0,
         wt_rank: 6,
@@ -1368,7 +1368,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "A-7E (TH)",
         slug: "jpn_a_7e_thailand",
-        name_zh: "A-7E (泰)",
+        name_zh: "A-7E 海盗Ⅱ（泰）",
         wt_unit_id: "a_7e_thailand",
         br: 10.3,
         wt_rank: 7,
@@ -1403,7 +1403,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "AV-8S Late (TH)",
         slug: "jpn_av_8s_late_thailand",
-        name_zh: "AV-8S 后期型 (泰)",
+        name_zh: "AV-8S 鹞后期型（泰）",
         wt_unit_id: "av_8s_late_thailand",
         br: 11.0,
         wt_rank: 7,
@@ -1438,7 +1438,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-16AJ",
         slug: "jpn_f_16aj",
-        name_zh: "F-16AJ",
+        name_zh: "F-16AJ 战隼",
         wt_unit_id: "f_16aj",
         br: 12.7,
         wt_rank: 8,
@@ -1473,7 +1473,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-2A",
         slug: "jpn_f_2a",
-        name_zh: "F-2A",
+        name_zh: "三菱 F-2A",
         wt_unit_id: "f_2a",
         br: 14.0,
         wt_rank: 8,
@@ -1508,7 +1508,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-45 Tei",
         slug: "jpn_ki_45_tei",
-        name_zh: "二式复战丁型",
+        name_zh: "屠龙丁型",
         wt_unit_id: "ki-45_tei",
         br: 1.7,
         wt_rank: 1,
@@ -1544,7 +1544,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-45 Otsu",
         slug: "jpn_ki_45_otsu",
-        name_zh: "二式复战乙型",
+        name_zh: "屠龙乙型",
         wt_unit_id: "ki-45_otsu",
         br: 2.3,
         wt_rank: 1,
@@ -1580,7 +1580,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-45 Ko",
         slug: "jpn_ki_45_ko",
-        name_zh: "二式复战甲型",
+        name_zh: "屠龙甲型",
         wt_unit_id: "ki-45_ko",
         br: 2.7,
         wt_rank: 1,
@@ -1616,7 +1616,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-45 Hei",
         slug: "jpn_ki_45_hei",
-        name_zh: "二式复战丙型",
+        name_zh: "屠龙丙型",
         wt_unit_id: "ki-45_hei",
         br: 2.3,
         wt_rank: 1,
@@ -1652,7 +1652,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-109",
         slug: "jpn_ki_109",
-        name_zh: "Ki-109",
+        name_zh: "三菱 Ki-109",
         wt_unit_id: "ki_109",
         br: 2.0,
         wt_rank: 1,
@@ -1936,7 +1936,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "Ki-83",
         slug: "jpn_ki_83",
-        name_zh: "Ki-83",
+        name_zh: "三菱 Ki-83",
         wt_unit_id: "ki-83",
         br: 6.0,
         wt_rank: 4,
@@ -2007,7 +2007,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-84G-21-RE (TH)",
         slug: "jpn_f_84g_thailand",
-        name_zh: "F-84G-21-RE (泰)",
+        name_zh: "F-84G-21-RE 雷电喷气（泰）",
         wt_unit_id: "f-84g_thailand",
         br: 7.7,
         wt_rank: 5,
@@ -2112,7 +2112,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-5A (TH)",
         slug: "jpn_f_5a_thailand",
-        name_zh: "F-5A (泰)",
+        name_zh: "F-5A 自由战士（泰）",
         wt_unit_id: "f-5a_thailand",
         br: 10.7,
         wt_rank: 7,
@@ -2147,7 +2147,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-5T SCU (TH)",
         slug: "jpn_f_5t_thailand",
-        name_zh: "F-5T SCU (泰)",
+        name_zh: "F-5T 虎 SCU（泰）",
         wt_unit_id: "f-5t_thailand",
         br: 11.3,
         wt_rank: 7,
@@ -2182,7 +2182,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-5TH TCU",
         slug: "jpn_f_5th_thailand",
-        name_zh: "F-5TH TCU",
+        name_zh: "F-5TH 虎 TCU",
         wt_unit_id: "f-5th_thailand",
         br: 13.0,
         wt_rank: 8,
@@ -2217,7 +2217,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F-16A OCU (TH)",
         slug: "jpn_f_16a_block_15_ocu_thailand",
-        name_zh: "F-16A OCU (泰)",
+        name_zh: "F-16A 战隼 OCU（泰）",
         wt_unit_id: "f_16a_block_15_ocu_thailand",
         br: 13.7,
         wt_rank: 8,
@@ -2252,7 +2252,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "JAS39C (TH)",
         slug: "jpn_saab_jas39c_thailand",
-        name_zh: "JAS 39C (泰)",
+        name_zh: "JAS 39C 鹰狮（泰）",
         wt_unit_id: "saab_jas39c_thailand",
         br: 13.7,
         wt_rank: 8,
@@ -2708,7 +2708,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "B-33 (ID)",
         slug: "jpn_b_33_indonesia",
-        name_zh: "B-33 (印)",
+        name_zh: "B-33（印尼）",
         wt_unit_id: "b_33_indonesia",
         br: 5.0,
         wt_rank: 4,
@@ -3205,7 +3205,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "CA-27 Mk.32 (MY)",
         slug: "jpn_ca_27_mk32_malaysia",
-        name_zh: "CA-27 Mk.32 (马)",
+        name_zh: "CA-27 Mk.32 军刀（马）",
         wt_unit_id: "ca_27_mk32_malaysia",
         br: 9.3,
         wt_rank: 6,
@@ -3240,7 +3240,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "A-4PTM (MY)",
         slug: "jpn_a_4ptm_malaysia",
-        name_zh: "A-4PTM (马)",
+        name_zh: "A-4PTM 天鹰（马）",
         wt_unit_id: "a_4ptm_malaysia",
         br: 9.7,
         wt_rank: 6,
@@ -3310,7 +3310,7 @@ pub const JPN_EXTRA_PLANES: &[JpnPlaneDef] = &[
     JpnPlaneDef {
         id: "F/A-18D Late (MY)",
         slug: "jpn_fa_18d_late_malaysia",
-        name_zh: "F/A-18D 后期型 (马)",
+        name_zh: "F/A-18D 大黄蜂后期型（马）",
         wt_unit_id: "fa_18d_late_malaysia",
         br: 14.0,
         wt_rank: 8,
@@ -3610,10 +3610,12 @@ pub fn jpn_plane_infos() -> Vec<PlaneInfo> {
         .map(|p| PlaneInfo {
             id: p.id,
             label: p.id,
+            name_zh: p.name_zh,
             nation: "Japan",
             battle_rating: p.br,
             rarity: PlaneRarity::from_br(p.br),
             description: p.description,
+            description_zh: crate::planes::armament_text(p.description),
         })
         .collect()
 }

@@ -446,6 +446,27 @@ fn control_authority(ias: f32, mach: f32, spec: &AircraftSpec) -> f32 {
     control_authorities(ias, mach, spec).roll
 }
 
+/// Align `MouseAim` smoothly to the aircraft's current nose direction without
+/// azimuth jumps when passing directly through the vertical ±90° poles.
+fn sync_mouse_aim_to_nose(mouse_aim: &mut MouseAim, nose: Vec3) {
+    let d = nose.normalize_or_zero();
+    if d.length_squared() < 1e-6 {
+        return;
+    }
+    let horiz = d.x.hypot(d.z);
+    let (yaw, pitch) = if horiz > 0.02 {
+        angles_from_dir(d)
+    } else {
+        (
+            mouse_aim.yaw,
+            if d.y >= 0.0 { MAX_PITCH } else { -MAX_PITCH },
+        )
+    };
+    mouse_aim.engaged = true;
+    mouse_aim.set_angles(yaw, pitch);
+    mouse_aim.still = 0.0;
+}
+
 /// Reads keyboard + mouse, updates `MouseAim`, and runs the War Thunder
 /// Mouse-Aim Instructor + keyboard takeover rules.
 #[allow(clippy::too_many_arguments)]
@@ -461,7 +482,7 @@ fn read_player_input(
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
     assist: Option<Res<crate::pilot_assist::PilotAssistState>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    free_look: Res<FreeLook>,
+    mut free_look: ResMut<FreeLook>,
     zoom: Res<ZoomState>,
     mut query: Query<(&Transform, &mut Aircraft), With<PlayerControlled>>,
 ) {
@@ -511,10 +532,11 @@ fn read_player_input(
     };
 
     // --- Mouse input: standard 3rd-person world-space spherical orbit ---
-    // Ignored while C (free-look) is held or on its press/release boundary frame,
-    // so looking around never nudges or corrupts the flight aim target.
+    // Ignored while C (free-look) is held, on its press/release boundary frame, or
+    // while the camera is still swinging back from a rear/side free-look angle, so
+    // looking behind and releasing C never drags or corrupts the flight aim target.
     let mut mouse_moved = false;
-    if !free_look.active && !free_look.boundary_frame && mouse_motion.delta != Vec2::ZERO {
+    if !free_look.suppresses_mouse_aim() && mouse_motion.delta != Vec2::ZERO {
         if !mouse_aim.engaged {
             mouse_aim.engage_along(nose);
         }
@@ -610,6 +632,31 @@ fn read_player_input(
     let manual_roll = keyboard_roll.abs() > 0.01;
     let manual_yaw = keyboard_yaw.abs() > 0.01;
 
+    // --- War Thunder >90° Free-Look Keyboard Recenter ---
+    // When looking past 90° away from the nose/aim in Free Look (`C`) and pulling/
+    // maneuvering with keyboard pitch/yaw (`W/S`, `ArrowUp/ArrowDown`, `Q/E`),
+    // re-anchor `MouseAim` onto the aircraft's new nose so releasing `C` returns
+    // the camera to the new heading instead of snapping back to the pre-maneuver
+    // nose (and so the Instructor never yanks the aircraft back toward the old aim).
+    if free_look.active && (manual_pitch || manual_yaw) {
+        let look_dir = dir_from_angles(free_look.yaw, free_look.pitch);
+        let past_90_from_nose = look_dir.dot(nose) < 0.0;
+        let past_90_from_aim = mouse_aim.engaged
+            && mouse_aim.target != Vec3::ZERO
+            && look_dir.dot(mouse_aim.target.normalize_or_zero()) < 0.0;
+        if past_90_from_nose || past_90_from_aim {
+            free_look.recenter_to_nose = true;
+        }
+    }
+    if free_look.recenter_to_nose
+        && (manual_pitch || manual_yaw || (free_look.boundary_frame && !free_look.active))
+    {
+        sync_mouse_aim_to_nose(&mut mouse_aim, nose);
+    }
+    if !free_look.active && !free_look.returning {
+        free_look.recenter_to_nose = false;
+    }
+
     // --- Signed 1g aerodynamic auto-trim ---
     // Trims for the exact component of gravity along body-up (`body_up.y`):
     // +1g wings-level, 0g at 90 deg knife-edge (no unintended sideways pull!),
@@ -699,7 +746,7 @@ pub(crate) fn finalize_instructor_controls(
         let g_limit = spec.g_limit * 0.94;
         let g_margin =
             ((g_limit - aircraft.g_load) / (g_limit - g_onset).max(0.5)).clamp(0.0, 1.0);
-        pitch *= stall_margin.min(g_margin);
+        pitch *= if aircraft.kit.unlocked { g_margin } else { stall_margin.min(g_margin) };
     } else if pitch < 0.0 {
         let neg_onset = spec.stall_aoa_neg * 0.78;
         let neg_limit = spec.stall_aoa_neg * 0.95;
@@ -709,7 +756,7 @@ pub(crate) fn finalize_instructor_controls(
         let neg_g_onset = neg_g_limit * 0.82;
         let g_margin =
             ((aircraft.g_load - neg_g_limit) / (neg_g_onset - neg_g_limit).max(0.5)).clamp(0.0, 1.0);
-        pitch *= stall_margin.min(g_margin);
+        pitch *= if aircraft.kit.unlocked { g_margin } else { stall_margin.min(g_margin) };
     }
 
     let torque = prop_torque(
@@ -859,10 +906,15 @@ fn wt_instructor_controls(
     // 25-deg carrot clamp for smooth roll geometry at large off-nose angles.
     let cos25 = 25.0_f32.to_radians().cos();
     let sin25 = 25.0_f32.to_radians().sin();
-    let (d_r, d_u) = if g_f < cos25 {
-        let lat = g_r.hypot(g_u);
-        if lat > 1e-6 {
-            (sin25 * g_r / lat, sin25 * g_u / lat)
+    let rho_true = g_r.hypot(g_u);
+    let rear_antipode = g_f < 0.0 && rho_true < 0.06;
+    let (d_r, d_u) = if rear_antipode {
+        // Near dead 180° behind: hold current lift plane instead of letting tiny
+        // 1° wobble flip the roll command left/right/inverted across the antipode.
+        (0.0, sin25)
+    } else if g_f < cos25 {
+        if rho_true > 1e-6 {
+            (sin25 * g_r / rho_true, sin25 * g_u / rho_true)
         } else {
             (0.0, sin25)
         }
@@ -870,7 +922,6 @@ fn wt_instructor_controls(
         (g_r, g_u)
     };
     let rho = d_r.hypot(d_u);
-    let rho_true = g_r.hypot(g_u);
 
     let (mut tr, mut tu) = if rho > 1e-5 {
         (d_r / rho, d_u / rho)
@@ -886,10 +937,15 @@ fn wt_instructor_controls(
 
     // Belly-side target: gentle push when close (<~17 deg in front cone), roll-over-and-pull
     // when far or behind (WT `rollAndPullUpWishDirYMin = -0.7`, `rollandPullUpWishDirMin = 0.3`).
+    // In the rear hemisphere (`g_f < -0.15`, off the dead-180° antipode), always roll-and-pull
+    // rather than trying to push negative-G through a >100° turn.
     let chord = Vec3::new(g_f - 1.0, g_r, g_u).normalize_or_zero();
     let chord_dot_w = chord.x * w_f + chord.y * w_r + chord.z * w_u;
     let far_off_nose = g_f < 0.0 || rho_true > 0.30;
-    let roll_pull = !roll_manual_hold && g_u < 0.0 && far_off_nose && chord_dot_w > -0.70;
+    let roll_pull = !roll_manual_hold
+        && g_u < 0.0
+        && !rear_antipode
+        && (g_f < -0.15 || (far_off_nose && chord_dot_w > -0.70));
     let push_mode = !roll_manual_hold && !roll_pull && g_u < -0.04 && !far_off_nose;
     if push_mode {
         tr = -tr;
@@ -899,14 +955,22 @@ fn wt_instructor_controls(
     // Smooth WT lambda blend between sky-level (ur, uu) and turn lift plane (tr, tu).
     // `localDirYawPitchRotYZMax0 = 0.125`, `autoBankLevelMult = 0.30`.
     let lam_dead = 1.8_f32.to_radians().sin();
-    let lam = if roll_pull {
+    let lam = if roll_pull || g_f < 0.0 {
         1.0
     } else {
         ((rho - lam_dead) / (0.125 + 0.30 * still)).clamp(0.0, 1.0)
     };
     let vr = ur + lam * (tr - ur);
     let vu = uu + lam * (tu - uu);
-    let roll_err = vr.atan2(vu); // + = roll right
+    let mut roll_err = vr.atan2(vu); // + = roll right
+    // Commit to the current roll direction across the ±180° inverted-roll seam so
+    // tiny lateral noise cannot reverse an in-progress split-S or rear-hemisphere roll.
+    if roll_err.abs() > 165.0_f32.to_radians()
+        && w_roll.abs() > 0.25
+        && roll_err.signum() != w_roll.signum()
+    {
+        roll_err = w_roll.signum() * roll_err.abs();
+    }
 
     // WT roll rate schedule (`allowedRollRateCoeff = 0.17, 0.3, 0.4, 1.5`, `rollTimeMult = 0.44`).
     let roll_coeff = if rho <= 0.17 {
@@ -940,10 +1004,29 @@ fn wt_instructor_controls(
     let ly = g_r * ca - g_u * sa;
     let lz = g_r * sa + g_u * ca;
 
+    let theta = g_f.clamp(-1.0, 1.0).acos();
     let wf = ((g_f - 0.3) / 0.4).clamp(0.0, 1.0);
     let fx = g_f.max(0.02);
-    let mut pitch_err = wf * lz.atan2(fx) + (1.0 - wf) * lz.clamp(-1.0, 1.0).asin();
-    let yaw_err = wf * ly.atan2(fx) + (1.0 - wf) * ly.clamp(-1.0, 1.0).asin();
+    let front_pitch = wf * lz.atan2(fx) + (1.0 - wf) * lz.clamp(-1.0, 1.0).asin();
+    let front_yaw = wf * ly.atan2(fx) + (1.0 - wf) * ly.clamp(-1.0, 1.0).asin();
+    let (mut pitch_err, yaw_err) = if g_f >= 0.0 {
+        (front_pitch, front_yaw)
+    } else {
+        // Rear hemisphere (>90° off-nose): `asin(lz)` folds back toward 0° near 180°
+        // behind. Project the true great-circle angle `theta` onto the body turn plane
+        // so rear targets pull decisive positive G all the way through 180°.
+        let lat_l = ly.hypot(lz);
+        let (rear_pitch, rear_yaw) = if lat_l > 0.06 {
+            (theta * (lz / lat_l), theta * (ly / lat_l))
+        } else {
+            (theta, 0.0)
+        };
+        let rear_blend = (-g_f / 0.25).clamp(0.0, 1.0);
+        (
+            front_pitch + (rear_pitch - front_pitch) * rear_blend,
+            front_yaw + (rear_yaw - front_yaw) * rear_blend,
+        )
+    };
 
     // WT pull-gating (`dirXZFactorPitch0`) applied to the DESIRED PITCH RATE
     // (not just raw error, which still saturated pitch at 100% during 90 deg
@@ -980,7 +1063,6 @@ fn wt_instructor_controls(
     // in fine/medium aiming (< 20 deg), coordinate the faster axis to match the
     // slower axis's closing ratio so the nose travels straight to the circle
     // instead of tracing an L-shape.
-    let theta = g_f.clamp(-1.0, 1.0).acos();
     if theta < 20.0_f32.to_radians() && pitch_err.abs() > 0.005 && yaw_err.abs() > 0.005 {
         let ratio_p = w_pitch_des.abs() / pitch_err.abs();
         let ratio_y = w_yaw_des.abs() / yaw_err.abs();
@@ -1170,7 +1252,7 @@ pub(crate) fn step_aircraft_physics(
     let speed = velocity.length();
 
     // --- Damage effects ---
-    let engine_health = damage.integrity(AircraftPart::Engine);
+    let raw_engine_health = damage.integrity(AircraftPart::Engine);
     let destroyed = damage.is_destroyed(AircraftPart::Fuselage);
     let pilot_out = damage.is_out_of_action();
     if pilot_out {
@@ -1179,9 +1261,14 @@ pub(crate) fn step_aircraft_physics(
         aircraft.wep = false;
         aircraft.trigger = false;
     }
-    let wing_health = 0.5
+    let raw_wing_health = 0.5
         * (damage.integrity(AircraftPart::LeftWing) + damage.integrity(AircraftPart::RightWing));
-    let tail_health = damage.integrity(AircraftPart::Tail);
+    let raw_tail_health = damage.integrity(AircraftPart::Tail);
+    // Memory alloy halves aerodynamic degradation from battle damage.
+    let alloy_mit = |h: f32| if aircraft.kit.alloy { 0.5 + 0.5 * h } else { h };
+    let engine_health = alloy_mit(raw_engine_health);
+    let wing_health = alloy_mit(raw_wing_health);
+    let tail_health = alloy_mit(raw_tail_health);
 
     // --- ISA Atmosphere ---
     let altitude = transform.translation.y.max(0.0);
@@ -1291,7 +1378,8 @@ pub(crate) fn step_aircraft_physics(
     let gravity = Vec3::NEG_Y * (spec.mass * 9.81);
     let side_force = right * (-beta * dynamic_pressure * spec.wing_area * 0.4 * tail_health);
 
-    let acceleration = (lift + drag + thrust + gravity + side_force) / spec.mass;
+    let boost = if aircraft.kit.boosting() { forward * (2000. * 9.80665) } else { Vec3::ZERO };
+    let acceleration = (lift + drag + thrust + boost + gravity + side_force) / spec.mass;
     aircraft.velocity += acceleration * dt;
     transform.translation += aircraft.velocity * dt;
 
@@ -1300,7 +1388,7 @@ pub(crate) fn step_aircraft_physics(
         pitch: slew_surface(
             aircraft.surface_controls.pitch,
             aircraft.controls.pitch,
-            spec.control_slew_rate,
+            spec.control_slew_rate * if aircraft.kit.unlocked { 3. } else { 1. },
             dt,
         ),
         roll: slew_surface(
@@ -1327,7 +1415,10 @@ pub(crate) fn step_aircraft_physics(
     );
 
     let damping_authority = (ias / spec.control_ref_speed).clamp(0.0, 1.0);
-    target_rates.x += -spec.pitch_stability * (alpha - aircraft.trim_alpha) * auth.pitch;
+    // This rate-based model represents aft CG through a reduced static margin.
+    let margin = if aircraft.kit.unlocked { 0.12 } else { 1. };
+    if aircraft.kit.unlocked { target_rates.x *= 2.35; }
+    target_rates.x += -margin * spec.pitch_stability * (alpha - aircraft.trim_alpha) * auth.pitch;
     target_rates.x -= spec.pitch_damping * aircraft.angular_velocity.x * damping_authority;
     target_rates.y += -spec.yaw_stability * beta * auth.yaw * (0.4 + 0.6 * tail_health);
     target_rates.y -= spec.yaw_damping * aircraft.angular_velocity.y * damping_authority;
@@ -1343,7 +1434,8 @@ pub(crate) fn step_aircraft_physics(
     // lift between intact and shredded wings rolls the aircraft toward the
     // damaged wing (`+z` = left wing down when LeftWing < RightWing).
     let wing_asym =
-        damage.integrity(AircraftPart::RightWing) - damage.integrity(AircraftPart::LeftWing);
+        (damage.integrity(AircraftPart::RightWing) - damage.integrity(AircraftPart::LeftWing))
+            * if aircraft.kit.alloy { 0.5 } else { 1.0 };
     if !aircraft.on_ground && wing_asym.abs() > 0.01 {
         target_rates.z += wing_asym * 1.45 * damping_authority;
     }
@@ -1358,6 +1450,10 @@ pub(crate) fn step_aircraft_physics(
     let blend = (1.0 - (-responsiveness * dt).exp()).clamp(0.0, 1.0);
     let previous_angular_velocity = aircraft.angular_velocity;
     aircraft.angular_velocity = aircraft.angular_velocity.lerp(target_rates, blend);
+    if aircraft.kit.unlocked {
+        let pitch_blend = 1. - (-responsiveness * 2.6 * dt).exp();
+        aircraft.angular_velocity.x = previous_angular_velocity.x + pitch_blend * (target_rates.x - previous_angular_velocity.x);
+    }
     aircraft.angular_acceleration = if dt > 1e-4 {
         (aircraft.angular_velocity - previous_angular_velocity) / dt
     } else {
@@ -1372,19 +1468,23 @@ pub(crate) fn step_aircraft_physics(
     aircraft.g_load = lift.dot(body_up) / (spec.mass * 9.81);
 
     // --- WEP heat ---
-    if aircraft.wep {
+    if aircraft.kit.pilot == Some(crate::rewards::Perk::RedComet) {
+        aircraft.wep_heat = 0.0;
+    } else if aircraft.wep {
         aircraft.wep_heat = (aircraft.wep_heat + dt / 25.0).min(1.0);
     } else {
         aircraft.wep_heat = (aircraft.wep_heat - dt / 20.0).max(0.0);
     }
 
     // --- Structural limits ---
-    let over_g = (aircraft.g_load.abs() - spec.g_limit).max(0.0);
-    let over_ias = (ias - spec.max_ias).max(0.0);
-    if over_g > 0.0 || over_ias > 0.0 {
-        let amount = (over_g * 0.3 + over_ias * 0.01) * dt * 10.0;
-        damage.apply_damage(AircraftPart::LeftWing, amount);
-        damage.apply_damage(AircraftPart::RightWing, amount);
+    if !aircraft.kit.stalinium {
+        let over_g = (aircraft.g_load.abs() - spec.g_limit).max(0.0);
+        let over_ias = (ias - spec.max_ias).max(0.0);
+        if over_g > 0.0 || over_ias > 0.0 {
+            let amount = (over_g * 0.3 + over_ias * 0.01) * dt * 10.0;
+            damage.apply_damage(AircraftPart::LeftWing, amount);
+            damage.apply_damage(AircraftPart::RightWing, amount);
+        }
     }
 
     // --- Ground interaction ---
@@ -1433,10 +1533,11 @@ pub(crate) fn step_aircraft_physics(
 
 /// Integrates the equations of motion for every simulated aircraft.
 pub(crate) fn flight_dynamics(
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
     time: Res<Time>,
     ground: Option<Res<Ground>>,
     mut query: Query<
-        (&mut Transform, &mut Aircraft, &mut DamageModel),
+        (&mut Transform, &mut Aircraft, &mut DamageModel, Has<PlayerControlled>),
         Or<(With<PlayerControlled>, With<crate::p0_probe::AiControlled>)>,
     >,
 ) {
@@ -1444,7 +1545,9 @@ pub(crate) fn flight_dynamics(
     if dt <= 0.0 {
         return;
     }
-    for (mut transform, mut aircraft, mut damage) in &mut query {
+    let stopped = run.is_some_and(|r| r.time_stopped());
+    for (mut transform, mut aircraft, mut damage, player) in &mut query {
+        if stopped && !player { continue; }
         let terrain = ground
             .as_deref()
             .map(|ground| ground.height_at(transform.translation.x, transform.translation.z))
@@ -2799,5 +2902,308 @@ mod tests {
             zoomed.x.abs() < normal.x.abs(),
             "zoom should reduce the aim sensitivity ({zoomed:?} vs {normal:?})"
         );
+    }
+
+    fn full_flight_camera_app(spec: AircraftSpec, speed: f32) -> (App, Entity, Entity) {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<MouseAim>()
+            .init_resource::<crate::menu::GameMenu>()
+            .init_resource::<crate::camera::FreeLook>()
+            .init_resource::<crate::camera::ZoomState>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(
+                Update,
+                (
+                    crate::camera::free_look_input,
+                    read_player_input,
+                    flight_dynamics,
+                    crate::camera::chase_camera,
+                )
+                    .chain(),
+            );
+
+        let mut aircraft = Aircraft::new(spec);
+        aircraft.velocity = Vec3::NEG_Z * speed;
+        aircraft.throttle = 0.9;
+        let plane = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(Vec3::new(0.0, 1500.0, 0.0)),
+                aircraft,
+                DamageModel::new(100.0),
+                PlayerControlled,
+            ))
+            .id();
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                crate::camera::ChaseCamera,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<MouseAim>()
+            .engage_along(Vec3::NEG_Z);
+        (app, plane, camera)
+    }
+
+    /// Regression test: holding C to look 180° backwards and releasing C while the
+    /// mouse is still moving / recentering during the camera return must NOT yank
+    /// `MouseAim` off course or make the aircraft roll/pitch strangely.
+    #[test]
+    fn releasing_rear_free_look_keeps_aircraft_steady_through_return_and_unlocks_cleanly() {
+        let (mut app, plane, camera) = full_flight_camera_app(spec_named("P-40E Warhawk"), 120.0);
+
+        // Hold C and sweep mouse ~180° to look directly behind the aircraft.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(1310.0, 0.0);
+        run_frames(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+        run_frames(&mut app, 10);
+
+        let cam_rear = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+        assert!(
+            cam_rear.dot(Vec3::NEG_Z) < -0.9,
+            "free-look should be facing backwards, got {cam_rear:?}"
+        );
+
+        // Release C while trailing mouse movement occurs for the first 3 frames (~60ms)
+        // as the player's hand stops/recenters while the camera swings 180° back.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyC);
+        for _ in 0..3 {
+            app.world_mut()
+                .resource_mut::<AccumulatedMouseMotion>()
+                .delta = Vec2::new(-180.0, 40.0);
+            run_frames(&mut app, 1);
+        }
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+        run_frames(&mut app, 30);
+
+        // MouseAim and aircraft nose must still be rock-steady along north (-Z),
+        // with zero unintended roll or weird maneuvering.
+        let aim_after = app.world().resource::<MouseAim>().target;
+        assert!(
+            aim_after.angle_between(Vec3::NEG_Z).to_degrees() < 0.5,
+            "trailing mouse motion while returning from rear free-look corrupted MouseAim: {aim_after:?}"
+        );
+        let tf = app.world().get::<Transform>(plane).unwrap();
+        let nose = tf.rotation * Vec3::NEG_Z;
+        assert!(
+            nose.angle_between(Vec3::NEG_Z).to_degrees() < 3.0,
+            "aircraft should remain steady after releasing rear free-look, nose={nose:?}"
+        );
+        assert!(
+            current_bank(tf.rotation).to_degrees().abs() < 3.0,
+            "aircraft should not bank weirdly after releasing rear free-look, bank={:.1} deg",
+            current_bank(tf.rotation).to_degrees()
+        );
+
+        // Once returned, normal mouse-aim must be unlocked and responsive again.
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(150.0, 0.0);
+        run_frames(&mut app, 1);
+        let aim_steered = app.world().resource::<MouseAim>().target;
+        assert!(
+            aim_steered.angle_between(Vec3::NEG_Z).to_degrees() > 10.0,
+            "mouse aim should unlock promptly after free-look return finishes, got {aim_steered:?}"
+        );
+    }
+
+    /// Regression test: when free-look is turned > 90° and the player pulls up with
+    /// arrow keys (or S) and then releases free-look, both `MouseAim` and the camera
+    /// must automatically return to the NEW nose position instead of the original nose.
+    #[test]
+    fn free_look_past_90_deg_with_pitch_key_recenters_camera_to_new_nose() {
+        for pitch_key in [KeyCode::ArrowUp, KeyCode::KeyS] {
+            let (mut app, plane, camera) =
+                full_flight_camera_app(spec_named("P-40E Warhawk"), 130.0);
+
+            // Hold C and rotate free-look ~130° behind right (> 90°).
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyC);
+            app.world_mut()
+                .resource_mut::<AccumulatedMouseMotion>()
+                .delta = Vec2::new(950.0, 0.0);
+            run_frames(&mut app, 1);
+            app.world_mut()
+                .resource_mut::<AccumulatedMouseMotion>()
+                .delta = Vec2::ZERO;
+
+            // Bank right first, then pull up into a hard turn toward the rear-right
+            // so the nose moves > 50° away from original -Z (and reduces the angle to
+            // the free-look camera below 90° mid-turn to also verify the latch!).
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyD);
+            run_frames(&mut app, 22);
+            {
+                let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+                keys.release(KeyCode::KeyD);
+                keys.press(pitch_key);
+            }
+            run_frames(&mut app, 95);
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(pitch_key);
+            let new_nose = app.world().get::<Transform>(plane).unwrap().rotation * Vec3::NEG_Z;
+            assert!(
+                new_nose.angle_between(Vec3::NEG_Z).to_degrees() > 45.0,
+                "pull-up turn should significantly change the nose heading, got {new_nose:?}"
+            );
+
+            // Release C: camera must return to the NEW nose, NOT original -Z, and the
+            // aircraft must hold the new nose instead of flipping back toward -Z.
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .release(KeyCode::KeyC);
+            run_frames(&mut app, 45);
+
+            let cam_fwd = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+            let final_nose = app.world().get::<Transform>(plane).unwrap().rotation * Vec3::NEG_Z;
+            let err_to_new = cam_fwd.angle_between(new_nose).to_degrees();
+            let err_to_old = cam_fwd.angle_between(Vec3::NEG_Z).to_degrees();
+            assert!(
+                err_to_new < 8.0 && err_to_old > 40.0,
+                "key {pitch_key:?}: camera should recenter to new nose (err_new={err_to_new:.1} deg, err_old={err_to_old:.1} deg)"
+            );
+            assert!(
+                final_nose.angle_between(new_nose).to_degrees() < 10.0,
+                "key {pitch_key:?}: aircraft should stay on new heading instead of yanking back to old nose (err={:.1} deg)",
+                final_nose.angle_between(new_nose).to_degrees()
+            );
+        }
+    }
+
+    /// Releasing C *before* releasing ArrowUp after a > 90° free-look pull-up must
+    /// keep tracking the live nose while returning so the camera lands on the final nose.
+    #[test]
+    fn releasing_free_look_while_still_pulling_past_90_deg_lands_on_new_nose() {
+        let (mut app, plane, camera) =
+            full_flight_camera_app(spec_named("P-40E Warhawk"), 130.0);
+
+        // Hold C and pan ~150° behind.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(1100.0, 0.0);
+        run_frames(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+
+        // Pull straight up with ArrowUp for 0.7s, then release C while STILL holding ArrowUp
+        // for another 0.3s, then release ArrowUp.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowUp);
+        run_frames(&mut app, 35);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyC);
+        run_frames(&mut app, 15);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::ArrowUp);
+        let new_nose = app.world().get::<Transform>(plane).unwrap().rotation * Vec3::NEG_Z;
+        run_frames(&mut app, 35);
+
+        let cam_fwd = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+        assert!(
+            cam_fwd.angle_between(new_nose).to_degrees() < 8.0,
+            "camera should land on the final new nose (err={:.1} deg)",
+            cam_fwd.angle_between(new_nose).to_degrees()
+        );
+    }
+
+    /// Free-look turned <= 90° (side glance) with brief keyboard pull should still
+    /// return to the original aim target when C is released.
+    #[test]
+    fn free_look_within_90_deg_preserves_original_aim_on_release() {
+        let (mut app, _plane, camera) =
+            full_flight_camera_app(spec_named("P-40E Warhawk"), 130.0);
+
+        // Hold C and glance ~45° right (well within 90°).
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(320.0, 0.0);
+        run_frames(&mut app, 1);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+
+        // Brief pull-up while keeping camera within 90° of nose and aim.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowUp);
+        run_frames(&mut app, 12);
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(KeyCode::ArrowUp);
+            keys.release(KeyCode::KeyC);
+        }
+        run_frames(&mut app, 40);
+
+        let cam_fwd = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+        assert!(
+            cam_fwd.angle_between(Vec3::NEG_Z).to_degrees() < 2.0,
+            "glancing < 90° must return camera to original aim -Z, got {cam_fwd:?}"
+        );
+    }
+
+    /// Regression test: rear-hemisphere MouseAim targets (150°..180° behind the nose)
+    /// must command decisive positive-G turns rather than collapsing pitch to 0° via
+    /// `asin()` or flip-flopping roll across the antipode.
+    #[test]
+    fn instructor_turns_cleanly_for_targets_150_to_180_degrees_behind() {
+        for deg in [150.0_f32, 175.0, 180.0] {
+            let (mut app, entity) = flight_app_with(spec_named("P-40E Warhawk"), 130.0);
+            let target = Quat::from_rotation_y(-deg.to_radians()) * Vec3::NEG_Z;
+            {
+                let mut aim = app.world_mut().resource_mut::<MouseAim>();
+                aim.engage_along(target);
+                aim.still = 0.0;
+            }
+
+            // On the initial step at 180° behind, the instructor must immediately command
+            // strong positive elevator (not ~0 as the old `asin(0)` bug produced).
+            if (deg - 180.0).abs() < 0.1 {
+                let (p, r, _) = aim_controls(Quat::IDENTITY, Vec3::ZERO, Vec3::ZERO, target, false, 0.5);
+                assert!(
+                    p > 0.85 && r.abs() < 0.2,
+                    "dead-180° target must pull cleanly instead of zero-pitch/erratic-roll, got pitch={p:.2}, roll={r:.2}"
+                );
+            }
+
+            // Simulate 8 seconds (400 frames): aircraft must turn decisively onto the rear target.
+            run_frames(&mut app, 400);
+            let nose = app.world().get::<Transform>(entity).unwrap().rotation * Vec3::NEG_Z;
+            let err = nose.angle_between(target).to_degrees();
+            assert!(
+                err < 10.0,
+                "target {deg}° behind should turn cleanly onto aim within 8s, remaining err={err:.1}°"
+            );
+        }
     }
 }

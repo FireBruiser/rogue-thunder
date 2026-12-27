@@ -96,9 +96,9 @@ pub const WT_AIRCRAFT_SOURCES: &[(&str, &str, &str)] = &[
     ("N1K2-J Shiden-Kai", "aircrafts/jp_n1k2_j.grp", "n1k2_j"),
 ];
 
-/// Look up the War Thunder `(pack_rel, model_name)` for any game aircraft id
-/// (covers all 53 core + 120 USSR + 120 USA + 105 Great Britain + 94 Japan + 110 Germany = 602 War Thunder aircraft).
-pub fn wt_aircraft_source(plane_id: &str) -> Option<(&'static str, &'static str)> {
+/// Iterator over all 602 War Thunder `(plane_id, pack_rel, model_name)` mappings
+/// across the 53 core aircraft and all 5 complete nation aviation tech trees.
+pub fn all_wt_aircraft_sources() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
     WT_AIRCRAFT_SOURCES
         .iter()
         .chain(openthunder::ussr_tree_data::USSR_EXTRA_WT_SOURCES.iter())
@@ -106,54 +106,44 @@ pub fn wt_aircraft_source(plane_id: &str) -> Option<(&'static str, &'static str)
         .chain(openthunder::gbr_tree_data::GBR_EXTRA_WT_SOURCES.iter())
         .chain(openthunder::jpn_tree_data::JPN_EXTRA_WT_SOURCES.iter())
         .chain(openthunder::ger_tree_data::GER_EXTRA_WT_SOURCES.iter())
-        .find(|&&(id, _, _)| id == plane_id)
-        .map(|&(_, pack, model)| (pack, model))
+        .copied()
 }
 
-/// Auto-detects the local War Thunder installation directory (`aces.vromfs.bin` + `content/` + `levels/`).
+/// Look up the War Thunder `(pack_rel, model_name)` for any game aircraft id
+/// (covers all 53 core + 120 USSR + 120 USA + 105 Great Britain + 94 Japan + 110 Germany = 602 War Thunder aircraft).
+pub fn wt_aircraft_source(plane_id: &str) -> Option<(&'static str, &'static str)> {
+    all_wt_aircraft_sources()
+        .find(|&(id, _, _)| id == plane_id)
+        .map(|(_, pack, model)| (pack, model))
+}
+
+/// Auto-detects the active War Thunder installation directory (`aces.vromfs.bin` + `content/`).
+/// Uses the startup-resolved choice from [`crate::wt_resource_selector`] when running the full app,
+/// or falls back to CLI/env/auto-discovery inside headless tests.
 pub fn detect_wt_game_dir() -> Option<PathBuf> {
+    if let Some(resolved) = crate::wt_resource_selector::startup_selected_dir() {
+        return resolved;
+    }
     if std::env::args().any(|a| a == "--no-wt-assets") {
         return None;
     }
     let args: Vec<String> = std::env::args().collect();
     if let Some(pos) = args.iter().position(|a| a == "--wt-dir") {
         if let Some(val) = args.get(pos + 1) {
-            let p = PathBuf::from(val);
-            if is_valid_wt_dir(&p) {
-                return Some(p);
+            if let Ok(cand) = crate::wt_resource_selector::validate_wt_dir(Path::new(val)) {
+                return Some(cand.path);
             }
         }
     }
     if let Ok(env_dir) = std::env::var("WT_GAME_DIR") {
-        let p = PathBuf::from(env_dir);
-        if is_valid_wt_dir(&p) {
-            return Some(p);
+        if let Ok(cand) = crate::wt_resource_selector::validate_wt_dir(Path::new(&env_dir)) {
+            return Some(cand.path);
         }
     }
-    // Portable releases use the same built-in assets on every PC unless a
-    // local asset directory was explicitly selected above.
-    if cfg!(feature = "standalone") {
-        return None;
-    }
-    let candidates = [
-        r"D:\WarThunderOffline\0.9.5+\client",
-        r"C:\Program Files (x86)\Steam\steamapps\common\War Thunder",
-        r"D:\SteamLibrary\steamapps\common\War Thunder",
-        r"E:\SteamLibrary\steamapps\common\War Thunder",
-        r"C:\WarThunder",
-        r"D:\WarThunder",
-    ];
-    for c in candidates {
-        let p = PathBuf::from(c);
-        if is_valid_wt_dir(&p) {
-            return Some(p);
-        }
-    }
-    None
-}
-
-fn is_valid_wt_dir(p: &Path) -> bool {
-    p.is_dir() && p.join("aces.vromfs.bin").is_file() && p.join("content").is_dir()
+    crate::wt_resource_selector::discover_all_wt_installations()
+        .into_iter()
+        .next()
+        .map(|c| c.path)
 }
 
 static WT_ASSETS_AVAILABLE: AtomicBool = AtomicBool::new(false);
@@ -324,7 +314,9 @@ impl WtAircraftCache {
         if let Some(cached) = self.ready.get(plane_id) {
             return Some(cached.clone());
         }
-        if self.failed.contains(plane_id) {
+        if self.failed.contains(plane_id)
+            || crate::wt_resource_selector::should_pause_retail_disk_reads()
+        {
             return None;
         }
         let (pack, model) = wt_aircraft_source(plane_id)?;
@@ -354,6 +346,7 @@ impl WtAircraftCache {
         if self.ready.contains_key(plane_id)
             || self.in_flight.contains(plane_id)
             || self.failed.contains(plane_id)
+            || crate::wt_resource_selector::should_pause_retail_disk_reads()
         {
             return;
         }

@@ -4,9 +4,11 @@
 
 **Windows 独立版**　解压 `dist/FlightRoguelike-Release-Windows-x64.zip` 后双击 `FlightRoguelike.exe`，也可以单独复制这个 EXE。Windows 10 / 11 x64 和支持 Vulkan 或 DirectX 12 的显卡驱动即可。单人战役无需联网、Python、Rust、VC++ 运行库或其他游戏。详见[独立版说明](./tools/windows/试玩说明.txt)。
 
-开发者在已配置 Rust 和 MSVC 的 Windows x64 电脑上，用 PowerShell 7 执行 `./tools/package_windows.ps1` 可重新生成独立版和校验文件。独立版使用内置模型、地形及合成音效，只有显式指定 `--wt-dir` 或 `WT_GAME_DIR` 时才加载本机额外资源。系统缺少中文字体时使用随包提供的 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，[字体许可](./game/art/fonts/OFL.txt)随附。
+开发者在已配置 Rust 和 MSVC 的 Windows x64 电脑上，用 PowerShell 7 执行 `./tools/package_windows.ps1` 可重新生成独立版和校验文件。独立版与开发版都会检测本机已有的兼容《战争雷霆》安装。发行包不含第三方游戏数据。未检测到兼容安装时，游戏使用内置飞机、地形和合成音效。用「仅用内置资源启动.cmd」可以在多台电脑上统一使用内置内容。系统缺少中文字体时使用随包提供的 [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc)，[字体许可](./game/art/fonts/OFL.txt)随附。
 
 **本地开发版**　打开 [开始游戏.cmd](./开始游戏.cmd)，选好飞机后点击「出击」或按 Enter，先选战前加成，再选航线。空格也能进入战前补给。[试玩原版.cmd](./试玩原版.cmd) 启动本机保存的改版前版本。详见 [改动、实机画面与验证范围](./docs/首轮改版试玩.md)。
+
+**背景音乐**　将本地 MP3 放进 [bgm](./bgm/README.md) 后启动游戏。机库随机播放，普通战斗停播，战后按所驾驶飞机的系别选曲。Mavrick 在 Boss 战以外循环播放《Danger Zone》。小 Boss 战无背景音乐，最终 Boss 按敌方旗舰阵营播放专曲。F9 暂停或继续，F10 切歌或重播，左右方括号调节音乐音量，M 切换总静音。
 
 改版前状态（2026-12-25）：**P0 已完成并锁定路线 B（OpenThunder / Bevy 0.19 分支）；已完成 53 款战雷 2.61 战机、五国 I–III 级平行科技树与右上角参考弹窗、多机型冠军 AI、三档新手空战辅助、杀戮尖塔×欧洲战区中队肉鸽（无时间限制）、对向虚拟机场前向椭球 3D 飞行简报、本机/AI 统一血量与跳伞模型、慢动作死亡回放，以及 44.1 kHz 实时引擎与枪炮音效系统（153 项单测与 Release 双实机冒烟均 0 警告通过；`--p0-probe` 首帧就绪 `785.1 ms`）。** 最新逐项进展见 [docs/进展快照.md](./docs/进展快照.md)。
 

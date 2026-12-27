@@ -1,5 +1,8 @@
 # Developer-side build. The exported application needs no shell or toolchain.
-# Run with PowerShell 7 in an x64 Windows MSVC development environment.
+# Run with Windows PowerShell 5.1 or PowerShell 7 in an x64 Windows MSVC development environment.
+param(
+    [switch]$IncludeBgm
+)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $name = 'FlightRoguelike-Release-Windows-x64'
@@ -38,21 +41,58 @@ try {
     # release directory, which might contain someone's settings or local data.
     $cache = (Resolve-Path -LiteralPath 'target/portable').Path
     $stage = New-Item -ItemType Directory -Path "$cache/package-$([guid]::NewGuid().ToString('N'))"
-    $licenses = New-Item -ItemType Directory -Path "$stage/licenses"
-    Copy-Item -LiteralPath $exe -Destination "$stage/FlightRoguelike.exe"
-    Copy-Item -Path "$PSScriptRoot/windows/*.cmd", "$PSScriptRoot/windows/*.txt" -Destination $stage.FullName
-    Copy-Item -LiteralPath LICENSE -Destination "$stage/LICENSE.txt"
+    $pkg = New-Item -ItemType Directory -Path "$stage/$name"
+    $licenses = New-Item -ItemType Directory -Path "$pkg/licenses"
+    Copy-Item -LiteralPath $exe -Destination "$pkg/FlightRoguelike.exe"
+    New-Item -ItemType Directory -Path "$pkg/bgm" | Out-Null
+    Copy-Item -LiteralPath "$repo/bgm/README.md" -Destination "$pkg/bgm"
+    if ($IncludeBgm) {
+        $mp3s = Get-ChildItem -LiteralPath "$repo/bgm" -Filter '*.mp3' -File
+        if (!$mp3s) { throw "No MP3 files found in $repo/bgm" }
+        foreach ($mp3 in $mp3s) {
+            Copy-Item -LiteralPath $mp3.FullName -Destination "$pkg/bgm"
+        }
+    }
+    Copy-Item -Path "$PSScriptRoot/windows/*.cmd", "$PSScriptRoot/windows/*.txt" -Destination $pkg.FullName
+    Copy-Item -LiteralPath LICENSE -Destination "$pkg/LICENSE.txt"
     Copy-Item -LiteralPath 'art/fonts/OFL.txt' -Destination "$licenses/NotoSansSC-OFL.txt"
     $vendor = Join-Path $repo 'third_party/wt-unpack'
     Copy-Item -LiteralPath "$vendor/LICENSE-APACHE", "$vendor/LICENSE-MIT", "$vendor/src/sound/LICENSE-vgmstream" -Destination $licenses.FullName
     Copy-Item -LiteralPath "$vendor/csrc/acl/LICENSE" -Destination "$licenses/ACL.txt"
     Copy-Item -LiteralPath "$vendor/csrc/acl/external/rtm/LICENSE" -Destination "$licenses/RTM.txt"
-    New-Item -ItemType Directory -Force -Path $out, "$out/licenses" | Out-Null
-    Copy-Item -Path "$stage/*" -Destination $out -Force -Recurse
-    Compress-Archive -Path "$stage/*" -DestinationPath "$out.zip" -Force
+    if (Test-Path -LiteralPath $out) {
+        Remove-Item -LiteralPath $out -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    Copy-Item -Path "$pkg/*" -Destination $out -Force -Recurse
+    if (Test-Path -LiteralPath "$out.zip") {
+        Remove-Item -LiteralPath "$out.zip" -Force
+    }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::Open("$out.zip", [IO.Compression.ZipArchiveMode]::Create, [Text.Encoding]::UTF8)
+    try {
+        $stagePrefix = ((Resolve-Path -LiteralPath $stage.FullName).Path.TrimEnd('\', '/') + '\')
+        foreach ($file in (Get-ChildItem -LiteralPath $pkg.FullName -Recurse -File)) {
+            $entryName = $file.FullName.Substring($stagePrefix.Length).Replace('\', '/')
+            $level = if ($file.Extension -ieq '.mp3') {
+                [IO.Compression.CompressionLevel]::NoCompression
+            } else {
+                [IO.Compression.CompressionLevel]::Optimal
+            }
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $file.FullName, $entryName, $level) | Out-Null
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    $distPrefix = ((Resolve-Path -LiteralPath (Split-Path $out)).Path.TrimEnd('\', '/') + '\')
     $hashes = Get-FileHash -Algorithm SHA256 -LiteralPath "$out.zip", "$out/FlightRoguelike.exe"
     $hashes | ForEach-Object {
-        "$($_.Hash)  $([IO.Path]::GetRelativePath((Split-Path $out), $_.Path).Replace('\','/'))"
+        $rel = $_.Path
+        if ($rel.StartsWith($distPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $rel = $rel.Substring($distPrefix.Length)
+        }
+        "$($_.Hash)  $($rel.Replace('\','/'))"
     } | Set-Content -LiteralPath "$out.sha256.txt" -Encoding ascii
     Get-Item -LiteralPath "$out.zip", "$out/FlightRoguelike.exe", "$out.sha256.txt" | Select-Object FullName, Length
 } finally {

@@ -1,8 +1,6 @@
 //! Aircraft metadata shared by the game and the TUI launcher.
 //!
-//! Includes **293 authentic War Thunder aircraft** across all 5 major nations
-//! (`USA` — **full 132-plane 5-line Tech Tree I..IX**, `USSR` — **full 131-plane
-//! 5-line Tech Tree I..IX**, `Germany`, `Great Britain`, `Japan`).
+//! The roster contains five national trees. All model lookups use stable IDs.
 
 use std::sync::LazyLock;
 
@@ -84,8 +82,10 @@ impl PlaneRarity {
 pub struct PlaneInfo {
     /// Stable id, matching `AircraftSpec::name` in the game.
     pub id: &'static str,
-    /// Label shown in the launcher.
+    /// Original aircraft label.
     pub label: &'static str,
+    /// Chinese UI label. The id remains the key for saves, assets and flight data.
+    pub name_zh: &'static str,
     /// Nation / operator (`USA`, `Germany`, `Great Britain`, `USSR`, `Japan`).
     pub nation: &'static str,
     /// Authentic War Thunder Air RB Battle Rating (e.g. `1.3`, `4.7`, `6.7`).
@@ -94,71 +94,78 @@ pub struct PlaneInfo {
     pub rarity: PlaneRarity,
     /// One-line description.
     pub description: &'static str,
+    /// Chinese summary or weapons list, without a second English aircraft name.
+    pub description_zh: &'static str,
 }
 
-/// Core 53 WWII prop aircraft (preserved verbatim for existing tests & static art atlases).
+/// Imported descriptions start with an English aircraft label before the armament.
+pub(crate) fn armament_text(description: &str) -> &str {
+    description.split_once("): ").map_or(description, |(_, guns)| guns)
+}
+
+/// Core 53 WWII prop aircraft. IDs are shared with the static art atlases.
 const BASE_PLANES: &[PlaneInfo] = &[
     // ==================== ORIGINAL 19 CORE AIRCRAFT ====================
-    PlaneInfo { id: "P-36A Hawk", label: "P-36A Hawk", nation: "USA", battle_rating: 1.3, rarity: PlaneRarity::Common, description: "BR 1.3 early radial monoplane. Nimble, forgiving climb, nose .50 + .30." },
-    PlaneInfo { id: "He 112 B-0", label: "He 112 B-0", nation: "Germany", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 sleek early German fighter armed with twin 20mm MG FF cannons." },
-    PlaneInfo { id: "Ki-27 otsu", label: "Ki-27 otsu", nation: "Japan", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 featherweight turn-fighter (73 kg/m^2); untouchable low-speed dogfighter." },
-    PlaneInfo { id: "Hurricane Mk I/L", label: "Hurricane Mk I/L", nation: "Great Britain", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 Battle of Britain workhorse with 8x 7.7mm Browning bullet hoses." },
-    PlaneInfo { id: "I-153 M-62", label: "I-153 M-62", nation: "USSR", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 legendary Chaika biplane: insane turn radius + 4x 30rps ShKAS machine guns." },
-    PlaneInfo { id: "P-40E Warhawk", label: "P-40E Warhawk", nation: "USA", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 balanced early-war fighter. Calibrated WT P-40E FM; sturdy 6x.50 all-rounder." },
-    PlaneInfo { id: "Bf 109 E-4", label: "Bf 109 E-4", nation: "Germany", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 Emil energy hunter: brisk 26.5 m/s climb & twin 20mm MG FF/M Minengeschoss." },
-    PlaneInfo { id: "Yak-1B", label: "Yak-1B", nation: "USSR", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 low-altitude Soviet scalpel: 609 km/h clean aerodynamics + nose 20mm ShVAK." },
-    PlaneInfo { id: "Spitfire Mk Vb", label: "Spitfire Mk Vb", nation: "Great Britain", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 classic elliptical-wing Spitfire with twin 20mm Hispano Mk II cannons." },
-    PlaneInfo { id: "A6M3 Zero", label: "A6M3 Zero", nation: "Japan", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 ultralight turn-fighter. 108 kg/m^2 wing loading; dominates close dogfights." },
-    PlaneInfo { id: "F4U-4 Corsair", label: "F4U-4 Corsair", nation: "USA", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 naval BnZ beast. 2472 hp WEP, 885 km/h Vne, superb energy retention & roll." },
-    PlaneInfo { id: "Fw 190 A-5", label: "Fw 190 A-5", nation: "Germany", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 Butcher Bird: blistering roll rate, 912 km/h dive limit, 4x 20mm devastation." },
-    PlaneInfo { id: "Spitfire F Mk IXc", label: "Spitfire F Mk IXc", nation: "Great Britain", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 Merlin 66 apex dogfighter. 28 m/s climb, agile elliptical turn, 2x20mm + 2x.50." },
-    PlaneInfo { id: "Bf 109 G-6", label: "Bf 109 G-6", nation: "Germany", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 MW-50 vertical interceptor. Fierce climb & zoom + nose 20mm MG 151/20." },
-    PlaneInfo { id: "Ta 152 H-1", label: "Ta 152 H-1", nation: "Germany", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 ultra-high-aspect superprop (14.4m span): soaring energy + 30mm MK 108 & 2x20mm." },
-    PlaneInfo { id: "La-9", label: "La-9", nation: "USSR", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 post-war all-metal Soviet superprop: 30.4 m/s climb & 4x 23mm NS-23 cannons." },
-    PlaneInfo { id: "P-51H-5-NA", label: "P-51H-5-NA", nation: "USA", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 fastest piston fighter in WT: 2239 hp WEP, 742+ km/h, razor-sharp 483 km/h roll." },
-    PlaneInfo { id: "Ki-84 Hei", label: "Ki-84 Hei", nation: "Japan", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 Frank superprop apex: 27.5 m/s climb, agile turn & devastating 2x30mm + 2x20mm." },
-    PlaneInfo { id: "Spitfire F Mk 24", label: "Spitfire F Mk 24", nation: "Great Britain", battle_rating: 6.7, rarity: PlaneRarity::Legendary, description: "BR 6.7 Griffon-powered ultimate Spitfire: 751 km/h, 482 km/h roll, 4x 20mm Hispano Mk V." },
+    PlaneInfo { id: "P-36A Hawk", label: "P-36A Hawk", name_zh: "P-36A 鹰", nation: "USA", battle_rating: 1.3, rarity: PlaneRarity::Common, description: "BR 1.3 early radial monoplane. Nimble, forgiving climb, nose .50 + .30.", description_zh: "早期星形发动机单翼战斗机，操纵轻快，机鼻配备 12.7 和 7.62 毫米机枪。" },
+    PlaneInfo { id: "He 112 B-0", label: "He 112 B-0", name_zh: "亨克尔 He 112 B-0", nation: "Germany", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 sleek early German fighter armed with twin 20mm MG FF cannons.", description_zh: "早期德军战斗机，机身流线修长，配备两门 20 毫米 MG FF 机炮。" },
+    PlaneInfo { id: "Ki-27 otsu", label: "Ki-27 otsu", name_zh: "Ki-27 九七式乙型", nation: "Japan", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 featherweight turn-fighter (73 kg/m^2); untouchable low-speed dogfighter.", description_zh: "翼载仅 73 千克/平方米，擅长低速水平盘旋。" },
+    PlaneInfo { id: "Hurricane Mk I/L", label: "Hurricane Mk I/L", name_zh: "飓风 Mk I/L", nation: "Great Britain", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 Battle of Britain workhorse with 8x 7.7mm Browning bullet hoses.", description_zh: "不列颠空战主力，八挺 7.7 毫米勃朗宁机枪可形成密集火网。" },
+    PlaneInfo { id: "I-153 M-62", label: "I-153 M-62", name_zh: "I-153 M-62 海鸥", nation: "USSR", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 legendary Chaika biplane: insane turn radius + 4x 30rps ShKAS machine guns.", description_zh: "双翼机身，转弯半径小，装有四挺高射速 ShKAS 机枪。" },
+    PlaneInfo { id: "P-40E Warhawk", label: "P-40E Warhawk", name_zh: "P-40E 战鹰", nation: "USA", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 balanced early-war fighter. Calibrated WT P-40E FM; sturdy 6x.50 all-rounder.", description_zh: "机体结实，性能均衡，装有六挺 12.7 毫米机枪。" },
+    PlaneInfo { id: "Bf 109 E-4", label: "Bf 109 E-4", name_zh: "梅塞施密特 Bf 109 E-4", nation: "Germany", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 Emil energy hunter: brisk 26.5 m/s climb & twin 20mm MG FF/M Minengeschoss.", description_zh: "爬升率 26.5 米/秒，配备两门 20 毫米 MG FF/M 机炮，擅长垂直机动。" },
+    PlaneInfo { id: "Yak-1B", label: "Yak-1B", name_zh: "雅克-1B", nation: "USSR", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 low-altitude Soviet scalpel: 609 km/h clean aerodynamics + nose 20mm ShVAK.", description_zh: "低空机动灵活，极速 609 千米/时，机鼻装有一门 20 毫米 ShVAK 机炮。" },
+    PlaneInfo { id: "Spitfire Mk Vb", label: "Spitfire Mk Vb", name_zh: "喷火 Mk Vb", nation: "Great Britain", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 classic elliptical-wing Spitfire with twin 20mm Hispano Mk II cannons.", description_zh: "经典椭圆翼，配备两门 20 毫米西斯帕诺 Mk II 机炮。" },
+    PlaneInfo { id: "A6M3 Zero", label: "A6M3 Zero", name_zh: "A6M3 零战三二型", nation: "Japan", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 ultralight turn-fighter. 108 kg/m^2 wing loading; dominates close dogfights.", description_zh: "翼载 108 千克/平方米，擅长近距离盘旋格斗。" },
+    PlaneInfo { id: "F4U-4 Corsair", label: "F4U-4 Corsair", name_zh: "F4U-4 海盗", nation: "USA", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 naval BnZ beast. 2472 hp WEP, 885 km/h Vne, superb energy retention & roll.", description_zh: "舰载俯冲战斗机，应急功率 2472 马力，极限速度 885 千米/时。" },
+    PlaneInfo { id: "Fw 190 A-5", label: "Fw 190 A-5", name_zh: "Fw 190 A-5 百舌鸟", nation: "Germany", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 Butcher Bird: blistering roll rate, 912 km/h dive limit, 4x 20mm devastation.", description_zh: "滚转迅速，俯冲极限 912 千米/时，配备四门 20 毫米机炮。" },
+    PlaneInfo { id: "Spitfire F Mk IXc", label: "Spitfire F Mk IXc", name_zh: "喷火 F Mk IXc", nation: "Great Britain", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 Merlin 66 apex dogfighter. 28 m/s climb, agile elliptical turn, 2x20mm + 2x.50.", description_zh: "梅林 66 发动机，爬升率 28 米/秒，配备两门 20 毫米机炮和两挺重机枪。" },
+    PlaneInfo { id: "Bf 109 G-6", label: "Bf 109 G-6", name_zh: "梅塞施密特 Bf 109 G-6", nation: "Germany", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 MW-50 vertical interceptor. Fierce climb & zoom + nose 20mm MG 151/20.", description_zh: "配备 MW-50 加力系统和一门轴装 MG 151/20 机炮，擅长跃升截击。" },
+    PlaneInfo { id: "Ta 152 H-1", label: "Ta 152 H-1", name_zh: "福克-沃尔夫 Ta 152 H-1", nation: "Germany", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 ultra-high-aspect superprop (14.4m span): soaring energy + 30mm MK 108 & 2x20mm.", description_zh: "高展弦比长翼，翼展 14.4 米，配备一门 30 毫米和两门 20 毫米机炮。" },
+    PlaneInfo { id: "La-9", label: "La-9", name_zh: "拉-9", nation: "USSR", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 post-war all-metal Soviet superprop: 30.4 m/s climb & 4x 23mm NS-23 cannons.", description_zh: "战后全金属战斗机，爬升率 30.4 米/秒，配备四门 23 毫米 NS-23 机炮。" },
+    PlaneInfo { id: "P-51H-5-NA", label: "P-51H-5-NA", name_zh: "P-51H-5-NA 野马", nation: "USA", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 fastest piston fighter in WT: 2239 hp WEP, 742+ km/h, razor-sharp 483 km/h roll.", description_zh: "应急功率 2239 马力，极速超过 742 千米/时，高速滚转灵敏。" },
+    PlaneInfo { id: "Ki-84 Hei", label: "Ki-84 Hei", name_zh: "Ki-84 疾风丙型", nation: "Japan", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 Frank superprop apex: 27.5 m/s climb, agile turn & devastating 2x30mm + 2x20mm.", description_zh: "爬升率 27.5 米/秒，转向灵活，配备两门 30 毫米和两门 20 毫米机炮。" },
+    PlaneInfo { id: "Spitfire F Mk 24", label: "Spitfire F Mk 24", name_zh: "喷火 F Mk 24", nation: "Great Britain", battle_rating: 6.7, rarity: PlaneRarity::Legendary, description: "BR 6.7 Griffon-powered ultimate Spitfire: 751 km/h, 482 km/h roll, 4x 20mm Hispano Mk V.", description_zh: "格里芬发动机，极速 751 千米/时，配备四门 20 毫米西斯帕诺 Mk V 机炮。" },
 
     // ==================== EXTENDED 32 NATION-TREE AIRCRAFT ====================
     // --- USA (+7) ---
-    PlaneInfo { id: "P-36C Hawk", label: "P-36C Hawk", nation: "USA", battle_rating: 1.7, rarity: PlaneRarity::Common, description: "BR 1.7 upgraded Hawk with boosted radial engine + extra wing .30 guns." },
-    PlaneInfo { id: "F2A-3 Buffalo", label: "F2A-3 Buffalo", nation: "USA", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 agile naval stub-fighter packing 4x .50 cal Brownings & snappy roll." },
-    PlaneInfo { id: "P-39N-0 Airacobra", label: "P-39N-0 Airacobra", nation: "USA", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 mid-engine speedster with nose 37mm M4 cannon & 886 km/h dive limit." },
-    PlaneInfo { id: "P-51C-10 Mustang", label: "P-51C-10 Mustang", nation: "USA", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 razorback Merlin Mustang: blistering high-altitude speed & laminar energy retention." },
-    PlaneInfo { id: "P-47D-28 Thunderbolt", label: "P-47D-28 Thunderbolt", nation: "USA", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 turbo-supercharged Jug: 2420 hp WEP, armored airframe, 8x .50 cal chainsaw." },
-    PlaneInfo { id: "P-51D-30 Mustang", label: "P-51D-30 Mustang", nation: "USA", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 late-war bubble-canopy Mustang: 910 km/h Vne, 485 km/h roll, 6x late .50 cals." },
-    PlaneInfo { id: "F4U-4B Corsair", label: "F4U-4B Corsair", nation: "USA", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 cannon Corsair superprop: 4x 20mm AN/M3 cannons + ferocious naval climb." },
-    PlaneInfo { id: "F8F-1B Bearcat", label: "F8F-1B Bearcat", nation: "USA", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 rocket-climbing naval superprop: 4x 20mm AN/M3 + razor roll & low-alt dominance." },
+    PlaneInfo { id: "P-36C Hawk", label: "P-36C Hawk", name_zh: "P-36C 鹰", nation: "USA", battle_rating: 1.7, rarity: PlaneRarity::Common, description: "BR 1.7 upgraded Hawk with boosted radial engine + extra wing .30 guns.", description_zh: "改进型星形发动机，机翼增设 7.62 毫米机枪。" },
+    PlaneInfo { id: "F2A-3 Buffalo", label: "F2A-3 Buffalo", name_zh: "F2A-3 水牛", nation: "USA", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 agile naval stub-fighter packing 4x .50 cal Brownings & snappy roll.", description_zh: "短机身舰载战斗机，滚转轻快，配备四挺 12.7 毫米勃朗宁机枪。" },
+    PlaneInfo { id: "P-39N-0 Airacobra", label: "P-39N-0 Airacobra", name_zh: "P-39N-0 空中眼镜蛇", nation: "USA", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 mid-engine speedster with nose 37mm M4 cannon & 886 km/h dive limit.", description_zh: "发动机中置，机鼻装有 37 毫米 M4 机炮，俯冲极限 886 千米/时。" },
+    PlaneInfo { id: "P-51C-10 Mustang", label: "P-51C-10 Mustang", name_zh: "P-51C-10 野马", nation: "USA", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 razorback Merlin Mustang: blistering high-altitude speed & laminar energy retention.", description_zh: "高背机身与梅林发动机，层流翼有助于在高空保持速度。" },
+    PlaneInfo { id: "P-47D-28 Thunderbolt", label: "P-47D-28 Thunderbolt", name_zh: "P-47D-28 雷电", nation: "USA", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 turbo-supercharged Jug: 2420 hp WEP, armored airframe, 8x .50 cal chainsaw.", description_zh: "涡轮增压发动机，应急功率 2420 马力，机体有装甲，配备八挺重机枪。" },
+    PlaneInfo { id: "P-51D-30 Mustang", label: "P-51D-30 Mustang", name_zh: "P-51D-30 野马", nation: "USA", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 late-war bubble-canopy Mustang: 910 km/h Vne, 485 km/h roll, 6x late .50 cals.", description_zh: "后期水滴座舱盖，极限速度 910 千米/时，配备六挺 12.7 毫米机枪。" },
+    PlaneInfo { id: "F4U-4B Corsair", label: "F4U-4B Corsair", name_zh: "F4U-4B 海盗", nation: "USA", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 cannon Corsair superprop: 4x 20mm AN/M3 cannons + ferocious naval climb.", description_zh: "舰载机炮型，爬升强劲，配备四门 20 毫米 AN/M3 机炮。" },
+    PlaneInfo { id: "F8F-1B Bearcat", label: "F8F-1B Bearcat", name_zh: "F8F-1B 熊猫", nation: "USA", battle_rating: 6.3, rarity: PlaneRarity::Legendary, description: "BR 6.3 rocket-climbing naval superprop: 4x 20mm AN/M3 + razor roll & low-alt dominance.", description_zh: "低空爬升和滚转出色，配备四门 20 毫米 AN/M3 机炮。" },
     // --- Germany (+5) ---
-    PlaneInfo { id: "He 100 D-1", label: "He 100 D-1", nation: "Germany", battle_rating: 1.7, rarity: PlaneRarity::Common, description: "BR 1.7 hyper-aerodynamic speed demon (820 km/h Vne) that outruns every Rank I foe." },
-    PlaneInfo { id: "Bf 109 E-1", label: "Bf 109 E-1", nation: "Germany", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 early Emil energy fighter with 4x high-rate MG 17 & brisk climb." },
-    PlaneInfo { id: "Bf 109 F-4", label: "Bf 109 F-4", nation: "Germany", battle_rating: 4.0, rarity: PlaneRarity::Epic, description: "BR 4.0 Friedrich legend: peak Bf 109 handling + nose-mounted 20mm MG 151/20." },
-    PlaneInfo { id: "Fw 190 D-9", label: "Fw 190 D-9", nation: "Germany", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 Dora long-nose inline Fw 190: 912 km/h dive, blistering roll & twin MG 151/20." },
-    PlaneInfo { id: "Bf 109 K-4", label: "Bf 109 K-4", nation: "Germany", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 Kurfurst pinnacle 109: MW-50 rocket climb + nose 30mm MK 108 cannon." },
+    PlaneInfo { id: "He 100 D-1", label: "He 100 D-1", name_zh: "亨克尔 He 100 D-1", nation: "Germany", battle_rating: 1.7, rarity: PlaneRarity::Common, description: "BR 1.7 hyper-aerodynamic speed demon (820 km/h Vne) that outruns every Rank I foe.", description_zh: "流线型高速战斗机，极限速度 820 千米/时，速度在同级中突出。" },
+    PlaneInfo { id: "Bf 109 E-1", label: "Bf 109 E-1", name_zh: "梅塞施密特 Bf 109 E-1", nation: "Germany", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 early Emil energy fighter with 4x high-rate MG 17 & brisk climb.", description_zh: "早期能量战斗机，爬升迅速，配备四挺高射速 MG 17 机枪。" },
+    PlaneInfo { id: "Bf 109 F-4", label: "Bf 109 F-4", name_zh: "梅塞施密特 Bf 109 F-4", nation: "Germany", battle_rating: 4.0, rarity: PlaneRarity::Epic, description: "BR 4.0 Friedrich legend: peak Bf 109 handling + nose-mounted 20mm MG 151/20.", description_zh: "操纵灵活，机鼻装有一门 20 毫米 MG 151/20 机炮。" },
+    PlaneInfo { id: "Fw 190 D-9", label: "Fw 190 D-9", name_zh: "Fw 190 D-9 百舌鸟", nation: "Germany", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 Dora long-nose inline Fw 190: 912 km/h dive, blistering roll & twin MG 151/20.", description_zh: "长机鼻直列发动机，滚转迅速，俯冲极限 912 千米/时，配备两门 MG 151/20 机炮。" },
+    PlaneInfo { id: "Bf 109 K-4", label: "Bf 109 K-4", name_zh: "梅塞施密特 Bf 109 K-4", nation: "Germany", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 Kurfurst pinnacle 109: MW-50 rocket climb + nose 30mm MK 108 cannon.", description_zh: "配备 MW-50 加力系统和一门 30 毫米 MK 108 轴炮，爬升强劲。" },
     // --- Great Britain (+6) ---
-    PlaneInfo { id: "Gladiator Mk II", label: "Gladiator Mk II", nation: "Great Britain", battle_rating: 1.3, rarity: PlaneRarity::Common, description: "BR 1.3 last RAF biplane fighter: tight turn circles & 4x .303 Brownings." },
-    PlaneInfo { id: "Spitfire Mk Ia", label: "Spitfire Mk Ia", nation: "Great Britain", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 Battle of Britain icon: effortless elliptical turn & 8x .303 Browning stream." },
-    PlaneInfo { id: "Typhoon Mk Ib/L", label: "Typhoon Mk Ib/L", nation: "Great Britain", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 Sabre-powered low-alt powerhouse packing 4x 20mm Hispano Mk II cannons." },
-    PlaneInfo { id: "Tempest Mk V", label: "Tempest Mk V", nation: "Great Britain", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 low-altitude speed king (880 km/h Vne) armed with 4x 20mm Hispano Mk V." },
-    PlaneInfo { id: "Spitfire F Mk XIVe", label: "Spitfire F Mk XIVe", nation: "Great Britain", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 Griffon-powered high-climb Spitfire blending speed with elliptical agility." },
-    PlaneInfo { id: "Spitfire LF Mk IX", label: "Spitfire LF Mk IX", nation: "Great Britain", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 Spacefire low-alt Merlin 66 monster with unmatched vertical climb & turn." },
+    PlaneInfo { id: "Gladiator Mk II", label: "Gladiator Mk II", name_zh: "斗士 Mk II", nation: "Great Britain", battle_rating: 1.3, rarity: PlaneRarity::Common, description: "BR 1.3 last RAF biplane fighter: tight turn circles & 4x .303 Brownings.", description_zh: "英国皇家空军末代双翼战斗机，转弯半径小，配备四挺勃朗宁机枪。" },
+    PlaneInfo { id: "Spitfire Mk Ia", label: "Spitfire Mk Ia", name_zh: "喷火 Mk Ia", nation: "Great Britain", battle_rating: 3.0, rarity: PlaneRarity::Rare, description: "BR 3.0 Battle of Britain icon: effortless elliptical turn & 8x .303 Browning stream.", description_zh: "不列颠空战中的椭圆翼战斗机，盘旋灵活，配备八挺勃朗宁机枪。" },
+    PlaneInfo { id: "Typhoon Mk Ib/L", label: "Typhoon Mk Ib/L", name_zh: "台风 Mk Ib/L", nation: "Great Britain", battle_rating: 4.3, rarity: PlaneRarity::Epic, description: "BR 4.3 Sabre-powered low-alt powerhouse packing 4x 20mm Hispano Mk II cannons.", description_zh: "佩刀发动机，低空动力充足，配备四门 20 毫米西斯帕诺 Mk II 机炮。" },
+    PlaneInfo { id: "Tempest Mk V", label: "Tempest Mk V", name_zh: "暴风 Mk V", nation: "Great Britain", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 low-altitude speed king (880 km/h Vne) armed with 4x 20mm Hispano Mk V.", description_zh: "擅长低空高速飞行，极限速度 880 千米/时，配备四门 20 毫米西斯帕诺 Mk V 机炮。" },
+    PlaneInfo { id: "Spitfire F Mk XIVe", label: "Spitfire F Mk XIVe", name_zh: "喷火 F Mk XIVe", nation: "Great Britain", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 Griffon-powered high-climb Spitfire blending speed with elliptical agility.", description_zh: "格里芬发动机与椭圆翼，兼顾爬升、速度和转向性能。" },
+    PlaneInfo { id: "Spitfire LF Mk IX", label: "Spitfire LF Mk IX", name_zh: "喷火 LF Mk IX", nation: "Great Britain", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 Spacefire low-alt Merlin 66 monster with unmatched vertical climb & turn.", description_zh: "梅林 66 发动机，擅长低空垂直爬升和盘旋格斗。" },
     // --- USSR (+7) ---
-    PlaneInfo { id: "I-16 type 10", label: "I-16 type 10", nation: "USSR", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 Ishak barrel-roll acrobat armed with 4x rapid-fire ShKAS machine guns." },
-    PlaneInfo { id: "LaGG-3-35", label: "LaGG-3-35", nation: "USSR", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 sturdy wooden energy interceptor with nose 20mm ShVAK & 12.7mm UBS." },
-    PlaneInfo { id: "Yak-7B", label: "Yak-7B", nation: "USSR", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 balanced Soviet frontline workhorse with heavy nose ShVAK + 2x UBS." },
-    PlaneInfo { id: "La-5FN", label: "La-5FN", nation: "USSR", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 fuel-injected radial Lavochkin: ferocious low-alt climb & twin nose 20mm." },
-    PlaneInfo { id: "Yak-3", label: "Yak-3", nation: "USSR", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 featherweight Soviet energy scalpel: 0.91 Oswald, insane low-alt acceleration." },
-    PlaneInfo { id: "La-7", label: "La-7", nation: "USSR", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 streamlined Soviet ace steed: 605 km/h low-alt speed & crisp 410 km/h roll." },
-    PlaneInfo { id: "I-185 (M-71)", label: "I-185 (M-71)", nation: "USSR", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 experimental radial powerhouse: blistering roll + 3x nose 20mm ShVAK cannons." },
-    PlaneInfo { id: "Yak-3U", label: "Yak-3U", nation: "USSR", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 radial-engine Yak superprop: UFO-tier thrust-to-weight + twin 20mm B-20S." },
+    PlaneInfo { id: "I-16 type 10", label: "I-16 type 10", name_zh: "伊-16 10型", nation: "USSR", battle_rating: 2.0, rarity: PlaneRarity::Common, description: "BR 2.0 Ishak barrel-roll acrobat armed with 4x rapid-fire ShKAS machine guns.", description_zh: "滚转灵活，擅长桶滚机动，配备四挺高射速 ShKAS 机枪。" },
+    PlaneInfo { id: "LaGG-3-35", label: "LaGG-3-35", name_zh: "拉格-3 35型", nation: "USSR", battle_rating: 2.3, rarity: PlaneRarity::Common, description: "BR 2.3 sturdy wooden energy interceptor with nose 20mm ShVAK & 12.7mm UBS.", description_zh: "坚固的木质机身，机鼻装有 20 毫米 ShVAK 机炮和 12.7 毫米 UBS 机枪。" },
+    PlaneInfo { id: "Yak-7B", label: "Yak-7B", name_zh: "雅克-7B", nation: "USSR", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 balanced Soviet frontline workhorse with heavy nose ShVAK + 2x UBS.", description_zh: "性能均衡的前线战斗机，机鼻配备一门 ShVAK 机炮和两挺 UBS 机枪。" },
+    PlaneInfo { id: "La-5FN", label: "La-5FN", name_zh: "拉-5FN", nation: "USSR", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 fuel-injected radial Lavochkin: ferocious low-alt climb & twin nose 20mm.", description_zh: "直喷星形发动机，低空爬升强劲，机鼻装有两门 20 毫米机炮。" },
+    PlaneInfo { id: "Yak-3", label: "Yak-3", name_zh: "雅克-3", nation: "USSR", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 featherweight Soviet energy scalpel: 0.91 Oswald, insane low-alt acceleration.", description_zh: "轻型战斗机，低空加速迅速，奥斯瓦尔德效率因子为 0.91。" },
+    PlaneInfo { id: "La-7", label: "La-7", name_zh: "拉-7", nation: "USSR", battle_rating: 4.7, rarity: PlaneRarity::Epic, description: "BR 4.7 streamlined Soviet ace steed: 605 km/h low-alt speed & crisp 410 km/h roll.", description_zh: "流线型机身，低空速度可达 605 千米/时，中速滚转灵敏。" },
+    PlaneInfo { id: "I-185 (M-71)", label: "I-185 (M-71)", name_zh: "伊-185（M-71）", nation: "USSR", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 experimental radial powerhouse: blistering roll + 3x nose 20mm ShVAK cannons.", description_zh: "试验型星形发动机战斗机，滚转迅速，机鼻配备三门 20 毫米 ShVAK 机炮。" },
+    PlaneInfo { id: "Yak-3U", label: "Yak-3U", name_zh: "雅克-3U", nation: "USSR", battle_rating: 5.7, rarity: PlaneRarity::Legendary, description: "BR 5.7 radial-engine Yak superprop: UFO-tier thrust-to-weight + twin 20mm B-20S.", description_zh: "星形发动机带来出色的推重比，配备两门 20 毫米 B-20S 机炮。" },
     // --- Japan (+7) ---
-    PlaneInfo { id: "Ki-43-I Hayabusa", label: "Ki-43-I Hayabusa", nation: "Japan", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 Oscar ultra-nimble army dogfighter with crisp roll & endless turning." },
-    PlaneInfo { id: "Ki-43-II Hayabusa", label: "Ki-43-II Hayabusa", nation: "Japan", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 twin-12.7mm Ho-103 Hayabusa: rapid climb & unbeatable close-in scissors." },
-    PlaneInfo { id: "A6M2 Zero", label: "A6M2 Zero", nation: "Japan", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 Pearl Harbor legend: effortless slow turn circles & twin 20mm wing cannons." },
-    PlaneInfo { id: "Ki-44-II hei", label: "Ki-44-II hei", nation: "Japan", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 Shoki rocket-climbing interceptor (850 km/h Vne) with 4x 12.7mm Ho-103." },
-    PlaneInfo { id: "J2M2 Raiden", label: "J2M2 Raiden", nation: "Japan", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 Thunderbolt of the Pacific: brutal 1820 hp vertical climb & 2x 20mm Mk 2." },
-    PlaneInfo { id: "Ki-84 ko", label: "Ki-84 ko", nation: "Japan", battle_rating: 5.3, rarity: PlaneRarity::Epic, description: "BR 5.3 agile Hayate all-rounder: 837 km/h dive, brisk climb & twin 20mm Ho-5." },
-    PlaneInfo { id: "N1K2-J Shiden-Kai", label: "N1K2-J Shiden-Kai", nation: "Japan", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 Violet Lightning superprop: combat-flap turn wizard packing 4x 20mm cannons." },
+    PlaneInfo { id: "Ki-43-I Hayabusa", label: "Ki-43-I Hayabusa", name_zh: "Ki-43 隼一型", nation: "Japan", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 Oscar ultra-nimble army dogfighter with crisp roll & endless turning.", description_zh: "轻型陆军战斗机，滚转敏捷，能长时间保持小半径盘旋。" },
+    PlaneInfo { id: "Ki-43-II Hayabusa", label: "Ki-43-II Hayabusa", name_zh: "Ki-43 隼二型", nation: "Japan", battle_rating: 2.7, rarity: PlaneRarity::Rare, description: "BR 2.7 twin-12.7mm Ho-103 Hayabusa: rapid climb & unbeatable close-in scissors.", description_zh: "爬升快速，擅长近距剪刀机动，配备两挺 12.7 毫米 Ho-103 机枪。" },
+    PlaneInfo { id: "A6M2 Zero", label: "A6M2 Zero", name_zh: "A6M2 零战二一型", nation: "Japan", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 Pearl Harbor legend: effortless slow turn circles & twin 20mm wing cannons.", description_zh: "低速盘旋半径小，两翼装有两门 20 毫米机炮。" },
+    PlaneInfo { id: "Ki-44-II hei", label: "Ki-44-II hei", name_zh: "Ki-44 钟馗二型丙", nation: "Japan", battle_rating: 3.7, rarity: PlaneRarity::Rare, description: "BR 3.7 Shoki rocket-climbing interceptor (850 km/h Vne) with 4x 12.7mm Ho-103.", description_zh: "高速爬升截击机，极限速度 850 千米/时，配备四挺 12.7 毫米 Ho-103 机枪。" },
+    PlaneInfo { id: "J2M2 Raiden", label: "J2M2 Raiden", name_zh: "J2M2 雷电一一型", nation: "Japan", battle_rating: 5.0, rarity: PlaneRarity::Epic, description: "BR 5.0 Thunderbolt of the Pacific: brutal 1820 hp vertical climb & 2x 20mm Mk 2.", description_zh: "1820 马力发动机，垂直爬升强劲，配备两门 20 毫米二号机炮。" },
+    PlaneInfo { id: "Ki-84 ko", label: "Ki-84 ko", name_zh: "Ki-84 疾风甲型", nation: "Japan", battle_rating: 5.3, rarity: PlaneRarity::Epic, description: "BR 5.3 agile Hayate all-rounder: 837 km/h dive, brisk climb & twin 20mm Ho-5.", description_zh: "盘旋与爬升性能均衡，俯冲极限 837 千米/时，配备两门 20 毫米 Ho-5 机炮。" },
+    PlaneInfo { id: "N1K2-J Shiden-Kai", label: "N1K2-J Shiden-Kai", name_zh: "N1K2-J 紫电改", nation: "Japan", battle_rating: 6.0, rarity: PlaneRarity::Legendary, description: "BR 6.0 Violet Lightning superprop: combat-flap turn wizard packing 4x 20mm cannons.", description_zh: "战斗襟翼有助于缩小转弯半径，配备四门 20 毫米机炮。" },
 ];
 
 /// All 602 flyable aircraft (53 core WWII props + 120 USSR + 120 USA + 105 Great Britain + 94 Japan + 110 Germany,
@@ -175,10 +182,12 @@ pub static PLANES: LazyLock<Vec<PlaneInfo>> = LazyLock::new(|| {
     all.extend(BASE_PLANES.iter().map(|p| PlaneInfo {
         id: p.id,
         label: p.label,
+        name_zh: p.name_zh,
         nation: p.nation,
         battle_rating: p.battle_rating,
         rarity: p.rarity,
         description: p.description,
+        description_zh: p.description_zh,
     }));
     all.extend(crate::ussr_tree_data::ussr_plane_infos());
     all.extend(crate::usa_tree_data::usa_plane_infos());
@@ -195,7 +204,10 @@ pub fn default_plane() -> &'static str {
 
 /// Look up an aircraft by its id.
 pub fn find(id: &str) -> Option<&'static PlaneInfo> {
-    PLANES.iter().find(|plane| plane.id == id)
+    // This is also used by each visible aircraft marker every frame.
+    static INDEX: LazyLock<std::collections::HashMap<&str, &PlaneInfo>> =
+        LazyLock::new(|| PLANES.iter().map(|p| (p.id, p)).collect());
+    INDEX.get(id).copied()
 }
 
 /// Authentic War Thunder Rank (`1..=9`) for any aircraft id.
@@ -228,14 +240,14 @@ pub fn wt_unit_id(id: &str) -> Option<&'static str> {
         .or_else(|| crate::ger_tree_data::find_ger_extra(id).map(|u| u.wt_unit_id))
 }
 
-/// Chinese display name for extended War Thunder tech-tree aircraft (when available).
+/// Chinese display name for a built-in aircraft.
 pub fn name_zh(id: &str) -> Option<&'static str> {
-    crate::ussr_tree_data::find_ussr_extra(id)
-        .map(|u| u.name_zh)
-        .or_else(|| crate::usa_tree_data::find_usa_extra(id).map(|u| u.name_zh))
-        .or_else(|| crate::gbr_tree_data::find_gbr_extra(id).map(|u| u.name_zh))
-        .or_else(|| crate::jpn_tree_data::find_jpn_extra(id).map(|u| u.name_zh))
-        .or_else(|| crate::ger_tree_data::find_ger_extra(id).map(|u| u.name_zh))
+    find(id).map(|p| p.name_zh)
+}
+
+/// Preserve custom aircraft names and the original English UI.
+pub fn display_name(id: &str, cjk: bool) -> &str {
+    if cjk { name_zh(id).unwrap_or(id) } else { id }
 }
 
 /// True if this aircraft is a jet / rocket aircraft.
@@ -605,5 +617,27 @@ pub fn rank_label(rank: u8, cjk: bool) -> &'static str {
         (7, false) => "Rank VII",
         (8, false) => "Rank VIII",
         (_, false) => "Rank IX",
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    #[test]
+    fn chinese_names_cover_the_roster_and_keep_variants_distinct() {
+        let mut names = std::collections::HashSet::new();
+        for p in PLANES.iter() {
+            let label = display_name(p.id, true);
+            assert!(label.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "{}", p.id);
+            assert!(names.insert((p.nation, label)), "duplicate {label}");
+            assert_eq!(display_name(p.id, false), p.id);
+            assert_eq!(find(p.id).unwrap().name_zh, label);
+            assert!(!p.description_zh.is_empty(), "{}", p.id);
+            assert!(!p.description_zh.contains("): "), "{}", p.id);
+        }
+        assert_eq!(display_name("P-36A Hawk", true), "P-36A 鹰");
+        assert_eq!(display_name("Fw 190 A-5/U12", true), "Fw 190 A-5/U12 百舌鸟");
+        assert_eq!(display_name("F-14B", true), "F-14B 雄猫");
+        assert_eq!(display_name("Custom P-36A", true), "Custom P-36A");
     }
 }

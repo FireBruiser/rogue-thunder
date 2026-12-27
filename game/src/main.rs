@@ -24,6 +24,7 @@ mod net;
 mod p0_probe;
 mod pilot;
 mod pilot_assist;
+mod rewards;
 mod roguelike;
 mod roguelike_ui;
 mod spawn_menu;
@@ -35,9 +36,11 @@ mod world;
 mod wt_aircraft_anim;
 mod wt_assets;
 mod wt_audio;
+mod wt_extractor;
 mod wt_lighting;
 mod wt_map_ui;
 mod wt_maps;
+mod wt_resource_selector;
 mod wt_vfx;
 mod wt_weather;
 
@@ -55,8 +58,13 @@ fn main() {
         return;
     }
     p0_probe::init_clock();
-    // Window mode comes from the launcher's setting (fullscreen by default).
-    let settings = Settings::load_or_create();
+    // Window mode & War Thunder resource path come from persistent settings + first-launch auto-selector.
+    let mut settings = Settings::load_or_create();
+    if wt_resource_selector::initialize_startup_wt_source(&mut settings)
+        == wt_resource_selector::StartupFlow::ExitRequested
+    {
+        return;
+    }
     let mode = if p0_probe::windowed_requested() {
         WindowMode::Windowed
     } else if settings.fullscreen {
@@ -123,6 +131,7 @@ fn main() {
         .add_plugins(models::ModelsPlugin)
         .add_plugins((
             wt_assets::WtAssetsPlugin,
+            wt_resource_selector::WtResourceGuardPlugin,
             wt_maps::WtMapsPlugin,
             wt_map_ui::WtMapUiPlugin,
             wt_vfx::WtVfxPlugin,

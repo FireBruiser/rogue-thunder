@@ -196,6 +196,12 @@ fn update_pilot_physiology(
     let Ok(mut aircraft) = query.single_mut() else {
         return;
     };
+    if aircraft.kit.pilot == Some(crate::rewards::Perk::Mavrick) {
+        aircraft.blackout = 0.;
+        aircraft.redout = 0.;
+        aircraft.stamina = 1.;
+        return;
+    }
     let (blackout, redout, stamina) = step_pilot(
         aircraft.blackout,
         aircraft.redout,
@@ -271,6 +277,26 @@ mod tests {
 
     fn crew() -> CrewSkills {
         CrewSkills::default()
+    }
+
+    #[test]
+    fn mavrick_stays_conscious_under_positive_and_negative_g() {
+        let mut app = App::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_secs(4));
+        app.insert_resource(time)
+            .insert_resource(crew())
+            .add_systems(Update, update_pilot_physiology);
+        let config = openthunder::plane_config::default_planes().remove(0);
+        let mut ac = Aircraft::new(crate::aircraft::AircraftSpec::from_config(&config));
+        ac.kit.pilot = Some(crate::rewards::Perk::Mavrick);
+        let id = app.world_mut().spawn((ac, PlayerControlled)).id();
+        for g in [15., -11.] {
+            app.world_mut().get_mut::<Aircraft>(id).unwrap().g_load = g;
+            app.update();
+            let ac = app.world().get::<Aircraft>(id).unwrap();
+            assert_eq!((ac.blackout, ac.redout, ac.stamina), (0., 0., 1.));
+        }
     }
 
     #[test]

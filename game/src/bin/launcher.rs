@@ -1,6 +1,6 @@
 //! OpenThunder TUI launcher.
 //!
-//! A small, dependency-light terminal UI (raw ANSI escapes + `libc` termios) that
+//! A small, dependency-light terminal UI (ANSI, Unix termios or Windows console) that
 //! lets the player launch the game and rebind keys. Keybinds are shared with the
 //! game through [`openthunder::keybinds`], so anything changed here takes effect
 //! the next time the game starts.
@@ -20,12 +20,15 @@ use openthunder::settings::Settings;
 // ---------------------------------------------------------------------------
 
 struct Terminal {
+    #[cfg(unix)]
     original: libc::termios,
+    #[cfg(unix)]
     raw: bool,
     alt: bool,
 }
 
 impl Terminal {
+    #[cfg(unix)]
     fn new() -> io::Result<Self> {
         unsafe {
             let mut termios: libc::termios = std::mem::zeroed();
@@ -40,6 +43,7 @@ impl Terminal {
         }
     }
 
+    #[cfg(unix)]
     fn enable_raw(&mut self) -> io::Result<()> {
         unsafe {
             let mut raw = self.original;
@@ -56,6 +60,7 @@ impl Terminal {
         }
     }
 
+    #[cfg(unix)]
     fn disable_raw(&mut self) {
         if self.raw {
             unsafe {
@@ -64,6 +69,24 @@ impl Terminal {
             self.raw = false;
         }
     }
+
+    #[cfg(windows)]
+    fn new() -> io::Result<Self> {
+        use std::io::IsTerminal;
+        if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+            return Err(io::Error::other("Expected an interactive console"));
+        }
+        Ok(Self { alt: false })
+    }
+
+    // Windows _getch reads a single key without echo or a persistent mode change.
+    #[cfg(windows)]
+    fn enable_raw(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn disable_raw(&mut self) {}
 
     /// Switch to the alternate screen buffer and hide the cursor.
     fn enter_alt(&mut self) {
@@ -105,6 +128,7 @@ enum Key {
     Other,
 }
 
+#[cfg(unix)]
 fn poll_input(timeout_ms: i32) -> bool {
     unsafe {
         let mut fds = libc::pollfd {
@@ -116,6 +140,7 @@ fn poll_input(timeout_ms: i32) -> bool {
     }
 }
 
+#[cfg(unix)]
 fn read_byte() -> Option<u8> {
     unsafe {
         let mut byte: u8 = 0;
@@ -128,6 +153,26 @@ fn read_byte() -> Option<u8> {
     }
 }
 
+#[cfg(windows)]
+fn read_key() -> Key {
+    unsafe extern "C" {
+        fn _getch() -> i32;
+    }
+    // The CRT emits a prefix followed by the scan code for extended keys.
+    match unsafe { _getch() } {
+        0 | 0xe0 => match unsafe { _getch() } {
+            72 => Key::Up,
+            80 => Key::Down,
+            75 => Key::Left,
+            77 => Key::Right,
+            _ => Key::Other,
+        },
+        27 => Key::Esc,
+        code => basic_key(code as u8),
+    }
+}
+
+#[cfg(unix)]
 fn read_key() -> Key {
     let Some(byte) = read_byte() else {
         return Key::Other;
@@ -149,6 +194,12 @@ fn read_key() -> Key {
                 _ => Key::Esc,
             }
         }
+        _ => basic_key(byte),
+    }
+}
+
+fn basic_key(byte: u8) -> Key {
+    match byte {
         0x03 => Key::CtrlC,
         b'\r' | b'\n' => Key::Enter,
         0x7f | 0x08 => Key::Backspace,
@@ -218,7 +269,10 @@ fn menu_lines(
     let mut lines = vec![
         String::new(),
         "  \x1b[1;36mOpenThunder\x1b[0m  -  War Thunder Air RB prototype".to_string(),
-        format!("  \x1b[2mAircraft: {plane}   Server: {server}\x1b[0m"),
+        format!(
+            "  \x1b[2mAircraft: {}   Server: {server}\x1b[0m",
+            planes::display_name(plane, true)
+        ),
         "  \x1b[2mUp/Down to move, Enter to select\x1b[0m".to_string(),
         String::new(),
     ];
@@ -288,26 +342,47 @@ fn server_lines(
 }
 
 fn plane_lines(current: &str, selected: usize, status: &str) -> Vec<String> {
+    // Keep the active row on a standard 24-line console, including its description.
+    const PAGE_SIZE: usize = 8;
+    let first = selected / PAGE_SIZE * PAGE_SIZE;
     let mut lines = vec![
         String::new(),
-        "  \x1b[1;36mSelect aircraft\x1b[0m".to_string(),
+        format!(
+            "  \x1b[1;36mSelect aircraft   {} / {}\x1b[0m",
+            selected + 1,
+            planes::PLANES.len()
+        ),
         "  \x1b[2mUp/Down select   Enter choose   Esc back\x1b[0m".to_string(),
         String::new(),
     ];
-    for (index, plane) in planes::PLANES.iter().enumerate() {
+    for (index, plane) in planes::PLANES
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(PAGE_SIZE)
+    {
         let marker = if plane.id == current {
             "  < selected"
         } else {
             ""
         };
-        let label = format!("{:<22}", plane.label);
+        let width: usize = plane
+            .name_zh
+            .chars()
+            .map(|c| if c.is_ascii() { 1 } else { 2 })
+            .sum();
+        let label = format!(
+            "{}{}",
+            plane.name_zh,
+            " ".repeat(30usize.saturating_sub(width))
+        );
         let text = format!("{label} [{}]{marker}", plane.nation);
         if index == selected {
             lines.push(format!("  \x1b[7m> {text}\x1b[0m"));
         } else {
             lines.push(format!("    {text}"));
         }
-        lines.push(format!("      \x1b[2m{}\x1b[0m", plane.description));
+        lines.push(format!("      \x1b[2m{}\x1b[0m", plane.description_zh));
     }
     lines.push(String::new());
     if !status.is_empty() {
@@ -404,7 +479,8 @@ fn launch_game(terminal: &mut Terminal, keybinds: &Keybinds, plane: &str, server
         format!("server {server}")
     };
     println!(
-        "Launching OpenThunder ({plane}, {where_to})... (close the game window to return here)"
+        "Launching OpenThunder ({}, {where_to})... (close the game window to return here)",
+        planes::display_name(plane, true)
     );
     let _ = io::stdout().flush();
 
@@ -592,7 +668,7 @@ fn run() -> io::Result<()> {
                     let chosen = planes::PLANES[plane_selected].id;
                     settings.plane = chosen.to_string();
                     let _ = settings.save();
-                    status = format!("Selected {chosen}.");
+                    status = format!("Selected {}.", planes::display_name(chosen, true));
                     screen = Screen::Menu;
                 }
                 Key::Esc | Key::Char('q') | Key::Char('Q') => {
@@ -692,6 +768,24 @@ fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plane_menu_shows_the_chinese_label_and_keeps_the_selected_id() {
+        let lines = plane_lines("P-36A Hawk", 0, "");
+        assert!(
+            lines
+                .iter()
+                .any(|s| s.contains("P-36A 鹰") && s.contains("< selected"))
+        );
+        let last = planes::PLANES.last().unwrap();
+        let lines = plane_lines(last.id, planes::PLANES.len() - 1, "Pick an aircraft.");
+        assert!(lines.len() <= 24);
+        assert!(
+            lines
+                .iter()
+                .any(|s| s.contains(last.name_zh) && s.contains("< selected"))
+        );
+    }
 
     #[test]
     fn keybind_screen_lists_the_settings() {

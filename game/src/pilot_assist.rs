@@ -7,7 +7,7 @@
 //!     aircraft (zero interference with manual controls).
 //!   - Projects a bold **2nd-order curved ballistic lead circle** connected to the
 //!     enemy's fuselage by a crisp **dashed line** (same-frame zero-lag projection).
-//!   - Combines maneuver guidance, energy and alerts in one bottom strip.
+//!   - Synthesizes a single readable maneuver and follow-up from live contacts and the AI plan.
 //! * **`Autopilot` (AI 接管)**:
 //!   - Hands full 6-DoF flight, throttle/WEP/flaps, BFM maneuvering, and disciplined
 //!     gunnery over to the trained Champion AI with target-stickiness (no 1v2 thrashing).
@@ -23,7 +23,7 @@ use crate::ai::{
 };
 use crate::aircraft::{Aircraft, PlayerControlled};
 use crate::camera::{CameraSet, ChaseCamera, FreeLook};
-use crate::combat::{CombatFeedback, GRAVITY, Projectile};
+use crate::combat::{CombatFeedback, Projectile};
 use crate::damage::DamageModel;
 use crate::flight::{FlightSet, MouseAim};
 use crate::menu::GameMenu;
@@ -32,6 +32,10 @@ use crate::roguelike::RoguelikeRun;
 use crate::spawn_menu::SpawnState;
 use crate::ui_theme::*;
 use crate::world::Ground;
+
+#[path = "combat_coach.rs"]
+mod coach;
+use coach::{Coach, TacticalSituation};
 
 /// Maximum range (m) at which the 3D ballistic lead pip & dashed lead line render.
 /// Beyond this distance, guns cannot hit reliably and extra rings would obscure distant silhouettes.
@@ -45,7 +49,7 @@ const LEAD_DASH_COUNT: usize = 22;
 pub enum PilotAssistMode {
     /// 无 AI：关闭一切提示与提前量圈，纯手操
     Off,
-    /// AI 提示：手操 + 提前量虚线圆圈 + 地平线风格特技机动提示与能量态势条
+    /// AI 提示：手操 + 提前量虚线圆圈 + 态势与机动建议
     #[default]
     Advisor,
     /// AI 接管：冠军 BFM AI 自动代飞、自动锁敌视角与点射，随时按 Tab 接回控制
@@ -93,31 +97,7 @@ pub struct LeadSolution {
     pub in_fire_window: bool,
 }
 
-/// Relative Boyd energy & 3D BFM geometry snapshot used by the tactical prompts.
-#[derive(Clone, Debug)]
-pub struct TacticalSituation {
-    pub target_plane: String,
-    pub action: AiAction,
-    pub range_m: f32,
-    pub closure_mps: f32,
-    pub alt_diff_m: f32,
-    pub speed_diff_kmh: f32,
-    pub energy_diff_m: f32,
-    pub aspect_deg: f32,
-    pub off_nose_deg: f32,
-    pub enemy_aim_at_us_deg: f32,
-    pub incoming_fire: bool,
-    pub corner_ias_kmh: f32,
-    pub min_fight_ias_kmh: f32,
-    pub player_ias_kmh: f32,
-    pub aileron_lock_kmh: f32,
-    pub agl_m: f32,
-    pub gun_overheated: bool,
-    pub gun_heat: f32,
-    pub in_fire_window: bool,
-}
-
-/// Forza Horizon-style dynamic combat stunt / milestone event popup!
+/// Confirmed combat event, separate from maneuver recommendations.
 #[derive(Clone, Debug)]
 struct StuntPopup {
     text_zh: String,
@@ -134,14 +114,12 @@ pub struct PilotAssistState {
     brain_plane: String,
     pub target_entity: Option<Entity>,
     pub lead: Option<LeadSolution>,
+    /// Always describes the reticle target, even when the coach is watching another pursuer.
     pub situation: Option<TacticalSituation>,
+    coach: Coach,
     /// Brief toast timer when switching modes (`Tab`).
     pub switch_toast_timer: f32,
-    // --- Forza Horizon-style stunt/skill chain state ---
-    last_action: Option<AiAction>,
-    was_energy_adv: bool,
-    was_on_six: bool,
-    was_under_fire: bool,
+    // Hit and kill banners.
     last_enemy_hit_seen: f32,
     stunt_combo: u32,
     stunt_combo_decay: f32,
@@ -163,11 +141,8 @@ impl Default for PilotAssistState {
             target_entity: None,
             lead: None,
             situation: None,
+            coach: default(),
             switch_toast_timer: 0.0,
-            last_action: None,
-            was_energy_adv: false,
-            was_on_six: false,
-            was_under_fire: false,
             last_enemy_hit_seen: 0.0,
             stunt_combo: 0,
             stunt_combo_decay: 0.0,
@@ -184,26 +159,27 @@ impl PilotAssistState {
     pub fn set_mode(&mut self, mode: PilotAssistMode) {
         if self.mode != mode {
             self.mode = mode;
+            self.coach = default();
             self.switch_toast_timer = 2.4;
         }
     }
 
     pub fn cycle_mode(&mut self) {
-        self.mode = self.mode.next();
-        self.switch_toast_timer = 2.4;
+        self.set_mode(self.mode.next());
+    }
+
+    fn clear_contact(&mut self) {
+        self.target_entity = None;
+        self.lead = None;
+        self.situation = None;
+        self.coach = default();
     }
 
     /// Reset transient shadow brain & stunt chain state when launching a fresh encounter.
     pub fn reset_brain(&mut self) {
         self.brain = None;
         self.brain_plane.clear();
-        self.target_entity = None;
-        self.lead = None;
-        self.situation = None;
-        self.last_action = None;
-        self.was_energy_adv = false;
-        self.was_on_six = false;
-        self.was_under_fire = false;
+        self.clear_contact();
         self.last_enemy_hit_seen = 0.0;
         self.stunt_combo = 0;
         self.stunt_combo_decay = 0.0;
@@ -251,7 +227,7 @@ enum CoachField {
     Energy,
     Delta,
     Tip,
-    Alert,
+    Contact,
     Stunt,
     Toast,
 }
@@ -274,20 +250,20 @@ fn spawn_coach(
     ))
     .with_children(|p| {
         p.spawn((
-            at(3., 13., 20., 73.),
+            at(3., 13., 15.5, 73.),
             sprite(&paper.brush, RED.with_alpha(0.84)),
         ));
-        field(p, at(3., 13., 20., 73.), bold, 20., CoachField::Mode);
-        for x in [22.5, 45.45] {
+        field(p, at(3., 13., 15.5, 73.), bold, 18., CoachField::Mode);
+        for x in [18.5, 38.5] {
             p.spawn((at(x, 19., 1.28, 62.), sprite(&art.slash, PAPER)));
         }
-        field(p, at(24., 4., 21.5, 91.), bold, 30., CoachField::Action);
-        field(p, at(47.3, 7., 9.8, 39.), bold, 13., CoachField::Energy);
-        bar(p, at(57.5, 16., 13., 18.), &art, EnergyBarFill);
-        field(p, at(71.2, 7., 24., 39.), bold, 13., CoachField::Delta);
-        block(p, at(48., 48.6, 46.6, 1.8), PAPER.with_alpha(0.8));
-        field(p, at(47., 51., 24.6, 39.), bold, 13.4, CoachField::Tip);
-        field(p, at(71.8, 51., 22.4, 39.), bold, 13.4, CoachField::Alert);
+        field(p, at(20., 4., 18., 91.), bold, 29., CoachField::Action);
+        field(p, at(40.5, 5., 55., 48.), bold, 20., CoachField::Tip);
+        block(p, at(41., 54., 54., 1.6), PAPER.with_alpha(0.55));
+        field(p, at(40.5, 56., 13., 36.), bold, 14., CoachField::Contact);
+        field(p, at(53.5, 56., 10., 36.), bold, 14., CoachField::Energy);
+        bar(p, at(64., 66., 10., 16.), &art, EnergyBarFill);
+        field(p, at(74.5, 56., 21., 36.), bold, 14., CoachField::Delta);
     });
     for (banner, kind, y) in [
         (CoachPanel::Stunt, CoachField::Stunt, 58.),
@@ -314,10 +290,10 @@ impl Plugin for PilotAssistPlugin {
             .add_systems(
                 Update,
                 (
-                    toggle_assist_mode_input,
+                    toggle_assist_mode_input.before(step_player_assist),
                     step_player_assist.before(FlightSet),
-                    update_lead_indicator.after(CameraSet),
-                    update_coach.after(step_player_assist),
+                    update_lead_indicator.after(CameraSet).after(crate::p0_probe::p0_check_outcome),
+                    update_coach.after(step_player_assist).after(crate::p0_probe::p0_check_outcome),
                 ),
             );
     }
@@ -472,7 +448,7 @@ fn select_priority_target<'a>(
 ///   When exiting `Autopilot` back to manual, seamlessly aligns `MouseAim` to the
 ///   aircraft nose so there's zero abrupt pull!
 /// - In `Advisor` mode: steps a shadow Champion brain on a clone (zero control interference).
-/// - Also detects Forza Horizon-style combat stunt milestones & combo chains!
+/// - Updates the tactical coach independently of the target-tracking reticle.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn step_player_assist(
     state: Option<Res<crate::p0_probe::P0State>>,
@@ -509,9 +485,7 @@ fn step_player_assist(
     }
 
     if assist.mode == PilotAssistMode::Off || ui_blocked {
-        assist.lead = None;
-        assist.situation = None;
-        assist.target_entity = None;
+        assist.clear_contact();
         if let Ok((_, _, mut p_ac, _)) = player_q.single_mut() {
             if !assist.is_autopilot() {
                 p_ac.trigger = false;
@@ -525,7 +499,7 @@ fn step_player_assist(
         return;
     }
 
-    // Decay Horizon stunt popup & combo timers
+    // Decay hit banner and combo timers.
     if let Some(ref mut popup) = assist.active_stunt {
         popup.timer -= dt;
         if popup.timer <= 0.0 {
@@ -540,8 +514,7 @@ fn step_player_assist(
     }
 
     let Ok((player_entity, player_tf, mut player_ac, player_dmg)) = player_q.single_mut() else {
-        assist.lead = None;
-        assist.situation = None;
+        assist.clear_contact();
         return;
     };
 
@@ -556,9 +529,7 @@ fn step_player_assist(
     let Some((target_e, target_tf, target_ac, _target_dmg, _target_ai)) =
         select_priority_target(player_pos, player_fwd, assist.target_entity, priority, &bot_list)
     else {
-        assist.target_entity = None;
-        assist.lead = None;
-        assist.situation = None;
+        assist.clear_contact();
         if assist.is_autopilot() {
             player_ac.trigger = false;
             player_ac.wep = false;
@@ -578,6 +549,7 @@ fn step_player_assist(
     let switched_plane = assist.brain.is_none() || assist.brain_plane != player_ac.spec.name;
     let switched_target = assist.target_entity != Some(target_e);
     if switched_plane {
+        assist.coach = default();
         let mut params = AiPolicyParams::for_plane(&player_ac.spec.name);
         // Keep Autopilot aggressive & high-energy in multi-enemy dogfights:
         // only break defensively for tight, lethal six-o'clock threats (not wide rookie spray!).
@@ -673,7 +645,8 @@ fn step_player_assist(
 
     // --- 2nd-Order Curved Ballistic Lead & Boyd Energy Readout ---
     let to_target = target_snap.pos - player_pos;
-    let range_m = to_target.length().max(1.0);
+    let locked = TacticalSituation::measure(target_e, player_tf, &player_ac, target_tf, target_ac);
+    let range_m = locked.range_m;
     let dir_to_target = to_target / range_m;
     let muzzle_vel = player_ac
         .spec
@@ -706,6 +679,7 @@ fn step_player_assist(
         && range_m <= brain.params.gun_fire_range
         && range_m >= 65.0
         && lead_err_deg <= 6.2
+        && player_ac.ammo.iter().any(|&n| n > 0)
         && !player_ac.gun_overheated;
 
     // --- Autopilot Cinematic Enemy-Tracking Camera! ---
@@ -734,30 +708,18 @@ fn step_player_assist(
         mouse_aim.engage_along(blended);
     }
 
-    let p_spd = player_ac.velocity.length();
-    let e_spd = target_ac.velocity.length();
-    let p_energy = player_pos.y + p_spd * p_spd / (2.0 * GRAVITY);
-    let e_energy = target_snap.pos.y + e_spd * e_spd / (2.0 * GRAVITY);
-    let energy_diff_m = p_energy - e_energy;
-
-    let closure_mps = (player_ac.velocity - target_ac.velocity).dot(dir_to_target);
-    let aspect_deg = target_snap.fwd.angle_between(dir_to_target).to_degrees();
-    let off_nose_deg = player_fwd.angle_between(dir_to_target).to_degrees();
-    let enemy_aim_at_us_deg = target_snap.fwd.angle_between(-dir_to_target).to_degrees();
-    let under_fire_now = incoming_fire || brain.under_fire_timer > 0.25;
-
-    // --- Forza Horizon-Style Dynamic Stunt & Combat Milestone Detection ---
-    let on_six_now = aspect_deg < 44.0 && off_nose_deg < 36.0 && range_m < 950.0;
-    let energy_adv_now = energy_diff_m > 160.0;
-
+    // Only confirmed combat events get a banner. A shadow pilot changing plans
+    // does not mean the player actually performed that maneuver.
     if let Some(fb) = feedback.as_deref() {
-        if fb.bailout_toast_timer > 2.2 {
+        // Do not queue a second kill announcement behind the pilot's banner.
+        let announce = !fb.kill_notice.shows_bvvd();
+        if announce && fb.bailout_toast_timer > 2.2 {
             assist.trigger_stunt(
                 "★ 逼迫跳伞！敌机无法拉起弃机逃生！",
                 "* FORCED BAILOUT! CHUTE DEPLOYED! *",
                 ACCENT_GOLD,
             );
-        } else if fb.enemy_hit > assist.last_enemy_hit_seen + 0.05 && !fb.last_hit_was_player {
+        } else if announce && fb.enemy_hit > assist.last_enemy_hit_seen + 0.05 && !fb.last_hit_was_player {
             if fb.last_hit_kill {
                 if fb.last_kill_reason == crate::damage::BailoutReason::PilotDead {
                     assist.trigger_stunt(
@@ -781,37 +743,15 @@ fn step_player_assist(
         assist.last_enemy_hit_seen = fb.enemy_hit;
     }
 
-    if assist.was_under_fire && !under_fire_now && range_m < 1400.0 {
-        assist.trigger_stunt("★ 极限规避 · 成功甩脱火力！", "* EVASION BONUS! *", ACCENT_CYAN);
-    } else if !assist.was_on_six && on_six_now {
-        assist.trigger_stunt("★ 咬尾锁定 · 占据六点杀伤区！", "* SIX O'CLOCK LOCK! *", ACCENT_GREEN);
-    } else if assist.last_action.is_some() && !assist.was_energy_adv && energy_adv_now {
-        assist.trigger_stunt("★ 能量反超 · 夺取制高优势！", "* ENERGY SUPERIORITY! *", ACCENT_CYAN);
-    } else if assist.last_action.is_some() && assist.last_action != Some(brain.current) {
-        match brain.current {
-            AiAction::BarrelRoll => {
-                assist.trigger_stunt("★ 特技机动 · 桶滚诱超启动！", "* STUNT: BARREL ROLL TRAP! *", ACCENT_ORANGE);
-            }
-            AiAction::HighYoYo => {
-                assist.trigger_stunt("★ 特技机动 · 高悠悠立体切弯！", "* BFM: HIGH YO-YO! *", ACCENT_GOLD);
-            }
-            AiAction::SplitS => {
-                assist.trigger_stunt("★ 特技机动 · 半滚倒转脱离！", "* STUNT: SPLIT-S REVERSAL! *", ACCENT_ORANGE);
-            }
-            AiAction::RollingScissors => {
-                assist.trigger_stunt("★ 特技机动 · 近距滚转剪刀！", "* BFM: ROLLING SCISSORS! *", ACCENT_GOLD);
-            }
-            AiAction::DiveAttack => {
-                assist.trigger_stunt("★ 能量俯冲 · 雷霆高速截击！", "* BOOM & ZOOM DIVE! *", ACCENT_CYAN);
-            }
-            _ => {}
-        }
-    }
-
-    assist.last_action = Some(brain.current);
-    assist.was_on_six = on_six_now;
-    assist.was_energy_adv = energy_adv_now;
-    assist.was_under_fire = under_fire_now;
+    assist.coach.step(
+        time.delta_secs(),
+        locked,
+        player_tf,
+        &player_ac,
+        &brain,
+        agl,
+        &bot_list,
+    );
 
     assist.lead = (brain.current != AiAction::Disengage).then_some(LeadSolution {
         enemy_world: target_snap.pos,
@@ -819,27 +759,7 @@ fn step_player_assist(
         range_m,
         in_fire_window,
     });
-    assist.situation = Some(TacticalSituation {
-        target_plane: target_ac.spec.name.clone(),
-        action: brain.current,
-        range_m,
-        closure_mps,
-        alt_diff_m: player_pos.y - target_snap.pos.y,
-        speed_diff_kmh: (player_ac.ias - target_ac.ias) * 3.6,
-        energy_diff_m,
-        aspect_deg,
-        off_nose_deg,
-        enemy_aim_at_us_deg,
-        incoming_fire: under_fire_now,
-        corner_ias_kmh: brain.params.corner_ias * 3.6,
-        min_fight_ias_kmh: brain.params.min_fight_ias * 3.6,
-        player_ias_kmh: player_ac.ias * 3.6,
-        aileron_lock_kmh: player_ac.spec.aileron_effective_speed * 3.6,
-        agl_m: agl,
-        gun_overheated: player_ac.gun_overheated,
-        gun_heat: player_ac.gun_heat,
-        in_fire_window,
-    });
+    assist.situation = Some(locked);
     assist.brain = Some(brain);
 }
 
@@ -895,7 +815,7 @@ fn update_lead_indicator(
 ) {
     let ui_blocked = menu.open
         || spawn_state.as_deref().is_some_and(|s| s.choosing)
-        || run.as_deref().is_some_and(|r| r.is_ui_open());
+        || run.as_deref().is_some_and(|r| r.is_ui_open() || r.pending_victory.is_some());
     let hide_all = assist.mode == PilotAssistMode::Off
         || ui_blocked
         || assist
@@ -1018,56 +938,10 @@ fn update_lead_indicator(
     }
 }
 
-/// Concise beginner-friendly Chinese/English tactical explanation for all 17 Champion BFM actions.
-pub fn maneuver_coach(action: AiAction, cjk: bool) -> (&'static str, &'static str) {
-    if cjk {
-        match action {
-            AiAction::Pursuit => ("咬尾追击", "顺势切入敌机六点，保持压迫"),
-            AiAction::LagPursuit => ("后置追踪", "略瞄敌尾控速稳咬，防冲过头"),
-            AiAction::GunAttack => ("前置截射", "压住虚线提前圈，短点开火！"),
-            AiAction::DiveAttack => ("俯冲截击", "发挥高度优势高速俯冲压制"),
-            AiAction::HighYoYo => ("高悠悠切弯", "拉高卸速抢内圈，勿平盘硬拉"),
-            AiAction::LowYoYo => ("低悠悠增速", "轻压机头补速，再拉起切弯逼近"),
-            AiAction::ZoomClimb => ("拉起抢高", "借高速斜爬脱离，重掌高度优势"),
-            AiAction::Disengage => ("突围返航", "改平加速，拉开到 1.2 公里即可返航"),
-            AiAction::Extend => ("脱离回能", "改平加力加速拉距，别低速缠斗"),
-            AiAction::LeadTurnMerge => ("迎头抢弯", "侧偏避撞，错身瞬间抢先回转"),
-            AiAction::HeadonBreakLeft => ("左偏急避", "迎头防撞！立刻向左拉杆脱离"),
-            AiAction::HeadonBreakRight => ("右偏急避", "迎头防撞！立刻向右拉杆脱离"),
-            AiAction::BreakTurnLeft => ("左急转防卫", "六点受威胁！向左拉满破瞄准"),
-            AiAction::BreakTurnRight => ("右急转防卫", "六点受威胁！向右拉满破瞄准"),
-            AiAction::BarrelRoll => ("桶滚规避", "微收油做桶滚，逼敌机冲过头！"),
-            AiAction::RollingScissors => ("滚转剪刀", "左右交替滚转减速，抢后方身位"),
-            AiAction::SplitS => ("半滚倒转", "倒扣机身向下拉杆，高速甩脱"),
-            AiAction::TerrainPullUp => ("低空拉起", "高度危险！立刻拉高机头避障"),
-        }
-    } else {
-        match action {
-            AiAction::Pursuit => ("Pursuit", "Press into bandit's 6 o'clock"),
-            AiAction::LagPursuit => ("Lag Pursuit", "Aim behind tail to prevent overshoot"),
-            AiAction::GunAttack => ("Lead Gun Attack", "Track dashed lead pip & fire bursts!"),
-            AiAction::DiveAttack => ("Dive Attack", "Boom-and-Zoom from altitude advantage"),
-            AiAction::HighYoYo => ("High Yo-Yo", "Pull up & inside without bleeding speed"),
-            AiAction::LowYoYo => ("Low Yo-Yo", "Dip nose to rebuild corner speed, pull up"),
-            AiAction::ZoomClimb => ("Zoom Climb", "Convert speed back into altitude"),
-            AiAction::Disengage => ("Break away", "Level out and open the gap to 1.2 km"),
-            AiAction::Extend => ("Extend & Rebuild", "Unload wings + WEP to regain energy"),
-            AiAction::LeadTurnMerge => ("Lead-Turn Merge", "Offset head-on & turn across tail"),
-            AiAction::HeadonBreakLeft => ("Break Left", "Head-on collision avoidance!"),
-            AiAction::HeadonBreakRight => ("Break Right", "Head-on collision avoidance!"),
-            AiAction::BreakTurnLeft => ("Hard Break Left", "Threat on six! Max-G turn left"),
-            AiAction::BreakTurnRight => ("Hard Break Right", "Threat on six! Max-G turn right"),
-            AiAction::BarrelRoll => ("Barrel Roll", "Throttle chop + barrel roll overshoot trap!"),
-            AiAction::RollingScissors => ("Rolling Scissors", "Alternate rolls to force bandit ahead"),
-            AiAction::SplitS => ("Split-S Reversal", "Roll inverted & pull through dive"),
-            AiAction::TerrainPullUp => ("Pull Up!", "Low altitude danger - climb now!"),
-        }
-    }
-}
-
 /// A single low strip leaves the upper hemisphere clear for the pilot.
 fn update_coach(
     assist: Res<PilotAssistState>,
+    feedback: Option<Res<CombatFeedback>>,
     font: Res<NameplateFont>,
     menu: Res<GameMenu>,
     spawn_state: Option<Res<SpawnState>>,
@@ -1086,14 +960,16 @@ fn update_coach(
     let cjk = font.supports_cjk;
     let blocked = menu.open
         || spawn_state.as_deref().is_some_and(|s| s.choosing)
-        || run.as_deref().is_some_and(|r| r.is_ui_open());
-    let visible = !blocked && assist.mode != PilotAssistMode::Off && assist.situation.is_some();
+        || run.as_deref().is_some_and(|r| r.is_ui_open() || r.pending_victory.is_some());
+    let visible = !blocked && assist.mode != PilotAssistMode::Off && assist.coach.sample.is_some();
     let toast = !blocked && assist.switch_toast_timer > 0.;
     for (id, mut n) in &mut panels {
         let show = match id {
             CoachPanel::Main => visible,
             CoachPanel::Toast => toast,
-            CoachPanel::Stunt => visible && assist.active_stunt.is_some(),
+            CoachPanel::Stunt => visible
+                && assist.active_stunt.is_some()
+                && !feedback.as_deref().is_some_and(|fb| fb.kill_notice.shows_bvvd()),
         };
         n.display = if show { Display::Flex } else { Display::None };
     }
@@ -1112,154 +988,25 @@ fn update_coach(
     if !visible {
         return;
     }
-    let Some(ref sit) = assist.situation else {
+    let Some(sit) = assist.coach.sample else {
         return;
     };
-    let (action, tip) = maneuver_coach(sit.action, cjk);
-    let action_col =
-        if sit.action == AiAction::TerrainPullUp || sit.incoming_fire || sit.agl_m < 290. {
-            ACCENT_RED
-        } else if sit.in_fire_window {
-            ACCENT_GREEN
-        } else if sit.action.is_defensive() {
-            ACCENT_ORANGE
-        } else if assist.is_autopilot() {
-            ACCENT_GOLD
-        } else {
-            PAPER
-        };
+    let cue = assist.coach.cue;
+    let (action, tip) = cue.text(cjk);
+    let action_col = cue.color();
+    let range = (sit.range_m / 10.).round() * 10.;
+    let contact = match (cjk, sit.off_nose_deg > 95.) {
+        (true, true) => format!("后方 {range:.0} m"),
+        (true, false) => format!("敌距 {range:.0} m"),
+        (false, true) => format!("Aft {range:.0} m"),
+        (false, false) => format!("Tgt {range:.0} m"),
+    };
     let (energy_lbl, energy_col) = if sit.energy_diff_m > 140.0 {
         (if cjk { "能量占优" } else { "E-ADV" }, ACCENT_GREEN)
     } else if sit.energy_diff_m < -140.0 {
         (if cjk { "能量劣势" } else { "E-LOW" }, ACCENT_RED)
     } else {
         (if cjk { "能量均势" } else { "E-EVEN" }, PAPER)
-    };
-
-    let (alert_txt, alert_col) = if sit.agl_m < 290.0 {
-        (
-            if cjk {
-                "高度过低，立刻拉起！".into()
-            } else {
-                "LOW ALT - PULL UP!".into()
-            },
-            ACCENT_RED,
-        )
-    } else if matches!(
-        sit.action,
-        AiAction::HeadonBreakLeft | AiAction::HeadonBreakRight
-    ) {
-        (
-            if cjk {
-                "先避撞，停止对头射击".into()
-            } else {
-                "Break away to avoid collision".into()
-            },
-            ACCENT_ORANGE,
-        )
-    } else if sit.incoming_fire {
-        (
-            if cjk {
-                "避开弹线，先保住速度".into()
-            } else {
-                "Evade fire and keep speed".into()
-            },
-            ACCENT_RED,
-        )
-    } else if sit.action == AiAction::Disengage {
-        let remaining = (crate::roguelike::Objective::EXIT_DISTANCE - sit.range_m).max(0.);
-        if sit.enemy_aim_at_us_deg < 32. && sit.range_m < 600. {
-            (
-                if cjk {
-                    "追兵瞄准，侧滚规避！".into()
-                } else {
-                    "Threat behind - break!".into()
-                },
-                ACCENT_RED,
-            )
-        } else if sit.closure_mps > 1. {
-            (
-                if cjk {
-                    "追兵逼近，保持加力".into()
-                } else {
-                    "Losing ground - use WEP".into()
-                },
-                ACCENT_ORANGE,
-            )
-        } else {
-            (
-                if cjk {
-                    format!("再拉开 {remaining:.0} 米即可返航")
-                } else {
-                    format!("{remaining:.0} m left to safety")
-                },
-                ACCENT_CYAN,
-            )
-        }
-    } else if sit.gun_overheated {
-        (
-            if cjk {
-                "枪管过热卡壳，松扳机冷却".into()
-            } else {
-                "GUN JAMMED - COOLING".into()
-            },
-            ACCENT_RED,
-        )
-    } else if sit.in_fire_window {
-        (
-            if cjk {
-                "★ 瞄准绿圈短点开火！".into()
-            } else {
-                "* FIRE WINDOW - SHOOT LEAD! *".into()
-            },
-            ACCENT_GREEN,
-        )
-    } else if sit.player_ias_kmh < sit.min_fight_ias_kmh {
-        (
-            if cjk {
-                format!("低速预警! 改平加力至 {:.0}km/h", sit.corner_ias_kmh)
-            } else {
-                format!("LOW SPEED! Rebuild to {:.0} km/h", sit.corner_ias_kmh)
-            },
-            ACCENT_ORANGE,
-        )
-    } else if sit.target_plane.contains("Zero") && sit.player_ias_kmh < 335.0 && sit.range_m < 900.0
-    {
-        (
-            if cjk {
-                "对抗零战，增速拉距！".into()
-            } else {
-                "VS ZERO: DO NOT TURN SLOW!".into()
-            },
-            ACCENT_ORANGE,
-        )
-    } else if sit.gun_heat > 0.72 {
-        (
-            if cjk {
-                "枪管接近过热，注意短点".into()
-            } else {
-                "Barrel hot - short bursts".into()
-            },
-            ACCENT_ORANGE,
-        )
-    } else if sit.player_ias_kmh > sit.aileron_lock_kmh * 1.15 {
-        (
-            if cjk {
-                "高速副翼变沉，可拉高悠悠控速".into()
-            } else {
-                "Roll stiffening - High Yo-Yo".into()
-            },
-            ACCENT_CYAN,
-        )
-    } else {
-        (
-            if cjk {
-                format!("最佳角速 {:.0} km/h", sit.corner_ias_kmh)
-            } else {
-                format!("Corner {:.0} km/h", sit.corner_ias_kmh)
-            },
-            TEXT_SECONDARY,
-        )
     };
 
     if let Ok((mut n, mut image)) = gauge.single_mut() {
@@ -1278,9 +1025,9 @@ fn update_coach(
         .unwrap_or(1.);
     for (id, mut t, mut col, mut face, base) in &mut fields {
         let (value, tint, width) = match id {
-            CoachField::Mode => (format!("{} [Tab]", assist.mode.short_tag(cjk)), PAPER, 127.),
-            CoachField::Action => (action.into(), action_col, 164.),
-            CoachField::Tip => (tip.into(), PAPER, 199.),
+            CoachField::Mode => (format!("{} [Tab]", assist.mode.short_tag(cjk)), PAPER, 112.),
+            CoachField::Action => (action.into(), action_col, 139.),
+            CoachField::Tip => (tip.into(), PAPER, 440.),
             CoachField::Energy => (energy_lbl.into(), energy_col, 76.),
             CoachField::Delta => {
                 let v = if cjk {
@@ -1291,9 +1038,9 @@ fn update_coach(
                 } else {
                     format!("{:+.0} m   {:+.0} km/h", sit.alt_diff_m, sit.speed_diff_kmh)
                 };
-                (v, PAPER, 183.)
+                (v, TEXT_SECONDARY, 166.)
             }
-            CoachField::Alert => (alert_txt.clone(), alert_col, 184.),
+            CoachField::Contact => (contact.clone(), TEXT_SECONDARY, 101.),
             CoachField::Stunt => {
                 let Some(pop) = &assist.active_stunt else {
                     continue;
@@ -1331,35 +1078,6 @@ mod tests {
         assert_eq!(PilotAssistMode::Off.next(), PilotAssistMode::Advisor);
     }
 
-    #[test]
-    fn every_bfm_action_has_concise_chinese_and_ascii_coach_copy() {
-        let all = [
-            AiAction::Pursuit,
-            AiAction::LagPursuit,
-            AiAction::GunAttack,
-            AiAction::DiveAttack,
-            AiAction::HighYoYo,
-            AiAction::LowYoYo,
-            AiAction::ZoomClimb,
-            AiAction::Extend,
-            AiAction::Disengage,
-            AiAction::LeadTurnMerge,
-            AiAction::HeadonBreakLeft,
-            AiAction::HeadonBreakRight,
-            AiAction::BreakTurnLeft,
-            AiAction::BreakTurnRight,
-            AiAction::BarrelRoll,
-            AiAction::RollingScissors,
-            AiAction::SplitS,
-            AiAction::TerrainPullUp,
-        ];
-        for act in all {
-            let (n_zh, tip_zh) = maneuver_coach(act, true);
-            let (n_en, tip_en) = maneuver_coach(act, false);
-            assert!(!n_zh.is_empty() && !tip_zh.is_empty());
-            assert!(!n_en.is_empty() && !tip_en.is_empty());
-        }
-    }
 
     #[test]
     fn advisor_computes_curved_lead_and_autopilot_tracks_enemy_with_camera() {

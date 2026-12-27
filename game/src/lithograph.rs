@@ -31,6 +31,12 @@ pub struct LithographPlugin;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct PrintPass;
 
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct CombatInkPass;
+
+#[path = "time_stop.rs"]
+mod time_stop;
+
 #[derive(Component)]
 pub(crate) struct SeaSurface;
 
@@ -61,6 +67,7 @@ struct Artwork {
 
 impl Plugin for LithographPlugin {
     fn build(&self, app: &mut App) {
+        time_stop::install(app);
         app.add_plugins((
             ExtractComponentPlugin::<PrintSettings>::default(),
             UniformComponentPlugin::<PrintSettings>::default(),
@@ -94,6 +101,7 @@ fn update_print(
     time: Res<Time>,
     weather: Res<WtWeatherState>,
     run: Res<crate::roguelike::RoguelikeRun>,
+    cut: Option<Res<crate::roguelike_ui::BattleCut>>,
     sea: Query<&Transform, With<SeaSurface>>,
     aircraft: Query<(&Transform, &Aircraft)>,
     mut cameras: Query<(&Transform, &mut PrintSettings)>,
@@ -106,10 +114,11 @@ fn update_print(
     *displacement += weather.wind_vel.xz() * time.delta_secs();
     let sea_level = sea.single().map_or(-1.0e6, |t| t.translation.y);
     let p = &weather.profile;
+    let leaving_battle = cut.is_some_and(|c| c.pullback.is_some());
     for (camera, mut print) in &mut cameras {
         print.world = displacement
             .extend(sea_level)
-            .extend(if *bypass || run.is_hangar_camera() || run.is_briefing_camera() {
+            .extend(if *bypass || (!leaving_battle && (run.is_hangar_camera() || run.is_briefing_camera())) {
                 0.0
             } else {
                 1.0

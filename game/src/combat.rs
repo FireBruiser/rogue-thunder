@@ -88,10 +88,10 @@ pub fn build_wt_tracer_mesh() -> Mesh {
 
 /// Shared tracer mesh/materials (created once, not per shot).
 #[derive(Resource)]
-struct CombatAssets {
-    mesh: Handle<Mesh>,
-    player_material: Handle<StandardMaterial>,
-    player_cannon_material: Handle<StandardMaterial>,
+pub(crate) struct CombatAssets {
+    pub(crate) mesh: Handle<Mesh>,
+    pub(crate) player_material: Handle<StandardMaterial>,
+    pub(crate) player_cannon_material: Handle<StandardMaterial>,
     enemy_material: Handle<StandardMaterial>,
 }
 
@@ -114,6 +114,9 @@ impl CombatRng {
 /// Transient "you were hit" / "you hit an enemy" flashes + struck section + kill/bailout cause.
 #[derive(Resource, Default)]
 pub struct CombatFeedback {
+    /// One notification per downed aircraft, independent of later bullet impacts.
+    confirmed: std::collections::HashSet<Entity>,
+    pub kill_notice: KillNotice,
     pub player_hit: f32,
     pub enemy_hit: f32,
     pub last_hit_part: Option<AircraftPart>,
@@ -126,6 +129,54 @@ pub struct CombatFeedback {
     pub bailout_reason: crate::damage::BailoutReason,
     /// Last enemy entity that landed a hit on the player (used by Death Replay Killer Cam!).
     pub last_player_attacker: Option<Entity>,
+}
+
+#[derive(Default)]
+pub struct KillNotice {
+    pub remaining: f32,
+    /// Leave a clean combat frame between hiding the notification and the debrief.
+    pub just_expired: bool,
+    pub reason: crate::damage::BailoutReason,
+    pub bvvd: bool,
+}
+
+impl KillNotice {
+    pub fn shows_bvvd(&self) -> bool {
+        self.bvvd && self.remaining > 0.
+    }
+}
+
+pub const BVVD_SECS: f32 = 3.0;
+const KILL_SECS: f32 = 1.45;
+pub const BAILOUT_SECS: f32 = 2.6;
+
+impl CombatFeedback {
+    pub fn confirm_kill(
+        &mut self,
+        enemy: Entity,
+        damage: &DamageModel,
+        pilot: Option<crate::rewards::Perk>,
+        aircraft: &str,
+    ) {
+        if !self.confirmed.insert(enemy) {
+            return;
+        }
+        let bvvd = pilot == Some(crate::rewards::Perk::Bvvd)
+            && crate::roguelike::plane_nation(aircraft) == "USSR";
+        let duration = if bvvd {
+            BVVD_SECS
+        } else if damage.bailed_out {
+            BAILOUT_SECS
+        } else {
+            KILL_SECS
+        };
+        self.kill_notice = KillNotice {
+            remaining: duration.max(self.kill_notice.remaining),
+            just_expired: false,
+            reason: damage.bailout_reason,
+            bvvd,
+        };
+    }
 }
 
 pub struct CombatPlugin;
@@ -142,7 +193,7 @@ impl Plugin for CombatPlugin {
             .add_systems(Startup, setup_combat_assets)
             .add_systems(
                 Update,
-                (fire_guns, update_projectiles, decay_feedback).chain(),
+                (fire_guns, update_projectiles, decay_feedback).chain().after(crate::rewards::fly),
             );
     }
 }
@@ -187,6 +238,11 @@ fn setup_combat_assets(
 
 /// Same heat and jam hysteresis for both sides in combat and the campaign sim.
 pub(crate) fn step_gun_heat(aircraft: &mut Aircraft, want_fire: bool, dt: f32) {
+    if aircraft.kit.cryo {
+        aircraft.gun_heat = 0.0;
+        aircraft.gun_overheated = false;
+        return;
+    }
     let has_ammo = aircraft.ammo.iter().any(|&a| a > 0);
     let cooling = aircraft.gun_cooling_mult.max(0.5);
     if want_fire && !aircraft.gun_overheated && has_ammo {
@@ -204,6 +260,7 @@ pub(crate) fn step_gun_heat(aircraft: &mut Aircraft, want_fire: bool, dt: f32) {
 
 #[allow(clippy::too_many_arguments)]
 fn fire_guns(
+    run: Option<Res<crate::roguelike::RoguelikeRun>>,
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -223,12 +280,13 @@ fn fire_guns(
     >,
 ) {
     let dt = time.delta_secs();
-    if dt <= 0.0 {
+    if dt <= 0.0 || run.as_ref().is_some_and(|r| r.pending_victory.is_some()) {
         return;
     }
     let cam_tf = cam_q.single().ok();
     let autopilot = assist.as_deref().is_some_and(|a| a.is_autopilot());
     for (entity, transform, mut aircraft, player) in &mut query {
+        if player.is_none() && run.as_ref().is_some_and(|r| r.time_stopped()) { continue; }
         // Cool down every gun.
         for timer in &mut aircraft.fire_timer {
             *timer = (*timer - dt).max(0.0);
@@ -239,7 +297,9 @@ fn fire_guns(
                 !menu.open && aircraft.trigger
             } else {
                 !menu.open
-                    && (mouse.pressed(MouseButton::Left) || bindings.pressed(&keys, &mouse, FIRE))
+                    && (mouse.pressed(MouseButton::Left)
+                        || (bindings.pressed(&keys, &mouse, FIRE)
+                            && !(aircraft.kit.space() && bindings.name(FIRE) == "Space")))
             }
         } else {
             aircraft.trigger
@@ -299,7 +359,9 @@ fn fire_guns(
                 if aircraft.ammo[index] == 0 {
                     break;
                 }
-                aircraft.ammo[index] -= 1;
+                if aircraft.kit.pilot != Some(crate::rewards::Perk::Engineer) {
+                    aircraft.ammo[index] -= 1;
+                }
                 fired_count += 1;
                 muzzle_x_sum += muzzle.x;
 
@@ -322,7 +384,7 @@ fn fire_guns(
                     wt.and_then(|w| w.enemy_tracer_mat.clone())
                         .unwrap_or_else(|| assets.enemy_material.clone())
                 };
-                commands.spawn((
+                let mut shot = commands.spawn((
                     Mesh3d(assets.mesh.clone()),
                     MeshMaterial3d(tracer_mat),
                     Transform::from_translation(origin)
@@ -339,6 +401,16 @@ fn fire_guns(
                         smoke_acc: 0.0,
                     },
                 ));
+                if gun.name == crate::rewards::MAGIC_GUN && let Some(target) = aircraft.kit.target {
+                    shot.insert(crate::rewards::Track { target, missile: false });
+                }
+                if player.is_some() && aircraft.kit.proximity {
+                    shot.insert(crate::rewards::ProximityFuse {
+                        radius: 14.0,
+                        damage_scale: 0.65,
+                        blast_scale: 0.85,
+                    });
+                }
                 if let Some(ref mut vfx_q) = vfx {
                     vfx_q.push_muzzle_flash(origin, direction, base_velocity, gun.caliber_mm);
                 }
@@ -367,8 +439,9 @@ fn fire_guns(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn update_projectiles(
+    mut run: Option<ResMut<crate::roguelike::RoguelikeRun>>,
     time: Res<Time>,
     mut commands: Commands,
     client: Res<NetClient>,
@@ -376,12 +449,22 @@ fn update_projectiles(
     mut vfx: Option<ResMut<crate::vfx::VfxQueue>>,
     mut audio: Option<ResMut<crate::audio::AudioEventQueue>>,
     cam_q: Query<&Transform, (With<crate::camera::ChaseCamera>, Without<Projectile>)>,
-    mut projectiles: Query<(Entity, &mut Transform, &mut Projectile), Without<DamageModel>>,
+    mut projectiles: Query<
+        (
+            Entity,
+            &mut Transform,
+            &mut Projectile,
+            Option<&crate::rewards::Track>,
+            Option<&crate::rewards::ProximityFuse>,
+        ),
+        Without<DamageModel>,
+    >,
     mut targets: Query<
         (
             Entity,
             &Transform,
             &mut DamageModel,
+            Option<&mut Aircraft>,
             Option<&PlayerControlled>,
             Option<&RemotePlayer>,
             Option<&crate::targets::TestTarget>,
@@ -394,16 +477,25 @@ fn update_projectiles(
     let cam_tf = cam_q.single().ok();
     let player_ent_pos: Option<(Entity, Vec3)> = targets
         .iter()
-        .find(|(_, _, _, p, _, _, _)| p.is_some())
-        .map(|(e, tf, _, _, _, _, _)| (e, tf.translation));
+        .find(|(_, _, _, _, p, _, _, _)| p.is_some())
+        .map(|(e, tf, _, _, _, _, _, _)| (e, tf.translation));
 
-    for (entity, mut transform, mut projectile) in &mut projectiles {
+    let won = run.as_deref().is_some_and(|r| r.pending_victory.is_some());
+    let stopped = run.as_deref().is_some_and(|r| r.time_stopped());
+    for (entity, mut transform, mut projectile, track, prox) in &mut projectiles {
+        if stopped && !player_ent_pos.is_some_and(|(e,_)| e == projectile.owner) { continue; }
         let p0 = transform.translation;
 
         // Ballistics: gravity + quadratic drag.
         let mut velocity = projectile.velocity;
         velocity += Vec3::NEG_Y * GRAVITY * dt;
         velocity *= 1.0 - DRAG * velocity.length() * dt;
+        if let Some(track) = track
+            && let Ok((_, target, health, ..)) = targets.get(track.target)
+            && !health.is_out_of_action() {
+            let speed = if track.missile { 810. } else { projectile.velocity.length() };
+            velocity = (target.translation - p0).normalize_or_zero() * speed;
+        }
         projectile.velocity = velocity;
         let p1 = p0 + velocity * dt;
         transform.translation = p1;
@@ -456,8 +548,11 @@ fn update_projectiles(
             }
         }
 
+        // Let tracers finish their flight without changing the result or the final notice.
+        if won { continue; }
         // Swept hit test against every aircraft and target (skip the shooter).
-        for (target, target_transform, mut damage, player, remote, test_target, hit_box) in
+        let mut hit_resolved = false;
+        for (target, target_transform, mut damage, mut target_ac, player, remote, test_target, hit_box) in
             &mut targets
         {
             if target == owner {
@@ -467,9 +562,36 @@ fn update_projectiles(
             let Some(t) = segment_hits_box(target_transform, p0, p1, half) else {
                 continue;
             };
+            if damage.invulnerable {
+                commands.entity(entity).despawn();
+                hit_resolved = true;
+                break;
+            }
+            // Red Comet Newtype intuition: 35% chance to evade incoming enemy projectiles!
+            if player.is_some()
+                && target_ac
+                    .as_deref_mut()
+                    .is_some_and(|ac| ac.kit.roll_newtype_dodge())
+            {
+                let point = p0.lerp(p1, t);
+                let pvel = target_ac.as_deref().map_or(Vec3::ZERO, |a| a.velocity);
+                if let Some(ref mut vfx_q) = vfx {
+                    vfx_q.push_newtype_flash(point, pvel);
+                }
+                if let Some(ref mut r) = run {
+                    r.set_combat_toast(
+                        "⚡ 红色有角：直觉闪避敌弹！",
+                        "RED COMET — NEWTYPE DODGE!",
+                        1.4,
+                    );
+                }
+                commands.entity(entity).despawn();
+                hit_resolved = true;
+                break;
+            }
             let was_destroyed = damage.is_out_of_action();
             let point = p0.lerp(p1, t);
-            let hit_section = if test_target.is_some() {
+            let hit_section = if test_target.is_some() || track.is_some_and(|t| t.missile) {
                 // Ground targets have a single structure pool.
                 damage.apply_damage(AircraftPart::Fuselage, damage_amount);
                 AircraftPart::Fuselage
@@ -521,20 +643,67 @@ fn update_projectiles(
                     );
                 }
             } else {
-                feedback.enemy_hit = if is_kill { 1.45 } else { 0.55 };
+                feedback.enemy_hit = if is_kill { KILL_SECS } else { 0.55 };
                 feedback.last_hit_was_player = false;
                 if let Some(ref mut a) = audio {
                     a.push_hit_confirm(is_crit, is_kill);
                 }
             }
             commands.entity(entity).despawn();
+            hit_resolved = true;
             break;
+        }
+
+        // Proximity-fuse airburst for VT cannon rounds & Hydra HE rockets when passing close!
+        if !hit_resolved
+            && let Some(fuse) = prox
+        {
+            let seg = p1 - p0;
+            let seg_len_sq = seg.length_squared().max(1e-6);
+            let r_sq = fuse.radius * fuse.radius;
+            for (target, target_transform, mut damage, _, player, _, _, _) in &mut targets {
+                if target == owner || player.is_some() || damage.is_out_of_action() || damage.invulnerable {
+                    continue;
+                }
+                let s = ((target_transform.translation - p0).dot(seg) / seg_len_sq).clamp(0.0, 1.0);
+                let closest = p0 + seg * s;
+                let dist_sq = closest.distance_squared(target_transform.translation);
+                if dist_sq <= r_sq && (s < 0.999 || dist_sq <= (fuse.radius * 0.55).powi(2)) {
+                    let was_destroyed = damage.is_out_of_action();
+                    let section = classify_hit(target_transform, closest);
+                    let blast_dmg = damage_amount * fuse.damage_scale;
+                    damage.apply_damage(section, blast_dmg);
+                    let now_destroyed = damage.is_out_of_action();
+                    let is_kill = !was_destroyed && now_destroyed;
+                    let is_crit = is_kill || damage.is_destroyed(section);
+                    if let Some(ref mut vfx_q) = vfx {
+                        if is_kill {
+                            vfx_q.push_explosion(target_transform.translation, 1.35);
+                        } else {
+                            vfx_q.push_flak_burst(closest, fuse.blast_scale);
+                        }
+                    }
+                    feedback.last_hit_part = Some(section);
+                    feedback.last_hit_critical = is_crit;
+                    feedback.last_hit_kill = is_kill;
+                    feedback.enemy_hit = if is_kill { KILL_SECS } else { 0.55 };
+                    feedback.last_hit_was_player = false;
+                    if let Some(ref mut a) = audio {
+                        a.push_hit_confirm(is_crit, is_kill);
+                    }
+                    commands.entity(entity).despawn();
+                    break;
+                }
+            }
         }
     }
 }
 
-fn decay_feedback(time: Res<Time>, mut feedback: ResMut<CombatFeedback>) {
+pub(crate) fn decay_feedback(time: Res<Time>, mut feedback: ResMut<CombatFeedback>) {
     let dt = time.delta_secs();
+    let notice = &mut feedback.kill_notice;
+    notice.just_expired = notice.remaining > 0. && notice.remaining <= dt;
+    notice.remaining = (notice.remaining - dt).max(0.);
     feedback.player_hit = (feedback.player_hit - dt).max(0.0);
     feedback.enemy_hit = (feedback.enemy_hit - dt).max(0.0);
     feedback.bailout_toast_timer = (feedback.bailout_toast_timer - dt).max(0.0);

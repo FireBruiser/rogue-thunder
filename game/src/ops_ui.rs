@@ -63,19 +63,43 @@ fn badge(run: &RoguelikeRun, n: &MapNode, cjk: bool) -> &'static str {
 fn region(n: &MapNode, cjk: bool) -> &str {
     if cjk { &n.region_zh } else { &n.region_ascii }
 }
-fn foes(enc: &ActiveEncounter, goal: Objective) -> String {
+fn foes(enc: &ActiveEncounter, goal: Objective, cjk: bool) -> String {
+    if enc.tier == RoomTier::BigBoss
+        && let Some(lead) = enc.enemies.first()
+        && enc.enemies.iter().all(|e| e.plane_name == lead.plane_name)
+    {
+        return format!("{} × {}", planes::display_name(lead.plane_name, cjk), enc.enemies.len());
+    }
     enc.enemies
         .iter()
         .enumerate()
         .map(|(i, e)| {
+            let name = planes::display_name(e.plane_name, cjk);
             if goal == Objective::Intercept && i == 0 {
-                format!("* {}", e.plane_name)
+                format!("* {name}")
             } else {
-                e.plane_name.into()
+                name.into()
             }
         })
         .collect::<Vec<String>>()
         .join("   /   ")
+}
+
+pub(super) fn overview(p: &mut ChildSpawnerCommands, r: &RoguelikeRun, d: &Desk) {
+    p.spawn((Node {
+        flex_direction: FlexDirection::Column, align_items: AlignItems::Stretch,
+        ..at(4.,14.,92.,72.)
+    }, BackgroundColor(INK))).with_children(|plot| chart::build(plot,d.font,d.cjk));
+    let current = r.current_node.map(|id| {
+        let node = &r.map.nodes[id];
+        d.lang(&node.region_zh,&node.region_ascii)
+    }).unwrap_or(d.lang("尚未出发","Not started"));
+    let info = format!("{}   /   {}      {}   {} / {}",d.lang("当前位置","Current"),current,
+        d.lang("航线进度","Route"),r.map.nodes.iter().filter(|n|n.cleared).count(),MAP_COLUMNS);
+    left(p,at(4.,91.,52.,8.5),d.bold,info,1.12,PAPER);
+    if d.maps {
+        d.tab(p,poster::secondary_slot(), UiAction::ToggleMapPicker, d.lang("选择战区地图","Airfields"),"",false);
+    }
 }
 
 pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Desk) {
@@ -98,33 +122,32 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
         Node {
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Stretch,
-            ..at(1.5, 14.8, 71.5, 72.8)
+            ..at(4., 14., 67.5, 72.)
         },
         BackgroundColor(INK),
     ))
     .with_children(|plot| {
         chart::build(plot, d.font, cjk);
-        let mut kits = run
-            .field_kits
-            .iter()
-            .map(|k| k.card(cjk).0)
-            .collect::<Vec<_>>()
-            .join("  /  ");
         if run.jammed_escort {
-            kits.push_str(lang("    已阻断王牌增援", "   Ace escort blocked"));
-        }
-        if !kits.is_empty() {
             plot.spawn(Node {
                 padding: UiRect::axes(px(10), px(4)),
                 ..default()
             })
-            .with_children(|p| text(p, d.font, kits, 14., PAPER));
+            .with_children(|p| {
+                text(
+                    p,
+                    d.font,
+                    lang("★ 已阻断下一场王牌护航增援", "* Next ace escort blocked"),
+                    14.,
+                    ACCENT_GOLD,
+                );
+            });
         }
     });
-    block(root, at(74., 14.8, 24.5, 72.8), PANEL_BG);
+    block(root, at(73., 14., 23., 72.), PANEL_BG);
     left(
         root,
-        at(75.7, 16., 22., 5.),
+        at(74.6, 15.7, 20., 5.),
         d.bold,
         format!(
             "{}   {:02} / {:02}       W / S",
@@ -139,20 +162,20 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
         let n = &run.map.nodes[other];
         d.row(
             root,
-            at(74.25, 22. + i as f32 * 6.7, 24., 6.65),
+            at(73.2, 21.7 + i as f32 * 6.15, 22.6, 6.1),
             UiAction::MapSelectNode(other),
             id == other,
             format!("{}    {}", badge(run, n, cjk), region(n, cjk)),
-            if cjk { 1.4 } else { 1.09 },
+            if cjk { 1.26 } else { 1.02 },
         );
     }
-    let list_top = 23.5 + reach.len() as f32 * 6.7;
+    let list_top = 23.6 + reach.len() as f32 * 6.15;
     root.spawn(Node {
         flex_direction: FlexDirection::Column,
         align_items: AlignItems::Start,
         justify_content: JustifyContent::Start,
         row_gap: vh(0.87),
-        ..at(75.8, list_top, 21., 77. - list_top)
+        ..at(74.6, list_top, 19.8, 77. - list_top)
     })
     .with_children(|p| {
         let line = |b: &mut ChildSpawnerCommands, t: String, size: f32, color: Color| {
@@ -176,9 +199,9 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
             } else {
                 chosen.tier.label(cjk)
             };
-            line(p, title.into(), 1.65, PAPER);
-            line(p, goal.orders(cjk).into(), 1.15, PAPER);
-            line(p, foes(&enc, goal), 1.08, TEXT_SECONDARY);
+            line(p, title.into(), 1.5, PAPER);
+            line(p, goal.orders(cjk).into(), 1.08, PAPER);
+            line(p, foes(&enc, goal, cjk), 1.08, TEXT_SECONDARY);
             let reward = match chosen.tier {
                 RoomTier::Skirmish => format!(
                     "{}    {} – {} G",
@@ -188,6 +211,16 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
                 ),
                 RoomTier::MiniBoss => {
                     lang("击败王牌可晋升科技等级", "Defeat the ace to advance rank").into()
+                }
+                RoomTier::BigBoss => {
+                    let lead = enc.enemies[0].plane_name;
+                    let nation = crate::roguelike::plane_nation(lead);
+                    let br = crate::roguelike::plane_br(lead);
+                    if cjk {
+                        format!("{}喷气编队   /   旗舰 BR {br:.1}", planes::nation_short_zh(nation))
+                    } else {
+                        format!("{nation}   /   Lead BR {br:.1}")
+                    }
                 }
                 _ => lang("最后一战", "Final battle").into(),
             };
@@ -246,7 +279,7 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
     });
     d.tab(
         root,
-        at(75., 79.7, 22.5, 6.4),
+        at(75., 78.45, 19., 5.9),
         UiAction::MapReturnHangar,
         lang("放弃战役", "Abandon"),
         "Esc",
@@ -256,7 +289,7 @@ pub(super) fn route(root: &mut ChildSpawnerCommands, run: &RoguelikeRun, d: &Des
         root,
         format!(
             "{}   {}%      {}",
-            run.player_plane,
+            d.plane(&run.player_plane),
             run.hull_percent(),
             d.lang(&run.status_banner, "")
         ),
@@ -304,129 +337,123 @@ pub(super) fn briefing(
 
     let cjk = d.cjk;
     let l = |a, b| copy(cjk, a, b);
-    block(root, at(0., 0., 100., 100.), INK);
-    block(root, at(0., 13.2, 100., 74.9), Color::srgb_u8(227, 195, 139));
-    block(root, at(0.65, 14., 98.7, 73.3), INK);
-    block(root, at(0.77, 14.2, 98.46, 72.9), PAPER);
+    d.scene(root, 3, 0.76);
     d.header(root, run, "出击简报", "BRIEFING");
-
-    let options = APPROACHES.map(|(alt_frac, azimuth_deg)| {
-        evaluate(crate::roguelike::BriefingPlan { alt_frac, azimuth_deg, ..plan })
-    });
-    let selected = APPROACHES.iter().position(|&a| a == (plan.alt_frac, plan.azimuth_deg));
-    briefing_chart::build(root, d, &env, &options, selected);
-    block(root, at(1.13, 14.85, 22.55, 71.6), INK);
-    if run.squadron.len() <= 3
-        && let Some(m) = planes::find(&run.player_plane)
-    {
-        root.spawn((at(1.85, 49.6, 21.1, 19.1), air_art::painting(m.id)));
-    }
-    left(
-        root,
-        at(2.55, 16.5, 20., 6.),
-        d.bold,
-        run.objective.label(cjk),
-        1.78,
-        ACCENT_GOLD,
-    );
-    left(
-        root,
-        at(2.55, 22.5, 20., 8.),
-        d.font,
-        run.objective.orders(cjk),
-        1.13,
-        PAPER,
-    );
-    block(root, at(2.55, 31., 19.8, 0.17), BORDER_SUBTLE);
-    let count = run.squadron.len();
-    let step = (36.5 / count as f32).min(5.6);
-    for (i, a) in run.squadron.iter().enumerate() {
-        let hotkey = if i < 9 {
-            format!("{}   ", i + 1)
-        } else {
-            String::new()
-        };
-        let caption = format!(
-            "{hotkey}{}    {}%",
-            a.plane_name,
-            a.hull_percent(&run.buffs)
-        );
-        d.row(
-            root,
-            at(1.2, 32.2 + i as f32 * step, 22.4, step),
-            UiAction::BriefingSelectSquadron(i),
-            i == run.active_aircraft_idx,
-            caption,
-            1.19_f32.min(step * 0.41),
-        );
-    }
-    block(root, at(2., 69.8, 20.8, 0.17), BORDER_SUBTLE);
-    left(
-        root,
-        at(2.3, 70.5, 20.8, 4.1),
-        d.bold,
-        l("敌方编队", "Hostiles"),
-        1.34,
-        ACCENT_GOLD,
-    );
-    left(
-        root,
-        at(2.3, 74.5, 20.8, 6.2),
-        d.font,
-        foes(enc, run.objective),
-        if enc.enemies.len() <= 2 { 1.08 } else { 0.93 },
-        PAPER,
-    );
-    if enc.tier == RoomTier::MiniBoss
-        && let Some(g) = run.ace_reward()
-    {
-        let bonus = g
-            .fallback_upgraded_tier
-            .map_or(g.granted_plane.to_string(), |t| format!("T{t}"));
+    poster::inset(root, 0.92, |root| {
+        block(root, at(0., 13.2, 100., 74.9), Color::srgb_u8(227, 195, 139));
+        block(root, at(0.65, 14., 98.7, 73.3), INK);
+        block(root, at(0.77, 14.2, 98.46, 72.9), PAPER);
+        let options = APPROACHES.map(|(alt_frac, azimuth_deg)| {
+            evaluate(crate::roguelike::BriefingPlan { alt_frac, azimuth_deg, ..plan })
+        });
+        let selected = APPROACHES.iter().position(|&a| a == (plan.alt_frac, plan.azimuth_deg));
+        briefing_chart::build(root, d, &env, &options, selected);
+        block(root, at(1.13, 14.85, 22.55, 71.6), INK);
         left(
             root,
-            at(2.3, 81.1, 20.8, 4.4),
+            at(2.55, 16.5, 20., 6.),
+            d.bold,
+            run.objective.label(cjk),
+            1.78,
+            ACCENT_GOLD,
+        );
+        left(
+            root,
+            at(2.55, 22.5, 20., 8.),
             d.font,
-            format!("{}    {bonus}", l("胜利获得", "Reward")),
-            1.14,
-            ACCENT_GREEN,
+            run.objective.orders(cjk),
+            1.13,
+            PAPER,
         );
-    } else if let Some(lead) = env.enemies.first() {
+        block(root, at(2.55, 31., 19.8, 0.17), BORDER_SUBTLE);
+        let plane = run.active_aircraft();
+        let name = d.plane(&plane.plane_name);
+        if let Some(spec) = planes::find(&plane.plane_name) {
+            root.spawn((at(2.15, 32.1, 20.5, 17.4), air_art::painting(spec.id)));
+        }
+        centered(root, at(2., 49.4, 20.8, 5.5), d.plane_font(), name,
+            poster::name_size(name, 20., 1.62), PAPER);
+        centered(root, at(2., 54.9, 20.8, 4.3), d.font,
+            format!("BR {:.1}    /    T{}    /    {} {}%", plane.br(), plane.mod_tier,
+                l("机体", "Hull"), plane.hull_percent(&run.buffs)), 1.16, TEXT_SECONDARY);
+        d.tab(root, at(2.45, 60.6, 19.9, 7.), UiAction::Panel(Panel::hangar(run)),
+            l("更换战机", "Change aircraft"), "H", false);
+        block(root, at(2., 69.8, 20.8, 0.17), BORDER_SUBTLE);
         left(
             root,
-            at(2.3, 81.1, 20.8, 4.4),
+            at(2.3, 70.5, 20.8, 4.1),
+            d.bold,
+            if enc.tier == RoomTier::BigBoss {
+                l("敌方喷气编队", "Hostile jets")
+            } else {
+                l("敌方编队", "Hostiles")
+            },
+            1.34,
+            ACCENT_GOLD,
+        );
+        left(
+            root,
+            at(2.3, 74.5, 20.8, 6.2),
+            d.font,
+            foes(enc, run.objective, cjk),
+            if enc.enemies.len() <= 2 { 1.08 } else { 0.93 },
+            PAPER,
+        );
+        if enc.tier == RoomTier::MiniBoss
+            && let Some(g) = run.ace_reward()
+        {
+            let bonus = if g.salvage_gold > 0 {
+                format!("+{} G", g.salvage_gold)
+            } else if let Some(t) = g.fallback_upgraded_tier {
+                format!("{} T{t}", l("免费改装", "Tier"))
+            } else {
+                d.plane(g.granted_plane).to_owned()
+            };
+            left(
+                root,
+                at(2.3, 81.1, 20.8, 4.4),
+                d.font,
+                format!("{}    {bonus}", l("胜利获得", "Reward")),
+                1.14,
+                ACCENT_GREEN,
+            );
+        } else if let Some(lead) = env.enemies.first() {
+            left(
+                root,
+                at(2.3, 81.1, 20.8, 4.4),
+                d.font,
+                format!(
+                    "{}  /  {} {:.0}:{:.0} m/s",
+                    d.lang(lead.ai_intent_zh, lead.ai_intent_ascii),
+                    l("爬升", "Climb"),
+                    env.player_vy_max_mps,
+                    lead.vy_max_mps
+                ),
+                if cjk { 1.0 } else { 0.91 },
+                TEXT_SECONDARY,
+            );
+        }
+        block(root, at(24.1, 80.6, 74.77, 5.85), INK);
+        left(
+            root,
+            at(25.6, 80.6, 72.5, 5.85),
             d.font,
             format!(
-                "{}  /  {} {:.0}:{:.0} m/s",
-                d.lang(lead.ai_intent_zh, lead.ai_intent_ascii),
-                l("爬升", "Climb"),
-                env.player_vy_max_mps,
-                lead.vy_max_mps
+                "{}  {:.0} m   /   {:.0} km/h   /   {:.1} km       {}   {:+.0} m   /   {:+.0} km/h   /   {} {:+.0} m",
+                l("入场", "Entry"),
+                env.player_pos.y,
+                env.entry_speed_mps * 3.6,
+                env.standoff_dist_m / 1000.,
+                l("对敌长机", "vs lead"),
+                env.alt_advantage_m,
+                env.speed_advantage_mps * 3.6,
+                l("能量差", "Energy"),
+                env.energy_advantage_m
             ),
-            if cjk { 1.0 } else { 0.91 },
-            TEXT_SECONDARY,
+            1.18,
+            PAPER,
         );
-    }
-    block(root, at(24.1, 80.6, 74.77, 5.85), INK);
-    left(
-        root,
-        at(25.6, 80.6, 72.5, 5.85),
-        d.font,
-        format!(
-            "{}  {:.0} m   /   {:.0} km/h   /   {:.1} km       {}   {:+.0} m   /   {:+.0} km/h   /   {} {:+.0} m",
-            l("入场", "Entry"),
-            env.player_pos.y,
-            env.entry_speed_mps * 3.6,
-            env.standoff_dist_m / 1000.,
-            l("对敌长机", "vs lead"),
-            env.alt_advantage_m,
-            env.speed_advantage_mps * 3.6,
-            l("能量差", "Energy"),
-            env.energy_advantage_m
-        ),
-        1.18,
-        PAPER,
-    );
+    });
     d.base(
         root,
         format!(
@@ -441,7 +468,7 @@ pub(super) fn briefing(
     if can_back {
         d.tab(
             root,
-            at(55.4, 90.4, 17.6, 8.),
+            poster::secondary_slot(),
             UiAction::BriefingBack,
             l("重选航线", "Routes"),
             "Esc",
@@ -456,14 +483,102 @@ pub(super) fn briefing(
     );
 }
 
+fn damaged_sortie_dialog(
+    p: &mut ChildSpawnerCommands,
+    run: &RoguelikeRun,
+    d: &Desk,
+    instruments: &crate::hud::instruments::Instruments,
+) {
+    use crate::damage::AircraftPart;
+    let plane = run.active_aircraft();
+    let integrity = plane
+        .part_integrity
+        .unwrap_or([1.; AircraftPart::ALL.len()]);
+    let name = d.plane(&plane.plane_name);
+
+    block(p, at(27., 22., 46., 56.), INK);
+    p.spawn((at(25., 21.3, 34., 1.4), sprite(&d.art.brush, RED)));
+    centered(
+        p,
+        at(28., 23.6, 44., 8.),
+        d.bold,
+        d.lang("确认带伤出击？", "Fly with existing damage?"),
+        2.32,
+        PAPER,
+    );
+    crate::hud::damage_diagram(p, at(31.3, 33.5, 15.6, 25.5), instruments, Some(&integrity));
+    centered(
+        p,
+        at(29., 59.7, 20.2, 5.),
+        d.plane_font(),
+        name,
+        poster::name_size(name, 19.6, 1.5),
+        PAPER,
+    );
+    block(p, at(49.9, 33.5, 0.13, 30.2), BORDER_SUBTLE);
+    for (i, part) in AircraftPart::ALL.into_iter().enumerate() {
+        let hp = integrity[part.index()];
+        let percent = if hp < 1. {
+            (hp * 100.).round().min(99.)
+        } else {
+            100.
+        };
+        let color = integrity_color(hp);
+        let y = 33.2 + i as f32 * 5.15;
+        left(p, at(53., y, 8.8, 5.), d.bold, d.part(part), 1.34, PAPER);
+        centered(
+            p,
+            at(62.4, y, 6.9, 5.),
+            d.bold,
+            format!("{percent:.0}%"),
+            1.46,
+            color,
+        );
+        if i + 1 < AircraftPart::ALL.len() {
+            block(p, at(52.8, y + 5.05, 16.7, 0.12), SHADE);
+        }
+    }
+    d.tab(
+        p,
+        at(29., 66.8, 20., 8.),
+        UiAction::Cancel,
+        d.lang("取消", "Cancel"),
+        "Esc",
+        false,
+    );
+    d.tab(
+        p,
+        at(51., 66.8, 20., 8.),
+        UiAction::Confirm,
+        d.lang("确认出击", "Launch"),
+        "Enter",
+        true,
+    );
+}
+
 pub(super) fn confirm_dialog(
     commands: &mut Commands,
     run: &RoguelikeRun,
     action: ConfirmAction,
     d: &Desk,
+    instruments: &crate::hud::instruments::Instruments,
 ) {
+    let mut dialog = commands.spawn((
+        at(0., 0., 100., 100.),
+        GlobalZIndex(100),
+        page_turn::Dialog::default(),
+        BackgroundColor(BG_OVERLAY_LIGHT),
+        bevy::ui::FocusPolicy::Block,
+        RoguelikeUiRoot,
+    ));
     let lang = |a, b| d.lang(a, b);
     let (title, details) = match action {
+        ConfirmAction::LaunchDamaged(_) => {
+            dialog.with_children(|p| {
+                poster::inset(p, 0.87, |p| damaged_sortie_dialog(p, run, d, instruments));
+            });
+            return;
+        }
         ConfirmAction::Abandon => (
             lang("放弃本次战役？", "Abandon campaign?"),
             lang(
@@ -476,28 +591,30 @@ pub(super) fn confirm_dialog(
             let plane = run
                 .squadron
                 .iter()
-                .find(|p| p.uid == uid)
-                .map(|p| p.plane_name.as_str())
-                .unwrap_or("");
+                .enumerate()
+                .find(|(_, a)| a.uid == uid)
+                .map(|(i, a)| {
+                    format!(
+                        "{:02}    /    {}    T{}",
+                        i + 1,
+                        d.plane(&a.plane_name),
+                        a.mod_tier
+                    )
+                })
+                .unwrap_or_default();
             (
-                lang("永久移出中队？", "Remove aircraft?"),
+                lang("确认删除这架飞机？", "Remove aircraft?"),
                 format!(
-                    "{plane}     -{} G     {}",
-                    run.shop_remove_cost(),
-                    lang("无法撤销", "Permanent")
+                    "{plane}     /     {} {} G",
+                    lang("支付", "Pay"),
+                    run.shop_remove_cost()
                 ),
             )
         }
     };
 
-    commands
-        .spawn((
-            at(0., 0., 100., 100.),
-            GlobalZIndex(100),
-            BackgroundColor(BG_OVERLAY_LIGHT),
-            RoguelikeUiRoot,
-        ))
-        .with_children(|p| {
+    dialog.with_children(|p| {
+        poster::inset(p, 0.88, |p| {
             block(p, at(27., 32., 46., 36.), INK);
             p.spawn((at(25., 31.4, 32., 1.3), sprite(&d.art.brush, RED)));
             centered(p, at(28., 35., 44., 8.), d.bold, title, 2.3, PAPER);
@@ -509,6 +626,19 @@ pub(super) fn confirm_dialog(
                 1.22,
                 TEXT_SECONDARY,
             );
+            if matches!(action, ConfirmAction::Scrap(_)) {
+                centered(
+                    p,
+                    at(28., 50., 44., 4.),
+                    d.bold,
+                    lang(
+                        "永久删除战机和机体改装，挂载退回库存。",
+                        "Aircraft and mods are lost. Pods return to storage.",
+                    ),
+                    1.12,
+                    ACCENT_GOLD,
+                );
+            }
             d.tab(
                 p,
                 at(30., 55., 19., 8.),
@@ -526,4 +656,5 @@ pub(super) fn confirm_dialog(
                 true,
             );
         });
+    });
 }

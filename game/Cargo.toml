@@ -8,6 +8,9 @@ license = "GPL-3.0-or-later"
 default-run = "openthunder"
 
 [dependencies]
+fastrand = "2"
+# Decode and resample local music only. Keep a single output device in audio.rs.
+rodio = { version = "0.21.1", default-features = false, features = ["symphonia-mp3"] }
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }
 # Bevy 0.19. We use an explicit feature list instead of the `3d`/`ui` umbrella
 # features so that we can drop `bevy_gilrs` (gamepad support). gilrs needs the
@@ -62,7 +65,7 @@ rewrite-bridge = "0.4"
 
 [features]
 default = []
-# Desktop release with an independent set of default assets and no console window.
+# Desktop release with an embedded fallback font and no console window.
 standalone = []
 # Optional native NVIDIA DLSS Super Resolution via Bevy 0.19 `dlss_wgpu`.
 # Requires NVIDIA DLSS SDK (`DLSS_SDK`), Vulkan SDK (`VULKAN_SDK`), and `clang` at build time.

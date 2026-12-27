@@ -119,7 +119,7 @@ pub(super) fn build(plot: &mut ChildSpawnerCommands, font: &FontSource, cjk: boo
                     .spawn((
                         Button,
                         UiAction::MapView(command),
-                        BtnStyle::Control,
+                        poster::Tint(SHADE),
                         Node {
                             padding: UiRect::axes(px(10), px(5)),
                             border: UiRect::all(px(1)),
@@ -188,19 +188,18 @@ pub fn update(
             MouseScrollUnit::Pixel => e.y / 90.,
         })
         .sum();
-    if !run.active
-        || matches!(run.phase, RunPhase::Hangar | RunPhase::OpeningEvent)
-        || view.seed != Some(run.seed)
-    {
+    let overview = overlay.panel == Some(Panel::Map);
+    let visible = run.active && (overview || (run.phase == RunPhase::RouteMap && overlay.panel.is_none()));
+    if !run.active || run.phase == RunPhase::Hangar || view.seed != Some(run.seed) {
         if view.seed.is_some() {
             *view = View::default();
         }
-        if !run.active || run.phase != RunPhase::RouteMap {
+        if !visible {
             return;
         }
         view.seed = Some(run.seed);
     }
-    if run.phase != RunPhase::RouteMap {
+    if !visible {
         view.drag = None;
         return;
     }
@@ -221,6 +220,7 @@ pub fn update(
         .selected_node
         .filter(|i| reachable.contains(i))
         .or_else(|| reachable.first().copied())
+        .or(run.current_node)
     else {
         return;
     };
@@ -774,12 +774,7 @@ fn draw(
             card.insert((
                 Button,
                 UiAction::MapSelectNode(tag.id),
-                BtnStyle::Node {
-                    tier: n.tier,
-                    reachable: active,
-                    selected,
-                    cleared: n.cleared,
-                },
+                poster::Tint(base),
             ));
         }
         card.with_children(|p| {

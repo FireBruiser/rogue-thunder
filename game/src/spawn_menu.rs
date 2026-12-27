@@ -18,7 +18,7 @@ use crate::damage::DamageModel;
 use crate::flight::MouseAim;
 use crate::net::NetClient;
 use crate::ui_theme::*;
-use crate::roguelike_ui::{air_art::{Stationery,Print,painting},poster::{at,block,sprite}};
+use crate::roguelike_ui::{air_art::{Stationery,Print,painting},poster::{self,at,block,sprite}};
 #[derive(Component)]
 struct DossierPrint;
 
@@ -65,7 +65,10 @@ pub struct PendingPlaneSwitch(pub Option<String>);
 struct SpawnRoot;
 
 #[derive(Component)]
-struct SpawnItem(usize);
+struct SpawnItem;
+
+#[derive(Component)]
+struct SpawnRow(usize);
 
 #[derive(Component)]
 struct SpawnTitle;
@@ -537,7 +540,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     if k.contains("p-36") {
         PlaneTacticalBrief {
             nation_zh: "美系",
-            role_zh: "I级 均衡敏捷星型初战机 (BR 1.3)",
+            role_zh: "均衡敏捷星型初战机",
             role_ascii: "Rank I Balanced Radial Starter (BR 1.3)",
             ai_verdict_zh: "战雷研判: I级最均衡的入门单翼战机，25 m/s爬升与106 kg/m2轻翼载兼顾盘旋与爬升，机鼻同轴12.7mm+.30火力稳定，适合新手过渡至II级美系主力。",
             ai_verdict_ascii: "WT Dossier: Balanced Rank I monoplane (25 m/s climb, 106 kg/m2) with crisp nose .50+.30 guns.",
@@ -547,7 +550,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("he 112") || k.contains("he-112") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "I级 早期双20mm机炮轻战 (BR 2.0)",
+            role_zh: "早期双20mm机炮轻战",
             role_ascii: "Rank I Twin-20mm Early Cannon Fighter (BR 2.0)",
             ai_verdict_zh: "战雷研判: 早期罕见的翼载双20mm MG FF机炮平台，气动修长极速518 km/h且730 km/h俯冲红线冠绝I级，短点爆发力强但弹药偏紧、动力偏温和。",
             ai_verdict_ascii: "WT Dossier: Rare Rank I twin-20mm cannon fighter with sleek 518 km/h speed and 730 km/h dive limit.",
@@ -557,7 +560,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("ki-27") {
         PlaneTacticalBrief {
             nation_zh: "日系",
-            role_zh: "I级 羽量级极致盘旋雏鹰 (BR 2.0)",
+            role_zh: "羽量级极致盘旋雏鹰",
             role_ascii: "Rank I Featherweight Pure Turnfighter (BR 2.0)",
             ai_verdict_zh: "战雷研判: 仅1.35吨超轻机体配合73 kg/m2逆天翼载与27.8 m/s爬升，近距盘旋几乎无敌；但双7.7mm单次毁伤温和且红线仅554 km/h，需持续咬尾输出。",
             ai_verdict_ascii: "WT Dossier: 73 kg/m2 featherweight turn monster (27.8 m/s climb); gentle twin 7.7mm requires sustained six-tracking.",
@@ -567,7 +570,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("hurricane") {
         PlaneTacticalBrief {
             nation_zh: "英系",
-            role_zh: "I级 八挺机枪不列颠之盾 (BR 2.3)",
+            role_zh: "八挺机枪不列颠之盾",
             role_ascii: "Rank I 8x .303 Bullet-Hose Stalwart (BR 2.3)",
             ai_verdict_zh: "战雷研判: 8挺.303布朗宁组成2672发密集弹幕，机身厚实抗打且370 km/h副翼仍保持顺滑滚转；极速稍慢但综合容错率位居I级前列。",
             ai_verdict_ascii: "WT Dossier: Sturdy Battle of Britain workhorse with 8x .303 bullet hose (2672 rds) & smooth 370 km/h roll.",
@@ -577,7 +580,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("i-153") {
         PlaneTacticalBrief {
             nation_zh: "苏系",
-            role_zh: "I级 传奇双翼海鸥格斗王 (BR 2.3)",
+            role_zh: "传奇双翼海鸥格斗王",
             role_ascii: "Rank I Chaika Biplane Turn Legend (BR 2.3)",
             ai_verdict_zh: "战雷研判: 双翼海鸥以75 kg/m2翼载+21度超大失速迎角称霸原地掉头，机鼻4挺30发/秒施卡斯机枪如同激光焊枪！唯极速仅468 km/h且高速易锁舵。",
             ai_verdict_ascii: "WT Dossier: Legendary Chaika biplane with instant turn reversal & 4x 30rps ShKAS laser hose.",
@@ -587,7 +590,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("109 e-4") || k.contains("109e-4") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "II级 经典垂直能量猎手 (BR 3.0)",
+            role_zh: "经典垂直能量猎手",
             role_ascii: "Rank II Classic Vertical Energy Hunter (BR 3.0)",
             ai_verdict_zh: "战雷研判: 26.5 m/s强劲爬升配790 km/h红线与双20mm薄壳弹机炮，中低空垂直能量格斗极度犀利，450 km/h高速滚转丝滑不锁舵。",
             ai_verdict_ascii: "WT Dossier: Brisk 26.5 m/s climb, 790 km/h Vne, crisp 450 km/h roll & punchy twin 20mm MG FF/M.",
@@ -597,7 +600,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("yak-1b") {
         PlaneTacticalBrief {
             nation_zh: "苏系",
-            role_zh: "II级 低空轻量化空战手术刀 (BR 3.0)",
+            role_zh: "低空轻量化空战手术刀",
             role_ascii: "Rank II Low-Alt Agile Energy Scalpel (BR 3.0)",
             ai_verdict_zh: "战雷研判: 2.6吨轻盈机身爆发609 km/h低空高速，奥斯瓦尔德效率高达0.91存能惊人，全机鼻20mm施瓦克+12.7mm别列津零交汇误差精准无比。",
             ai_verdict_ascii: "WT Dossier: 609 km/h low-alt energy retention (Oswald 0.91) with pinpoint nose-mounted 20mm+12.7mm.",
@@ -607,7 +610,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("spitfire mk vb") || k.contains("mk5b") {
         PlaneTacticalBrief {
             nation_zh: "英系",
-            role_zh: "II级 经典椭圆翼双炮喷火 (BR 3.7)",
+            role_zh: "经典椭圆翼双炮喷火",
             role_ascii: "Rank II Elliptical-Wing Cannon Spitfire (BR 3.7)",
             ai_verdict_zh: "战雷研判: 125 kg/m2低翼载与0.90椭圆翼效率使其在II级空战中攻守兼备，双20mm西斯帕诺高速弹道平直精准，四挺.303补伤稳定。",
             ai_verdict_ascii: "WT Dossier: 125 kg/m2 elliptical turn agility paired with flat-shooting twin 20mm Hispanos.",
@@ -617,7 +620,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("190") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "III级 极速滚转屠夫鸟 (BR 4.3)",
+            role_zh: "极速滚转屠夫鸟",
             role_ascii: "Rank III High-Roll Butcher Bird (BR 4.3)",
             ai_verdict_zh: "战雷研判: 全场最强滚转率配912 km/h恐怖俯冲红线与翼根双20mm MG 151（500发备弹），滚转防御剪刀与高速BZ俯冲截击堪称艺术，唯不可平盘硬拉。",
             ai_verdict_ascii: "WT Dossier: Unmatched roll authority, 912 km/h Vne & twin MG 151/20 (500 rds); king of rolling scissors & BnZ.",
@@ -627,7 +630,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("ta 152") || k.contains("ta-152") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "IV级 末代高展弦比超长翼怪兽 (BR 6.0)",
+            role_zh: "末代高展弦比超长翼怪兽",
             role_ascii: "Rank IV High-Aspect Superprop Monster (BR 6.0)",
             ai_verdict_zh: "战雷研判: 14.44米超长高展弦比机翼+0.96惊人奥斯瓦尔德效率，能量保持近乎无解；机鼻30mm MK 108薄壳榴弹配双20mm轴炮，一轮齐射即可肢解任何王牌！",
             ai_verdict_ascii: "WT Dossier: 14.44m super-span wing (Oswald 0.96) yields absurd energy retention + 30mm MK 108 & 2x20mm.",
@@ -637,7 +640,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("la-9") {
         PlaneTacticalBrief {
             nation_zh: "苏系",
-            role_zh: "IV级 末代四门23mm全金属狂魔 (BR 6.0)",
+            role_zh: "末代四门23mm全金属狂魔",
             role_ascii: "Rank IV Post-War 4x23mm Superprop (BR 6.0)",
             ai_verdict_zh: "战雷研判: 3吨全金属机身塞入近2000马力加力星型引擎，30.4 m/s暴烈爬升与611 km/h海平面极速睥睨中低空，机鼻四门23mm机炮拥有全场最恐怖的瞬间秒杀窗口！",
             ai_verdict_ascii: "WT Dossier: 30.4 m/s climb & 611 km/h SL speed with 4x nose 23mm NS-23 cannons for instant deletions.",
@@ -647,7 +650,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("p-51h") {
         PlaneTacticalBrief {
             nation_zh: "美系",
-            role_zh: "IV级 史上最快活塞末代野马 (BR 6.3)",
+            role_zh: "史上最快活塞末代野马",
             role_ascii: "Rank IV Fastest Piston Mustang Superprop (BR 6.3)",
             ai_verdict_zh: "战雷研判: 2239马力狂暴加力+0.0156超低阻力+0.95层流翼，742+ km/h极速与483 km/h抗锁舵操控全面碾压传统二战机，6挺后期型.50高初速弹幕精准致死。",
             ai_verdict_ascii: "WT Dossier: 2239 hp WEP, 742+ km/h speed, 483 km/h crisp roll & laser-flat 6x late .50 cals.",
@@ -687,7 +690,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("he 100") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "I级 极速气动试验机 (BR 1.7)",
+            role_zh: "极速气动试验机",
             role_ascii: "Rank I Ultra-Fast Prototype (BR 1.7)",
             ai_verdict_zh: "战雷研判: I级最极端的极速怪兽（820 km/h红线），能轻松甩开任何低级对手，3挺机鼻MG 17零误差持续输出。",
             ai_verdict_ascii: "WT Dossier: Fastest Rank I monoplane (820 km/h Vne) with nose-mounted 3x MG 17.",
@@ -697,7 +700,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("gladiator") {
         PlaneTacticalBrief {
             nation_zh: "英系",
-            role_zh: "I级 皇家末代双翼格斗机 (BR 1.3)",
+            role_zh: "皇家末代双翼格斗机",
             role_ascii: "Rank I RAF Biplane Turnfighter (BR 1.3)",
             ai_verdict_zh: "战雷研判: 30平方米超大翼面积带来极小盘旋半径，4挺.303机枪稳定输出，近身缠斗极易咬死对手。",
             ai_verdict_ascii: "WT Dossier: 30 m^2 biplane wing turns inside every monoplane with 4x .303 guns.",
@@ -717,7 +720,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("i-16") {
         PlaneTacticalBrief {
             nation_zh: "苏系",
-            role_zh: "I级 超强滚转伊沙克格斗机 (BR 2.0)",
+            role_zh: "超强滚转伊沙克格斗机",
             role_ascii: "Rank I High-Roll Ishak Acrobat (BR 2.0)",
             ai_verdict_zh: "战雷研判: 1.6吨轻巧机身配极快滚转率与4挺30发/秒施卡斯机枪，近战桶滚反杀能力惊人。",
             ai_verdict_ascii: "WT Dossier: Ultralight acrobat with blazing roll & 4x 30rps ShKAS machine guns.",
@@ -757,7 +760,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("ki-84") {
         PlaneTacticalBrief {
             nation_zh: "日系",
-            role_zh: "IV级 疾风双30mm末代格斗王 (BR 6.3)",
+            role_zh: "疾风双30mm末代格斗王",
             role_ascii: "Rank IV Hayate Twin-30mm Superprop Ace (BR 6.3)",
             ai_verdict_zh: "战雷研判: 告别零战的脆皮慢速！疾风丙兼具27.5 m/s爬升、695 km/h高速、837 km/h红线与148 kg/m2灵巧盘旋，更搭载双30mm+双20mm毁灭性炮组！",
             ai_verdict_ascii: "WT Dossier: True Japanese superprop: 27.5 m/s climb, 695 km/h speed, agile turn & 2x30mm + 2x20mm.",
@@ -767,7 +770,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("spitfire f mk 24") || k.contains("mk 24") || k.contains("f24") {
         PlaneTacticalBrief {
             nation_zh: "英系",
-            role_zh: "IV级 格里芬终极末代喷火 (BR 6.7)",
+            role_zh: "格里芬终极末代喷火",
             role_ascii: "Rank IV Griffon Ultimate Spitfire Superprop (BR 6.7)",
             ai_verdict_zh: "战雷研判: 战雷螺旋桨之王（BR 6.7）！格里芬引擎1918马力推动751 km/h极速、875 km/h俯冲红线与482 km/h无锁舵滚转，配4门高射速西斯帕诺Mk V（640发）横扫苍穹！",
             ai_verdict_ascii: "WT Dossier: BR 6.7 King of Props! Griffon power (751 km/h, 482 km/h roll) + 4x 20mm Hispano Mk V (640 rds).",
@@ -777,7 +780,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("f4u") || k.contains("corsair") {
         PlaneTacticalBrief {
             nation_zh: "美系",
-            role_zh: "III级 重型高速能量海盗 (BR 4.3)",
+            role_zh: "重型高速能量海盗",
             role_ascii: "Rank III Heavy High-Speed BnZ Corsair (BR 4.3)",
             ai_verdict_zh: "冠军AI研判: 自博弈进化出高拐点速度(462 km/h)与高拉起速度(591 km/h)，靠高速脱离重整与807m远距6挺.50火力压制敌机；但切忌被轻战拖入低速绕圈。",
             ai_verdict_ascii: "Champion AI Verdict: High corner IAS (462 km/h) & zoom exit (591 km/h), dominates with BnZ & 807m .50 bursts.",
@@ -787,7 +790,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("109") {
         PlaneTacticalBrief {
             nation_zh: "德系",
-            role_zh: "III级 垂直能量爬升斗士 (BR 4.7)",
+            role_zh: "垂直能量爬升斗士",
             role_ascii: "Rank III Vertical Energy & Climb Ace (BR 4.7)",
             ai_verdict_zh: "冠军AI研判: 高翼载(185 kg/m2)配MW-50加力强爬升(27 m/s)，冠军模型将持续迎角压至60%，凭高悠悠与机鼻20mm轴炮精确短点(2.35度容差)杀伤。",
             ai_verdict_ascii: "Champion AI Verdict: MW-50 vertical climber with 60% AoA discipline and pinpoint nose 20mm sniping.",
@@ -797,7 +800,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("spitfire") {
         PlaneTacticalBrief {
             nation_zh: "英系",
-            role_zh: "III级 梅林全能盘旋格斗王 (BR 4.7)",
+            role_zh: "梅林全能盘旋格斗王",
             role_ascii: "Rank III Merlin Apex All-Round Dogfighter (BR 4.7)",
             ai_verdict_zh: "冠军AI研判: 椭圆机翼兼顾28 m/s强爬升与低翼载盘旋，跨机型以60%-70%压制Bf 109并力克F4U-4；高速副翼锁舵(321 km/h)较早，近距双20mm爆发力极强。",
             ai_verdict_ascii: "Champion AI Verdict: Elliptical wing blends 28 m/s climb & agile turning; lethal close 20mm guns.",
@@ -807,7 +810,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else if k.contains("a6m") || k.contains("zero") {
         PlaneTacticalBrief {
             nation_zh: "日系",
-            role_zh: "III级 极致低速盘旋鬼魅 (BR 4.3)",
+            role_zh: "极致低速盘旋鬼魅",
             role_ascii: "Rank III Ultralight Pure Turnfighter (BR 4.3)",
             ai_verdict_zh: "冠军AI研判: 108 kg/m2超低翼载让冠军模型敢拉91%持续迎角，近距格斗横扫所有重机；但280 km/h以上副翼严重锁舵、红线仅660 km/h且机身较脆。",
             ai_verdict_ascii: "Champion AI Verdict: 108 kg/m2 wing loading dominates close dogfights; severe roll lock >280 km/h.",
@@ -817,7 +820,7 @@ pub fn tactical_brief(plane_name: &str) -> PlaneTacticalBrief {
     } else {
         PlaneTacticalBrief {
             nation_zh: "美系",
-            role_zh: "II级 稳健中低空能量全能机 (BR 2.7)",
+            role_zh: "稳健中低空能量全能机",
             role_ascii: "Rank II Sturdy Early-War All-Rounder (BR 2.7)",
             ai_verdict_zh: "冠军AI研判: 自博弈进化出919m远射与2.32度极严点射精度，依靠高悠悠切弯与6挺.50机枪强持续火力，中低空稳健全能，耐打且备弹充足。",
             ai_verdict_ascii: "Champion AI Verdict: Evolved 919m firing reach & 2.32 deg precision; sturdy 6x.50 energy all-rounder.",
@@ -835,7 +838,11 @@ impl Plugin for SpawnMenuPlugin {
             .init_resource::<PendingPlaneSwitch>()
             .add_systems(Startup,init_spawn)
             .add_systems(PostStartup,spawn_menu_ui)
-            .add_systems(Update, (spawn_menu_input, update_spawn_ui));
+            .add_systems(Update, (
+                spawn_menu_input.before(crate::roguelike_ui::PreparePage),
+                update_spawn_ui.after(crate::roguelike_ui::PreparePage)
+                    .run_if(crate::roguelike_ui::page_ready),
+            ));
     }
 }
 
@@ -876,96 +883,99 @@ fn spawn_menu_ui(mut commands: Commands, art: Res<Stationery>) {
         .with_children(|p| {
             p.spawn((at(0., 0., 100., 100.), art.scene(1)));
             block(p, at(0., 0., 100., 100.), BG_OVERLAY_DARK);
-            p.spawn((at(2., 2., 14., 10.), sprite(&art.title, Color::WHITE)));
+            p.spawn((at(3.6, 1.4, 10.4, 7.2), sprite(&art.title, Color::WHITE)));
             p.spawn((
-                at(18., 4.2, 64., 7.),
+                at(16.45, 2.3, 78., 6.),
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Vw(2.32),
+                    font_size: FontSize::Vw(1.82),
                     ..default()
                 },
                 TextColor(PAPER),
                 SpawnTitle,
             ));
             p.spawn((
-                at(2.5, 91., 94., 6.),
+                at(4., 92., 92., 6.5),
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Vw(1.39),
+                    font_size: FontSize::Vw(1.14),
                     ..default()
                 },
                 TextColor(PAPER),
                 SpawnSubtitle,
             ));
-            for row in 0..9usize {
-                p.spawn((
-                    Button,
-                    Node {
-                        padding: UiRect {
-                            left: vw(2.0),
-                            top: vh(2.2),
-                            ..default()
+            poster::inset(p, 0.9, |p| {
+                for row in 0..9usize {
+                    p.spawn((
+                        Button,
+                        Node {
+                            border: UiRect::bottom(px(1.)),
+                            ..at(2., 16. + 8. * row as f32, 32., 7.9)
                         },
-                        border: UiRect::bottom(px(1.)),
-                        ..at(2., 16. + 8. * row as f32, 32., 7.9)
-                    },
-                    BorderColor::all(BORDER_SUBTLE),
-                    BackgroundColor(INK),
+                        BorderColor::all(BORDER_SUBTLE),
+                        BackgroundColor(INK),
+                        crate::roguelike_ui::poster::Tint(INK),
+                        SpawnRow(row),
+                    )).with_children(|button| {
+                        button.spawn((
+                            at(6., 27., 93., 70.),
+                            Text::new(""),
+                            TextFont {
+                                font_size: FontSize::Vw(1.25),
+                                ..default()
+                            },
+                            TextColor(PAPER),
+                            SpawnItem,
+                        ));
+                    });
+                }
+                block(p, at(36., 15., 61.5, 73.), PANEL_BG);
+                p.spawn((
+                    at(38., 17., 30., 30.),
+                    painting(crate::roguelike::STARTER_PLANES[0]),
+                    DossierPrint,
+                ));
+                p.spawn((
+                    at(70., 24., 25., 19.),
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Vw(1.25),
+                        font_size: FontSize::Vw(1.88),
+                        ..default()
+                    },
+                    TextColor(ACCENT_GOLD),
+                    SpawnDossierHeader,
+                ));
+                p.spawn((
+                    at(38., 48., 57., 14.),
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.11),
+                        ..default()
+                    },
+                    TextColor(TEXT_SECONDARY),
+                    SpawnDossierStats,
+                ));
+                p.spawn((
+                    at(38., 63., 57., 12.),
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.17),
                         ..default()
                     },
                     TextColor(PAPER),
-                    SpawnItem(row),
+                    SpawnDossierAiVerdict,
                 ));
-            }
-            block(p, at(36., 15., 61.5, 73.), PANEL_BG);
-            p.spawn((
-                at(38., 17., 30., 30.),
-                painting(crate::roguelike::STARTER_PLANES[0]),
-                DossierPrint,
-            ));
-            p.spawn((
-                at(70., 24., 25., 19.),
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Vw(1.88),
-                    ..default()
-                },
-                TextColor(ACCENT_GOLD),
-                SpawnDossierHeader,
-            ));
-            p.spawn((
-                at(38., 48., 57., 14.),
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Vw(1.11),
-                    ..default()
-                },
-                TextColor(TEXT_SECONDARY),
-                SpawnDossierStats,
-            ));
-            p.spawn((
-                at(38., 63., 57., 12.),
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Vw(1.17),
-                    ..default()
-                },
-                TextColor(PAPER),
-                SpawnDossierAiVerdict,
-            ));
-            p.spawn((
-                at(38., 75., 57., 12.),
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Vw(1.17),
-                    ..default()
-                },
-                TextColor(ACCENT_CYAN),
-                SpawnDossierTactics,
-            ));
+                p.spawn((
+                    at(38., 75., 57., 12.),
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.17),
+                        ..default()
+                    },
+                    TextColor(ACCENT_CYAN),
+                    SpawnDossierTactics,
+                ));
+            });
         });
 }
 
@@ -983,7 +993,7 @@ fn spawn_menu_input(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     existing: Query<Entity, With<PlayerControlled>>,
-    row_clicks: Query<(&Interaction, &SpawnItem), Changed<Interaction>>,
+    row_clicks: Query<(&Interaction, &SpawnRow), Changed<Interaction>>,
 ) {
     if !state.choosing {
         return;
@@ -1185,17 +1195,11 @@ fn update_spawn_ui(
         ),
     >,
     mut photo: Query<&mut Print, With<DossierPrint>>,
+    mut rows: Query<(&SpawnRow, &mut Node, &mut BackgroundColor), Without<SpawnRoot>>,
     mut items: Query<
+        (&ChildOf, &mut Text, &mut TextColor, &mut TextFont),
         (
-            &SpawnItem,
-            &mut Text,
-            &mut TextColor,
-            &mut TextFont,
-            &mut Node,
-            &mut BackgroundColor,
-        ),
-        (
-            Without<SpawnRoot>,
+            With<SpawnItem>,
             Without<SpawnTitle>,
             Without<SpawnSubtitle>,
             Without<SpawnDossierHeader>,
@@ -1303,7 +1307,8 @@ fn update_spawn_ui(
         };
     }
 
-    for (item, mut text, mut color, mut tf, mut node, mut bg) in &mut items {
+    for (parent, mut text, mut color, mut tf) in &mut items {
+        let Ok((item, mut node, mut bg)) = rows.get_mut(parent.parent()) else { continue; };
         let slot_pos = page_start + item.0;
         let Some(&spec_idx) = list.get(slot_pos) else {
             node.display = Display::None;
@@ -1320,7 +1325,7 @@ fn update_spawn_ui(
             let br = openthunder::planes::find(&spec.name).map_or(2.0, |p| p.battle_rating);
             let marker = if is_sel { "→ " } else { "  " };
             **text = if cjk {
-                format!("{marker}[{} {:.1}] {}", brief.nation_zh, br, spec.name)
+                format!("{marker}[{} {:.1}] {}", brief.nation_zh, br, openthunder::planes::display_name(&spec.name, cjk))
             } else {
                 format!("{} [{:.1}] {}", if is_sel { ">" } else { " " }, br, spec.name)
             };
@@ -1350,11 +1355,9 @@ fn update_spawn_ui(
         let br = openthunder::planes::find(&spec.name).map_or(2.0, |p| p.battle_rating);
         let wr = openthunder::planes::wt_rank(&spec.name);
         let rlbl = openthunder::planes::rank_label(wr, cjk);
-        let zh_tag = openthunder::planes::name_zh(&spec.name)
-            .map(|z| format!(" ({z})"))
-            .unwrap_or_default();
         **t = if cjk {
-            format!("{}{zh_tag}\n[{} · {rlbl} · BR {br:.1} · {}]", spec.name, brief.nation_zh, brief.role_zh)
+            let name = openthunder::planes::display_name(&spec.name, cjk);
+            format!("{name}\n[{} · {rlbl} · BR {br:.1}]\n{}", brief.nation_zh, brief.role_zh)
         } else {
             format!("{}\n[{rlbl} · BR {br:.1} · {}]", spec.name, brief.role_ascii)
         };

@@ -455,11 +455,19 @@ pub fn attach_wt_aircraft_hierarchy(
 /// Updates every movable part of every unpacked War Thunder aircraft every frame!
 pub fn animate_wt_aircraft_parts(
     time: Res<Time>,
+    real: Res<Time<Real>>,
+    menu: Option<Res<crate::menu::GameMenu>>,
     run: Option<Res<RoguelikeRun>>,
     mut rigs: Query<(&Aircraft, Option<&DamageModel>, &mut WtAircraftRig)>,
     mut node_q: Query<(&mut Transform, &mut Visibility)>,
 ) {
-    let dt = time.delta_secs().clamp(0.0, 0.1);
+    let dt = if run.as_deref().is_some_and(|r| r.phase == RunPhase::BossIntro)
+        && !menu.as_deref().is_some_and(|m| m.open)
+    {
+        real.delta_secs()
+    } else {
+        time.delta_secs()
+    }.clamp(0.0, 0.1);
     let in_hangar = run
         .as_deref()
         .is_some_and(|r| r.active && r.phase == RunPhase::Hangar);

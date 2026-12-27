@@ -262,7 +262,12 @@ impl Plugin for DeathReplayPlugin {
             Update,
             (
                 record_combat_replay,
-                step_death_replay.before(crate::camera::CameraSet),
+                step_death_replay
+                    .after(crate::roguelike_ui::PreparePage)
+                    .before(crate::camera::CameraSet)
+                    .run_if(|cut: Option<Res<crate::roguelike_ui::BattleCut>>| {
+                        cut.is_none_or(|c| c.pullback.is_none())
+                    }),
             ),
         );
     }

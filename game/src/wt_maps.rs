@@ -1033,7 +1033,7 @@ fn apply_loaded_wt_map(
                 if r.briefing.base_alt_m < min_briefing_alt {
                     r.briefing.base_alt_m = min_briefing_alt;
                 }
-                if r.active && r.phase != RunPhase::InCombat {
+                if r.active && !matches!(r.phase, RunPhase::InCombat | RunPhase::BossIntro) {
                     let min_showcase_alt = (prepared.safe_floor_m + 680.0).max(1450.0);
                     if let Ok(mut tf) = player_tf.single_mut() {
                         if tf.translation.y < min_showcase_alt {

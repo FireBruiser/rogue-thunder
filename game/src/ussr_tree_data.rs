@@ -623,7 +623,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "MiG-29KR (9-41R)",
         slug: "mig_29kr_9_41r",
-        name_zh: "米格-29KR",
+        name_zh: "米格-29KR (9-41R)",
         wt_unit_id: "mig_29kr_9_41r",
         br: 14.0,
         wt_rank: 8,
@@ -658,7 +658,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-16 type 5",
         slug: "i-16_type5",
-        name_zh: "I-16 5 型",
+        name_zh: "伊-16 5型",
         wt_unit_id: "i-16_type5",
         br: 1.3,
         wt_rank: 1,
@@ -729,7 +729,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-16 type 18",
         slug: "i-16_type18",
-        name_zh: "I-16 18 型",
+        name_zh: "伊-16 18型",
         wt_unit_id: "i-16_type18",
         br: 2.3,
         wt_rank: 1,
@@ -764,7 +764,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-16 type 24",
         slug: "i-16_type24",
-        name_zh: "I-16 24 型",
+        name_zh: "伊-16 24型",
         wt_unit_id: "i-16_type24",
         br: 2.7,
         wt_rank: 1,
@@ -870,7 +870,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-16 type 27",
         slug: "i-16_type27",
-        name_zh: "I-16 27 型",
+        name_zh: "伊-16 27型",
         wt_unit_id: "i-16_type27",
         br: 3.3,
         wt_rank: 2,
@@ -906,7 +906,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-185 (M-82)",
         slug: "i_185_m82",
-        name_zh: "I-185 (M-82)",
+        name_zh: "伊-185（M-82）",
         wt_unit_id: "i_185_m82",
         br: 3.7,
         wt_rank: 3,
@@ -941,7 +941,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-225",
         slug: "i_225",
-        name_zh: "I-225",
+        name_zh: "伊-225",
         wt_unit_id: "i_225",
         br: 5.0,
         wt_rank: 4,
@@ -1436,7 +1436,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "MiG-29SMT (9-19)",
         slug: "mig_29smt_9_19",
-        name_zh: "米格-29SMT",
+        name_zh: "米格-29SMT (9-19)",
         wt_unit_id: "mig_29smt_9_19",
         br: 13.7,
         wt_rank: 8,
@@ -1506,7 +1506,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-15 WR",
         slug: "i-15_1934",
-        name_zh: "I-15 (WR)",
+        name_zh: "伊-15 WR",
         wt_unit_id: "i-15_1934",
         br: 1.0,
         wt_rank: 1,
@@ -1541,7 +1541,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-15 M-22",
         slug: "i-15_1935",
-        name_zh: "I-15 (M-22)",
+        name_zh: "伊-15 M-22",
         wt_unit_id: "i-15_1935",
         br: 1.0,
         wt_rank: 1,
@@ -1576,7 +1576,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-15 M-25",
         slug: "i-15_1935_moscow",
-        name_zh: "I-15 (M-25)",
+        name_zh: "伊-15 M-25",
         wt_unit_id: "i-15_1935_moscow",
         br: 1.0,
         wt_rank: 1,
@@ -1611,7 +1611,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "I-15bis",
         slug: "i-15bis",
-        name_zh: "I-15bis",
+        name_zh: "伊-15bis",
         wt_unit_id: "i-15bis",
         br: 1.0,
         wt_rank: 1,
@@ -2350,7 +2350,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "BB-1",
         slug: "bb-1",
-        name_zh: "BB-1",
+        name_zh: "BB-1 近程轰炸机",
         wt_unit_id: "bb-1",
         br: 1.3,
         wt_rank: 1,
@@ -3165,7 +3165,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-100A",
         slug: "sb_2m_100",
-        name_zh: "SB-2 (M-100A)",
+        name_zh: "SB-2 快速轰炸机 (M-100A)",
         wt_unit_id: "sb_2m_100",
         br: 1.0,
         wt_rank: 1,
@@ -3200,7 +3200,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-103",
         slug: "sb_2m_103c",
-        name_zh: "SB-2 (M-103)",
+        name_zh: "SB-2 快速轰炸机 (M-103)",
         wt_unit_id: "sb_2m_103c",
         br: 2.0,
         wt_rank: 1,
@@ -3305,7 +3305,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-103U MV-3",
         slug: "sb_2m_103u_mv3",
-        name_zh: "SB-2 (M-103U/MV-3)",
+        name_zh: "SB-2 快速轰炸机 (M-103U/MV-3)",
         wt_unit_id: "sb_2m_103u_mv3",
         br: 2.3,
         wt_rank: 1,
@@ -3340,7 +3340,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-105",
         slug: "sb_2m_105",
-        name_zh: "SB-2 (M-105)",
+        name_zh: "SB-2 快速轰炸机 (M-105)",
         wt_unit_id: "sb_2m_105",
         br: 2.7,
         wt_rank: 1,
@@ -3375,7 +3375,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-103U",
         slug: "sb_2m_103u",
-        name_zh: "SB-2 (M-103U)",
+        name_zh: "SB-2 快速轰炸机 (M-103U)",
         wt_unit_id: "sb_2m_103u",
         br: 2.3,
         wt_rank: 1,
@@ -3410,7 +3410,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "SB 2M-103 MV-3",
         slug: "sb_2m_103_mv3",
-        name_zh: "SB-2 (M-103/MV-3)",
+        name_zh: "SB-2 快速轰炸机 (M-103/MV-3)",
         wt_unit_id: "sb_2m_103_mv3",
         br: 1.7,
         wt_rank: 1,
@@ -3445,7 +3445,7 @@ pub const USSR_EXTRA_PLANES: &[UssrPlaneDef] = &[
     UssrPlaneDef {
         id: "DB-3B",
         slug: "db_3b",
-        name_zh: "DB-3B",
+        name_zh: "DB-3B 远程轰炸机",
         wt_unit_id: "db_3b",
         br: 2.7,
         wt_rank: 2,
@@ -4578,10 +4578,12 @@ pub fn ussr_plane_infos() -> Vec<PlaneInfo> {
         .map(|p| PlaneInfo {
             id: p.id,
             label: p.id,
+            name_zh: p.name_zh,
             nation: "USSR",
             battle_rating: p.br,
             rarity: PlaneRarity::from_br(p.br),
             description: p.description,
+            description_zh: crate::planes::armament_text(p.description),
         })
         .collect()
 }

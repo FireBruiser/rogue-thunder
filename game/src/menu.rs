@@ -9,7 +9,8 @@ use bevy::window::{PrimaryWindow, Window};
 
 use crate::roguelike_ui::{
     air_art::{Print, Stationery, painting},
-    poster::{Tint, at, block, sprite},
+    paint::KeyFocus,
+    poster::{Tint, at, block, inset, sprite},
 };
 use crate::ui_theme::*;
 
@@ -53,6 +54,12 @@ struct MenuMapButton;
 #[derive(Component)]
 struct MenuMapLabel;
 
+#[derive(Component)]
+struct MenuResourceButton;
+
+#[derive(Component)]
+struct MenuResourceLabel;
+
 pub struct GameMenuPlugin;
 
 impl Plugin for GameMenuPlugin {
@@ -61,11 +68,18 @@ impl Plugin for GameMenuPlugin {
             .add_systems(PostStartup, spawn_menu)
             .add_systems(
                 Update,
-                (toggle_menu, menu_input, menu_mouse_click, update_menu_ui).chain(),
+                (
+                    toggle_menu,
+                    menu_input,
+                    menu_mouse_click.before(crate::roguelike_ui::PreparePage),
+                    update_menu_ui.after(crate::roguelike_ui::PreparePage)
+                        .run_if(crate::roguelike_ui::page_ready),
+                ).chain(),
             )
             .add_systems(
                 Update,
                 sync_menu_pause
+                    .after(crate::roguelike_ui::PreparePage)
                     .after(toggle_menu)
                     .after(menu_input)
                     .after(menu_mouse_click),
@@ -92,22 +106,22 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
             ));
             block(p, at(0., 0., 100., 100.), INK.with_alpha(0.28));
             p.spawn((at(0., 0., 61., 100.), sprite(&art.veil, INK)));
-            p.spawn((at(3.9, 4., 23., 15.), sprite(&art.title, Color::WHITE)));
+            p.spawn((at(6.2, 7., 18.5, 12.7), sprite(&art.title, Color::WHITE)));
             p.spawn((
-                at(4.6, 20., 20., 9.),
+                at(6.9, 21., 22., 7.2),
                 Text::new("PAUSED"),
                 TextFont {
-                    font_size: FontSize::Vw(3.15),
+                    font_size: FontSize::Vw(2.48),
                     ..default()
                 },
                 TextColor(PAPER),
                 MenuTitle,
             ));
             p.spawn((
-                at(4.6, 30., 36., 7.),
+                at(6.9, 29., 34., 6.),
                 Text::new(""),
                 TextFont {
-                    font_size: FontSize::Vw(1.17),
+                    font_size: FontSize::Vw(1.08),
                     ..default()
                 },
                 TextColor(TEXT_SECONDARY),
@@ -116,8 +130,10 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
             for (i, label) in ITEMS.iter().enumerate() {
                 p.spawn((
                     Button,
-                    at(1.7, 39. + i as f32 * 9.1, 37., 9.),
-                    sprite(&art.brush, RED),
+                    at(4.3, 37. + i as f32 * 7.6, 31.5, 7.5),
+                    sprite(&art.brush, Color::NONE),
+                    Tint(Color::NONE),
+                    KeyFocus::default(),
                     MenuItemButton(i),
                 ))
                 .with_children(|b| {
@@ -125,7 +141,7 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
                     b.spawn((
                         Text::new(*label),
                         TextFont {
-                            font_size: FontSize::Vw(1.68),
+                            font_size: FontSize::Vw(1.42),
                             ..default()
                         },
                         TextColor(PAPER),
@@ -135,7 +151,7 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
             }
             p.spawn((
                 Button,
-                at(3., 72., 36., 7.6),
+                at(5.7, 64., 30., 6.2),
                 sprite(&art.tab, INK),
                 Tint(INK),
                 MenuAssistButton,
@@ -145,7 +161,7 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
                 b.spawn((
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Vw(1.25),
+                        font_size: FontSize::Vw(1.08),
                         ..default()
                     },
                     TextColor(PAPER),
@@ -154,7 +170,7 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
             });
             p.spawn((
                 Button,
-                at(3., 81., 36., 7.6),
+                at(5.7, 71.55, 30., 6.2),
                 sprite(&art.tab, INK),
                 Tint(INK),
                 MenuMapButton,
@@ -164,13 +180,33 @@ fn spawn_menu(mut commands: Commands, art: Res<Stationery>) {
                 b.spawn((
                     Text::new(""),
                     TextFont {
-                        font_size: FontSize::Vw(1.2),
+                        font_size: FontSize::Vw(1.06),
                         ..default()
                     },
                     TextColor(PAPER),
                     MenuMapLabel,
                 ));
             });
+            p.spawn((
+                Button,
+                at(5.7, 79.1, 30., 6.2),
+                sprite(&art.tab, INK),
+                Tint(INK),
+                MenuResourceButton,
+            ))
+            .with_children(|b| {
+                b.spawn((at(0., 0., 100., 100.), sprite(&art.outline, PAPER)));
+                b.spawn((
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Vw(1.01),
+                        ..default()
+                    },
+                    TextColor(ACCENT_CYAN),
+                    MenuResourceLabel,
+                ));
+            });
+            inset(p, 0.86, |p| crate::audio::bgm::controls(p, &art, 58., 86.));
         });
 }
 
@@ -191,7 +227,7 @@ pub(crate) fn toggle_menu(
             return;
         }
     }
-    if run.as_deref().is_some_and(|r| r.is_ui_open()) && !menu.open {
+    if run.as_deref().is_some_and(|r| r.is_ui_open() && r.phase != crate::roguelike::RunPhase::BossIntro) && !menu.open {
         return;
     }
     if keys.just_pressed(KeyCode::Escape) {
@@ -299,6 +335,7 @@ fn menu_mouse_click(
             Changed<Interaction>,
             Without<MenuAssistButton>,
             Without<MenuMapButton>,
+            Without<MenuResourceButton>,
         ),
     >,
     assist_btn: Query<
@@ -307,6 +344,7 @@ fn menu_mouse_click(
             With<MenuAssistButton>,
             Changed<Interaction>,
             Without<MenuMapButton>,
+            Without<MenuResourceButton>,
         ),
     >,
     map_btn: Query<
@@ -315,11 +353,29 @@ fn menu_mouse_click(
             With<MenuMapButton>,
             Changed<Interaction>,
             Without<MenuAssistButton>,
+            Without<MenuResourceButton>,
+        ),
+    >,
+    res_btn: Query<
+        &Interaction,
+        (
+            With<MenuResourceButton>,
+            Changed<Interaction>,
+            Without<MenuAssistButton>,
+            Without<MenuMapButton>,
         ),
     >,
 ) {
     if !menu.open {
         return;
+    }
+    for interaction in &res_btn {
+        if *interaction == Interaction::Pressed {
+            if crate::wt_resource_selector::open_in_game_resource_switcher() {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
     }
     for interaction in &map_btn {
         if *interaction == Interaction::Pressed {
@@ -367,6 +423,7 @@ fn update_menu_ui(
             Without<MenuItemLabel>,
             Without<MenuAssistLabel>,
             Without<MenuMapLabel>,
+            Without<MenuResourceLabel>,
         ),
     >,
     mut sub: Query<
@@ -377,9 +434,10 @@ fn update_menu_ui(
             Without<MenuItemLabel>,
             Without<MenuAssistLabel>,
             Without<MenuMapLabel>,
+            Without<MenuResourceLabel>,
         ),
     >,
-    mut btns: Query<(&MenuItemButton, &mut ImageNode)>,
+    mut btns: Query<(&MenuItemButton, &mut KeyFocus)>,
     mut picture: Query<&mut Print, With<MenuArt>>,
     art: Res<Stationery>,
     mut labels: Query<
@@ -389,6 +447,7 @@ fn update_menu_ui(
             Without<MenuSubtitle>,
             Without<MenuAssistLabel>,
             Without<MenuMapLabel>,
+            Without<MenuResourceLabel>,
         ),
     >,
     mut assist_lbl: Query<
@@ -399,6 +458,7 @@ fn update_menu_ui(
             Without<MenuSubtitle>,
             Without<MenuItemLabel>,
             Without<MenuMapLabel>,
+            Without<MenuResourceLabel>,
         ),
     >,
     mut map_lbl: Query<
@@ -409,6 +469,18 @@ fn update_menu_ui(
             Without<MenuSubtitle>,
             Without<MenuItemLabel>,
             Without<MenuAssistLabel>,
+            Without<MenuResourceLabel>,
+        ),
+    >,
+    mut res_lbl: Query<
+        (&mut Text, &mut TextColor, &mut TextFont),
+        (
+            With<MenuResourceLabel>,
+            Without<MenuTitle>,
+            Without<MenuSubtitle>,
+            Without<MenuItemLabel>,
+            Without<MenuAssistLabel>,
+            Without<MenuMapLabel>,
         ),
     >,
     mut map_btn_node: Query<&mut Node, (With<MenuMapButton>, Without<MenuRoot>)>,
@@ -465,12 +537,8 @@ fn update_menu_ui(
         };
     }
 
-    for (btn, mut image) in &mut btns {
-        image.color = if btn.0 == menu.selected {
-            RED
-        } else {
-            Color::NONE
-        };
+    for (btn, mut focus) in &mut btns {
+        focus.0 = btn.0 == menu.selected;
     }
 
     let items_zh = [
@@ -533,6 +601,12 @@ fn update_menu_ui(
             format!("WT Map: {label} (Click or L)")
         };
     }
+    if let Ok((mut t, mut col, mut tf)) = res_lbl.single_mut() {
+        set_font(&mut tf);
+        let (label, color) = crate::wt_resource_selector::pause_menu_resource_label(cjk);
+        **t = label;
+        *col = TextColor(color);
+    }
 }
 
 /// Pause virtual flight physics while ESC pause menu, SpawnMenu, or any
@@ -543,12 +617,13 @@ fn sync_menu_pause(
     run: Option<Res<crate::roguelike::RoguelikeRun>>,
     wt_maps: Option<Res<crate::wt_maps::WtMapManager>>,
     mut time: ResMut<Time<Virtual>>,
+    cut: Option<Res<crate::roguelike_ui::BattleCut>>,
 ) {
     let rl_ui = run
         .as_ref()
         .is_some_and(|r| r.is_ui_open() && !r.is_death_replay());
     let map_open = wt_maps.as_deref().is_some_and(|m| m.picker_open);
-    let should_pause = menu.open || map_open || spawn.is_some_and(|s| s.choosing) || rl_ui;
+    let should_pause = cut.is_some_and(|c| c.launching) || menu.open || map_open || spawn.is_some_and(|s| s.choosing) || rl_ui;
     if should_pause {
         if !time.is_paused() {
             time.pause();

@@ -1,7 +1,7 @@
 //! A single instanced, alpha-blended draw into the printed world before Bevy UI.
 //! Scene depth is read in the fragment shader so terrain can hide distant effects.
 use super::{Ink, Stamp};
-use crate::lithograph::{PrintPass, PrintSettings};
+use crate::lithograph::{CombatInkPass, PrintPass, PrintSettings};
 use bevy::{
     core_pipeline::{Core3dSystems, schedule::Core3d},
     mesh::VertexBufferLayout,
@@ -56,7 +56,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Render, upload.in_set(RenderSystems::PrepareResources))
         .add_systems(
             Core3d,
-            draw.after(PrintPass).in_set(Core3dSystems::PostProcess),
+            draw.after(PrintPass).in_set(CombatInkPass).in_set(Core3dSystems::PostProcess),
         );
 }
 

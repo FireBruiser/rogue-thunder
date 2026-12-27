@@ -1,6 +1,6 @@
 //! Real-Time Procedural WWII Aviation Audio Engine (44.1 kHz Stereo PCM DSP).
 //!
-//! Zero external crate dependencies — streams low-latency stereo audio directly
+//! Streams low-latency stereo audio directly
 //! to Windows Multimedia Audio (`winmm.dll` `waveOut`) on a dedicated audio
 //! thread, with a clean silent fallback when headless or running unit tests.
 //!
@@ -39,6 +39,27 @@ use crate::menu::GameMenu;
 use crate::p0_probe::AiControlled;
 use crate::roguelike::{RoguelikeRun, RunPhase};
 use crate::wt_audio::{StereoClip, WtEngineProfile, WtGunBank, WtSoundBank};
+
+#[path = "bgm.rs"]
+pub(crate) mod bgm;
+#[path = "motion_audio.rs"]
+mod motion;
+pub(crate) use motion::Cue;
+
+fn slipstream(input: f32, hz: f32, low: &mut f32, high: &mut f32) -> f32 {
+    *low += (TAU * hz / SAMPLE_RATE).clamp(0.02, 0.35) * (input - *low);
+    *high += 0.015 * (*low - *high);
+    *low - *high
+}
+
+fn mechanical_click(t: f32, frac: f32, phase: f32, noise: f32) -> f32 {
+    let clank = if t < 0.025 {
+        (phase * TAU).sin() * (1.0 - t / 0.025) * 0.8
+    } else {
+        0.0
+    };
+    clank + noise * (1.0 - frac).powi(2) * 0.30
+}
 
 pub const SAMPLE_RATE: f32 = 44_100.0;
 const MAX_VOICES: usize = 48;
@@ -133,6 +154,7 @@ pub enum SoundEvent {
     RedoutBreath,
     EngineStart,
     EngineStop,
+    UiMotion(Cue),
     UiClick,
     UiChoose,
     UiMenu,
@@ -148,6 +170,10 @@ pub enum SoundEvent {
 pub struct AudioFlightState {
     pub master_gain: f32,
     pub ui_gain: f32,
+    /// Continuous own-engine and slipstream sounds, independent of warnings and guns.
+    engine_gain: f32,
+    /// None pauses the transport. A silent gain still advances the song.
+    music_gain: Option<f32>,
     pub muted: bool,
     pub time_scale: f32,
     pub engine_kind: EngineKind,
@@ -180,6 +206,8 @@ impl Default for AudioFlightState {
         Self {
             master_gain: 0.0,
             ui_gain: 0.0,
+            engine_gain: 1.0,
+            music_gain: None,
             muted: false,
             time_scale: 1.0,
             engine_kind: EngineKind::V12Inline,
@@ -211,6 +239,8 @@ impl Default for AudioFlightState {
 /// Shared lock-protected mailbox between Bevy ECS and the real-time audio thread.
 struct AudioMailbox {
     state: AudioFlightState,
+    new_track: Option<bgm::Stream>,
+    theme_cue: Option<bgm::ThemeCue>,
     events: VecDeque<SoundEvent>,
     wt_bank: Option<Arc<WtSoundBank>>,
 }
@@ -449,6 +479,8 @@ impl Default for SampleVoice {
 /// Real-time 44.1 kHz WWII aviation DSP & War Thunder FMOD sample engine.
 pub struct AudioSynth {
     rng: u64,
+    music: bgm::Mixer,
+    motion: motion::Bus,
     wt_bank: Option<Arc<WtSoundBank>>,
     // Playhead positions (in frames) for seamless WT continuous audio loops
     wt_eng_pos: [f32; 4],
@@ -477,6 +509,7 @@ pub struct AudioSynth {
     // Smoothed continuous parameters
     smooth_master: f32,
     smooth_ui_master: f32,
+    smooth_engine_gain: f32,
     smooth_rpm: f32,
     smooth_load: f32,
     smooth_ias: f32,
@@ -523,6 +556,8 @@ impl AudioSynth {
     pub fn new() -> Self {
         Self {
             rng: 0xA0D1_0512_BEEF_1945,
+            music: default(),
+            motion: default(),
             wt_bank: None,
             wt_eng_pos: [0.0; 4],
             wt_ab_pos: 0.0,
@@ -548,6 +583,7 @@ impl AudioSynth {
             hit_cooldown_samples: 0,
             smooth_master: 0.0,
             smooth_ui_master: 0.0,
+            smooth_engine_gain: 1.0,
             smooth_rpm: 0.65,
             smooth_load: 0.55,
             smooth_ias: 100.0,
@@ -639,6 +675,10 @@ impl AudioSynth {
     /// Spawn one polyphonic combat / flight / UI SFX voice (authentic War Thunder FMOD
     /// samples when loaded, with clean procedural fallback when running without WT banks).
     pub fn trigger(&mut self, event: SoundEvent) {
+        if let SoundEvent::UiMotion(cue) = event {
+            self.motion.start(cue);
+            return;
+        }
         let jitter = 1.0 + self.noise() * 0.055;
         let pick_idx = (self.rng >> 32) as usize;
 
@@ -648,6 +688,7 @@ impl AudioSynth {
 
         if let Some(bank) = self.wt_bank.clone() {
             match event {
+                SoundEvent::UiMotion(_) => return,
                 SoundEvent::Gunshot {
                     gun_bank,
                     pan,
@@ -887,7 +928,7 @@ impl AudioSynth {
                 }
                 SoundEvent::UiAirfield => {
                     if let Some(ref c) = bank.ui_airfield {
-                        self.spawn_sample_voice(c.clone(), 0.0, 0.66, 1.0, 1.0, true);
+                        self.spawn_sample_voice(c.clone(), 0.0, 0.22, 1.0, 1.0, true);
                         return;
                     }
                 }
@@ -1057,6 +1098,7 @@ impl AudioSynth {
             | SoundEvent::RedoutBreath
             | SoundEvent::EngineStart
             | SoundEvent::EngineStop
+            | SoundEvent::UiMotion(_)
             | SoundEvent::UiClick
             | SoundEvent::UiChoose
             | SoundEvent::UiMenu
@@ -1141,6 +1183,7 @@ impl AudioSynth {
             // Smooth continuous parameters (eliminates clicks / zipper noise)
             self.smooth_master += (target_master - self.smooth_master) * 0.0025;
             self.smooth_ui_master += (target_ui - self.smooth_ui_master) * 0.0030;
+            self.smooth_engine_gain += (state.engine_gain - self.smooth_engine_gain) * 0.0006;
             self.smooth_rpm += (target_rpm - self.smooth_rpm) * 0.0008;
             self.smooth_load += (target_load - self.smooth_load) * 0.0012;
             self.smooth_ias += (state.ias_mps.clamp(0.0, 260.0) - self.smooth_ias) * 0.0010;
@@ -1163,8 +1206,9 @@ impl AudioSynth {
             let ts = self.smooth_time_scale;
             let mut mix_l = 0.0_f32;
             let mut mix_r = 0.0_f32;
-            let mut ui_l = 0.0_f32;
-            let mut ui_r = 0.0_f32;
+            let ui = self.motion.frame(dt, n1, n2);
+            let mut ui_l = ui;
+            let mut ui_r = ui;
 
             // ----------------------------------------------------------------
             // 1. PLAYER WWII PISTON ENGINE, PROP CHOP, WIND, FIRE & HANGAR
@@ -1271,6 +1315,11 @@ impl AudioSynth {
                         mix_r += dr * dg;
                     }
                 }
+
+                // Attenuate the engine and wind only, before adding stall,
+                // overload, enemy, damage and weapon sounds.
+                mix_l *= self.smooth_engine_gain;
+                mix_r *= self.smooth_engine_gain;
 
                 // Authentic War Thunder approaching-stall wing shudder!
                 if self.smooth_stall > 0.015 {
@@ -1453,20 +1502,16 @@ impl AudioSynth {
 
                 let ias_frac = (self.smooth_ias / 165.0).clamp(0.0, 1.55);
                 let wind_gain = (ias_frac * ias_frac) * 0.11 * if state.in_combat { 1.0 } else { 0.22 };
-                let wind_lp_a = (TAU * (420.0 + ias_frac * 650.0) * dt).clamp(0.02, 0.35);
-                self.wind_lp_l += wind_lp_a * (n1 - self.wind_lp_l);
-                self.wind_lp_r += wind_lp_a * (n2 - self.wind_lp_r);
-                self.wind_hp_l += 0.015 * (self.wind_lp_l - self.wind_hp_l);
-                self.wind_hp_r += 0.015 * (self.wind_lp_r - self.wind_hp_r);
-                let wind_l = (self.wind_lp_l - self.wind_hp_l) * wind_gain;
-                let wind_r = (self.wind_lp_r - self.wind_hp_r) * wind_gain;
+                let hz = 420.0 + ias_frac * 650.0;
+                let wind_l = slipstream(n1, hz, &mut self.wind_lp_l, &mut self.wind_hp_l) * wind_gain;
+                let wind_r = slipstream(n2, hz, &mut self.wind_lp_r, &mut self.wind_hp_r) * wind_gain;
 
                 self.buffet_phase = (self.buffet_phase + (32.0 + self.smooth_buffet * 24.0) * dt).fract();
                 let buffet = (self.buffet_phase * TAU).sin() * (0.6 + 0.4 * self.prop_lp) * self.smooth_buffet * 0.16;
 
-                let eng_mix = (engine_body + prop_chop + supercharger + buffet) * 0.92;
-                mix_l += eng_mix + wind_l;
-                mix_r += eng_mix + wind_r;
+                let eng_mix = (engine_body + prop_chop + supercharger) * 0.92;
+                mix_l += (eng_mix + wind_l) * self.smooth_engine_gain + buffet * 0.92;
+                mix_r += (eng_mix + wind_r) * self.smooth_engine_gain + buffet * 0.92;
 
                 if self.smooth_enemy_gain > 0.005 {
                     let e_base = if enemy_radial { 112.0 } else { 142.0 };
@@ -1625,13 +1670,7 @@ impl AudioSynth {
                     }
                     VoiceKind::OverheatClick => {
                         v.phase = (v.phase + 640.0 * dt).fract();
-                        let clank = if t < 0.025 {
-                            (v.phase * TAU).sin() * (1.0 - t / 0.025) * 0.8
-                        } else {
-                            0.0
-                        };
-                        let hiss = vn * (1.0 - frac).powi(2) * 0.30;
-                        clank + hiss
+                        mechanical_click(t, frac, v.phase, vn)
                     }
                 };
 
@@ -1639,9 +1678,10 @@ impl AudioSynth {
                 mix_r += sample * v.gain_r;
             }
 
-            // Master bus gain + crisp UI/radio bus + warm tanh soft-limiter (zero digital clipping!)
-            let out_l = ((mix_l * self.smooth_master + ui_l * self.smooth_ui_master) * 0.88).tanh();
-            let out_r = ((mix_r * self.smooth_master + ui_r * self.smooth_ui_master) * 0.88).tanh();
+            // Music follows real time, independent of the flight and replay buses.
+            let [music_l, music_r] = self.music.frame(state.music_gain, state.muted);
+            let out_l = ((mix_l * self.smooth_master + ui_l * self.smooth_ui_master + music_l) * 0.88).tanh();
+            let out_r = ((mix_r * self.smooth_master + ui_r * self.smooth_ui_master + music_r) * 0.88).tanh();
             out[f * 2] = (out_l * 32_760.0).clamp(-32_767.0, 32_767.0) as i16;
             out[f * 2 + 1] = (out_r * 32_760.0).clamp(-32_767.0, 32_767.0) as i16;
         }
@@ -1810,6 +1850,7 @@ mod winmm_backend {
                         }
                         if let Ok(mut guard) = mailbox.lock() {
                             local_state = guard.state;
+                            synth.music.update(&mut guard);
                             if let Some(bank) = guard.wt_bank.take() {
                                 synth.set_wt_bank(bank);
                             }
@@ -1891,6 +1932,8 @@ impl Plugin for FlightAudioPlugin {
     fn build(&self, app: &mut App) {
         let mailbox = Arc::new(Mutex::new(AudioMailbox {
             state: AudioFlightState::default(),
+            new_track: None,
+            theme_cue: None,
             events: VecDeque::with_capacity(MAX_QUEUED_EVENTS),
             wt_bank: None,
         }));
@@ -1918,6 +1961,9 @@ impl Plugin for FlightAudioPlugin {
             winmm_backend::AudioDriver::start(Arc::clone(&mailbox))
         };
 
+        if driver.is_some() {
+            app.add_plugins(bgm::BgmPlugin);
+        }
         app.init_resource::<AudioEventQueue>()
             .insert_resource(AudioEngineHandle {
                 mailbox,
@@ -1967,6 +2013,8 @@ fn sync_flight_audio(
     run: Option<Res<RoguelikeRun>>,
     replay: Option<Res<DeathReplayState>>,
     weather: Option<Res<crate::wt_weather::WtWeatherState>>,
+    music: Option<Res<bgm::Player>>,
+    cut: Option<Res<crate::roguelike_ui::BattleCut>>,
     handle: Res<AudioEngineHandle>,
     mut queue: ResMut<AudioEventQueue>,
     mut tracker: Local<AudioEdgeTracker>,
@@ -1993,7 +2041,8 @@ fn sync_flight_audio(
     }
 
     // Trigger authentic War Thunder phase / victory / reward / hangar UI sound cues on transitions!
-    if let Some(r) = run.as_deref().filter(|r| r.active) {
+    let under_cover = cut.is_some_and(|c| c.pullback.is_some() || c.launching);
+    if let Some(r) = run.as_deref().filter(|r| r.active && !under_cover) {
         match tracker.last_phase {
             None => {
                 tracker.last_phase = Some(r.phase);
@@ -2001,7 +2050,8 @@ fn sync_flight_audio(
             Some(prev) if prev != r.phase => {
                 tracker.last_phase = Some(r.phase);
                 match r.phase {
-                    RunPhase::InCombat => {
+                    RunPhase::InCombat if prev == RunPhase::BossIntro => {}
+                    RunPhase::BossIntro | RunPhase::InCombat => {
                         queue.push_engine_start();
                         queue.push_ui_airfield();
                     }
@@ -2034,7 +2084,7 @@ fn sync_flight_audio(
 
     let (in_combat, master_gain, time_scale) = match run.as_deref() {
         Some(r) if r.active => match r.phase {
-            RunPhase::InCombat => (true, if menu_open { 0.0 } else { 0.85 }, 1.0),
+            RunPhase::BossIntro | RunPhase::InCombat => (true, if menu_open { 0.0 } else { 0.85 }, 1.0),
             RunPhase::DeathReplay => {
                 let slow = replay.as_deref().is_some_and(|dr| dr.is_slow_mo);
                 (true, if menu_open { 0.0 } else { 0.78 }, if slow { 0.36 } else { 1.0 })
@@ -2057,6 +2107,8 @@ fn sync_flight_audio(
     let mut state = AudioFlightState {
         master_gain,
         ui_gain: 0.85,
+        engine_gain: music.as_deref().map_or(1., bgm::Player::engine_gain),
+        music_gain: music.as_deref().and_then(bgm::Player::gain),
         muted: queue.muted,
         time_scale,
         in_combat,
@@ -2183,7 +2235,15 @@ fn sync_flight_audio(
 
     if let Ok(mut guard) = handle.mailbox.lock() {
         guard.state = state;
+        // Page motion already acknowledges the input. Don't layer an
+        // unrelated menu/selection sound over it in the same frame.
+        let page_sound = queue.pending.iter().any(|ev| matches!(ev, SoundEvent::UiMotion(
+            Cue::Flip | Cue::Paper | Cue::Leaf | Cue::Tear | Cue::Launch | Cue::Withdraw
+        )));
         for ev in queue.pending.drain(..) {
+            if page_sound && matches!(ev, SoundEvent::UiMenu | SoundEvent::UiChoose) {
+                continue;
+            }
             if guard.events.len() >= MAX_QUEUED_EVENTS {
                 guard.events.pop_front();
             }
@@ -2207,6 +2267,26 @@ mod tests {
             })
             .sum();
         (sum_sq / samples.len().max(1) as f64).sqrt() as f32
+    }
+
+    #[test]
+    fn motion_cues_are_quiet_finite_and_use_the_ui_bus() {
+        use Cue::*;
+        let mut audio = AudioSynth::new();
+        let mut state = AudioFlightState { master_gain: 0., ui_gain: 0.85, ..default() };
+        let mut samples = vec![0i16; 2 * 24_000];
+        for cue in [Brush, Lift, Paper, Leaf, Dialog, Flip, Land, Tear, Fly, Stow, Launch, Withdraw, Reveal] {
+            audio.trigger(SoundEvent::UiMotion(cue));
+            audio.render_i16(&state, &mut samples);
+            let peak = samples.iter().map(|x| x.unsigned_abs()).max().unwrap();
+            assert!((200..6000).contains(&peak), "{cue:?} peak {peak}");
+            assert!(samples[44_100..].iter().all(|&s| s == 0));
+        }
+        state.muted = true;
+        audio.render_i16(&state, &mut samples);
+        audio.trigger(SoundEvent::UiMotion(Land));
+        audio.render_i16(&state, &mut samples);
+        assert!(samples.iter().all(|&s| s == 0));
     }
 
     #[test]

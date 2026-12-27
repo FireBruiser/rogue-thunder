@@ -71,13 +71,21 @@ pub(super) fn load(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 
 // 1280 x 720 design units. Anchor to the nearest edge and scale text at its
 // rendered size so the numerals stay sharp on larger or ultrawide screens.
-#[derive(Component)]
+#[derive(Component, PartialEq)]
 pub(crate) struct Dock(pub f32, pub f32, pub f32, pub f32);
 pub(crate) const COACH_DOCK: Dock = Dock(0., -18., 827., 67.);
 pub(super) const OBJECTIVE_DOCK: Dock = Dock(0., 12., 361., 36.);
+/// Just below the coach alerts and clear of the aiming point.
+pub(super) const BVVD_DOCK: Dock = Dock(0., 151., 566., 72.);
 impl Dock {
     pub(crate) fn hit(cjk: bool) -> Self {
         Self(0., 410., if cjk { 295. } else { 421. }, 34.)
+    }
+    pub(super) fn kill(cjk: bool) -> Self {
+        // Share the portrait banner's center line, with room for long bailout reasons.
+        let height = 56.;
+        let top = BVVD_DOCK.1 + (BVVD_DOCK.3 - height) * 0.5;
+        Self(0., top, if cjk { 434. } else { 566. }, height)
     }
     pub(crate) fn rect(&self, view: Vec2, s: f32) -> Rect {
         let x = if self.0 < 0. {
@@ -104,24 +112,28 @@ pub(crate) fn scale(view: Vec2) -> f32 {
     let t = ((base - 1.) / 0.5).clamp(0., 1.);
     base * (0.90 - 0.08 * t)
 }
-#[derive(Component)]
+#[derive(Component, PartialEq)]
 pub(crate) struct PointSize(pub f32);
 
 pub(super) fn resize(
     camera: Query<&Camera, With<crate::camera::ChaseCamera>>,
     mut prev: Local<Vec2>,
-    mut docks: Query<(&Dock, &mut Node)>,
-    mut fonts: Query<(&PointSize, &mut TextFont)>,
+    mut docks: Query<(Ref<Dock>, &mut Node)>,
+    mut fonts: Query<(Ref<PointSize>, &mut TextFont)>,
 ) {
     let Some(view) = camera.single().ok().and_then(Camera::logical_viewport_size) else {
         return;
     };
-    if view == *prev || view.min_element() <= 0. {
+    if view.min_element() <= 0. {
         return;
     }
+    let resized = *prev != view;
     *prev = view;
     let s = scale(view);
     for (dock, mut node) in &mut docks {
+        if !resized && !dock.is_changed() {
+            continue;
+        }
         let r = dock.rect(view, s);
         node.left = px(r.min.x);
         node.top = px(r.min.y);
@@ -129,7 +141,9 @@ pub(super) fn resize(
         node.height = px(r.height());
     }
     for (size, mut font) in &mut fonts {
-        font.font_size = FontSize::Px(size.0 * s);
+        if resized || size.is_changed() {
+            font.font_size = FontSize::Px(size.0 * s);
+        }
     }
 }
 pub(crate) fn field(
@@ -230,6 +244,16 @@ mod tests {
             assert!((view.x - radar.max.x - 17. * s).abs() < 0.01);
             assert!((objective.center().x - view.x * 0.5).abs() < 0.01);
             assert!(objective.intersect(radar).is_empty());
+            let bvvd = BVVD_DOCK.rect(view, s);
+            assert!((bvvd.center().x - view.x * 0.5).abs() < 0.01);
+            assert!(bvvd.min.y > 128. * s && bvvd.max.y < view.y * 0.36);
+            assert!(bvvd.intersect(radar).is_empty());
+            for cjk in [true, false] {
+                let kill = Dock::kill(cjk).rect(view, s);
+                assert!(kill.center().distance(bvvd.center()) < 0.01);
+                assert!(kill.intersect(radar).is_empty());
+                assert!(kill.min.y > 128. * s && kill.max.y < view.y * 0.36);
+            }
             assert!((coach.center().x - view.x * 0.5).abs() < 0.01);
             assert!(damage.max.x + 8. * s < coach.min.x);
             assert!(Dock::hit(true).rect(view, s).min.y > view.y * 0.545);

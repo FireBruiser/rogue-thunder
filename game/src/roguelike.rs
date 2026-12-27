@@ -6,7 +6,7 @@
 //! * **WWII Europe Theater Map (`SectorMap`)**: Slay-the-Spire multi-path DAG over
 //!   real European geography — choose starting bases in **Ireland**, **Corsica**,
 //!   or **North Africa**, fighting through **uniform 10-POI routes** toward
-//!   **Berlin (Final Boss)**!
+//!   **Berlin (Final Boss)** against an early jet flight (BR 7.0–8.0).
 //! * **Pre-combat briefing**: Choose an aircraft in the squadron list, inspect
 //!   the opposing formation and select an entry on the approach chart. Higher
 //!   entries trade speed and closing distance for altitude.
@@ -15,8 +15,8 @@
 //!   guaranteed `+2.0+ BR` slot after Mini-Boss).
 //! * **Repair Hangar (`RepairHangar`)**: Pick one plane in your squadron to either
 //!   **Repair to 100%** OR **Max out an entire Mod Tier (all 3 mods at once)**!
-//! * **Black Market (`BlackMarket`)**: Spend Gold to remove a plane, buy from 3
-//!   same-nation planes (`[-1.0, +2.0] BR`), or buy a full Mod Tier upgrade!
+//! * **Black Market (`BlackMarket`)**: Three aircraft and three perks per visit,
+//!   plus paid tier upgrades and permanent aircraft removal.
 //! * **Death Replay (`DeathReplay`)**: 2s Killer Cam -> looping God's-Eye 10s
 //!   slow-mo replay with instant next-run interrupt!
 
@@ -26,9 +26,19 @@ use openthunder::planes::{self, PlaneRarity};
 use crate::aircraft::{Aircraft, AircraftSpec};
 use crate::damage::{AircraftPart, DamageModel};
 use crate::pilot::CrewSkills;
+use crate::rewards::Award;
 
 /// Uniform route depth: Layer 0 (3 starting theaters) -> Layers 1..=9 -> Layer 10 (Berlin Big Boss).
 pub const MAP_COLUMNS: usize = 11;
+#[derive(Clone, Debug)]
+pub struct GoldEntry {
+    pub reason: [&'static str; 2],
+    pub change: i64,
+    pub balance: u32,
+}
+
+pub const HANGAR_CAPACITY: usize = 6;
+pub const MARKET_SLOTS: usize = 3;
 
 /// 5 Rank I Starter Props (1 per playable nation) selectable in the Hangar Ready Room.
 pub const STARTER_PLANES: [&str; 5] = [
@@ -65,7 +75,7 @@ pub enum RoomTier {
     MiniBoss,
     /// 维修机库 · 选一架飞机修满 100% 或整级升满改装件
     RepairHangar,
-    /// 黑市商店 · 金币购买飞机 / 整级升级 / 拆解删机
+    /// 黑市商店 · 购机、奖励、整级改装和付费拆解
     BlackMarket,
     /// 大Boss · 德国柏林终局决战
     BigBoss,
@@ -108,43 +118,6 @@ impl Objective {
             (Self::Intercept, false) => "Destroy the marked leader",
             (Self::Breakaway, false) => "Score one kill and open 1.2 km, or clear the sky",
             (Self::Sweep, false) => "Eliminate all enemy aircraft",
-        }
-    }
-}
-
-/// A squadron kit can be acquired once per run instead of an aircraft.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FieldKit {
-    Boost, Streamline, Belts, Cooling, Roll, Armour,
-}
-impl FieldKit {
-    const ALL: [Self; 6] = [Self::Boost, Self::Streamline, Self::Belts, Self::Cooling, Self::Roll, Self::Armour];
-
-    pub fn card(self, cjk: bool) -> (&'static str, &'static str) {
-        match (self, cjk) {
-            (Self::Boost, true) => ("超压供油", "抢高更快，滚转稍重。引擎出力 +12%  /  滚转率 -5%"),
-            (Self::Streamline, true) => ("低阻整流罩", "利于高速脱离。阻力 -10%  /  备弹 -12%"),
-            (Self::Belts, true) => ("重型弹链", "短点射更致命。火力 +20%  /  备弹 -18%"),
-            (Self::Cooling, true) => ("风冷枪套", "持续射击更久。散热 +45%  /  阻力 +3%"),
-            (Self::Roll, true) => ("轻量副翼", "左右换向更快。滚转率 +18%  /  机体耐久 -6%"),
-            (Self::Armour, true) => ("座舱背甲", "保护飞行员。飞行员受伤 -30%  /  阻力 +3%"),
-            (Self::Boost, false) => ("Overboost", "Power +12% / roll -5%"),
-            (Self::Streamline, false) => ("Fairings", "Drag -10% / ammo -12%"),
-            (Self::Belts, false) => ("Heavy belts", "Damage +20% / ammo -18%"),
-            (Self::Cooling, false) => ("Cooling jacket", "Cooling +45% / drag +3%"),
-            (Self::Roll, false) => ("Light ailerons", "Roll +18% / HP -6%"),
-            (Self::Armour, false) => ("Cockpit plate", "Pilot damage -30% / drag +3%"),
-        }
-    }
-
-    fn install(self, b: &mut CampaignBuffs) {
-        match self {
-            Self::Boost => { b.power_mult *= 1.12; b.roll_mult *= 0.95; }
-            Self::Streamline => { b.drag_mult *= 0.90; b.ammo_mult *= 0.88; }
-            Self::Belts => { b.damage_mult *= 1.20; b.ammo_mult *= 0.82; }
-            Self::Cooling => { b.cooling_mult *= 1.45; b.drag_mult *= 1.03; }
-            Self::Roll => { b.roll_mult *= 1.18; b.hp_mult *= 0.94; }
-            Self::Armour => { b.pilot_damage_mult *= 0.70; b.drag_mult *= 1.03; }
         }
     }
 }
@@ -205,22 +178,22 @@ impl RoomTier {
                 "Radar: High-energy Ace Squadron\nSpoils: Unlocks next Tech Tree Rank & directly grants next plane on your active line!"
             }
             (RoomTier::RepairHangar, true) => {
-                "设施功能: 盟军前线秘密野战维修机库（免费 1 次整备）\n可选方案: 从机库选 1 架战机 → 【完全修满 100% 耐久】 或 【整级升满一整级 3 件改装】！"
+                "前线维修机库，免费整备一次\n选择全面修复或升级飞机，再进入机库选定一架战机。"
             }
             (RoomTier::RepairHangar, false) => {
-                "Facility: Forward Repair Hangar (1 free service)\nPick 1 squadron plane: Full 100% Repair OR Upgrade 1 entire Mod Tier (all 3 mods)!"
+                "Forward repair hangar (1 free service)\nChoose full repair or a tier upgrade, then select an aircraft."
             }
             (RoomTier::BlackMarket, true) => {
-                "设施功能: 欧洲地下黑市军火商（消耗金币）\n供应物资: ① 本国已解锁科技等级战机三选一 ② 单机购买整级改装 ③ 拆解删除冗余战机"
+                "随机上架 3 架本国战机和 3 项奖励\n可付费整级改装或拆解战机，腾出机库位置"
             }
             (RoomTier::BlackMarket, false) => {
-                "Facility: European Black Market (spend Gold)\nStock: Unlocked-rank same-nation planes, full-tier upgrade, or remove plane"
+                "Three aircraft and three perks per visit\nSpend gold to upgrade or dismantle an aircraft."
             }
             (RoomTier::BigBoss, true) => {
-                "终极目标: 德国柏林核心空域 · 末代螺旋桨最高统帅联队\n进入简报后派出你最强完全体王牌机决战柏林！"
+                "柏林决战 · 早期喷气机编队（BR 7.0–8.0）\n击落旗舰和两架护航机，夺取柏林制空权。"
             }
             (RoomTier::BigBoss, false) => {
-                "Final Objective: Berlin Airspace Command Wing\nDeploy your strongest upgraded superprop for the finale!"
+                "Berlin finale - Early jets (BR 7.0-8.0)\nDestroy the flagship and both escorts to secure Berlin."
             }
         }
     }
@@ -242,6 +215,7 @@ pub struct OwnedAircraft {
     pub plane_name: String,
     /// Full War Thunder modification tier unlocked (`0` = Stock, `1..=4` = Tier I..IV full!).
     pub mod_tier: u8,
+    pub loadout: crate::rewards::Loadout,
     /// Individual installed `WtMod`s (upgrading a full tier installs all 3 mods of that tier).
     pub installed_mods: Vec<WtMod>,
     /// Persistent per-section normalized integrity `[0.0..=1.0]` (`None` = pristine 100%).
@@ -257,6 +231,7 @@ impl OwnedAircraft {
             uid,
             plane_name,
             mod_tier: 0,
+            loadout: Default::default(),
             installed_mods: Vec::new(),
             part_integrity: None,
             sorties: 0,
@@ -421,6 +396,7 @@ impl OwnedAircraft {
             gun.spread *= spd_m;
             gun.ammo = ((gun.ammo as f32) * ammo_m).round() as u32;
         }
+        self.loadout.apply(spec);
     }
 
     pub fn apply_carryover(&self, buffs: &CampaignBuffs, ac: &mut Aircraft, dmg: &mut DamageModel) {
@@ -510,6 +486,7 @@ pub struct ActiveEncounter {
     pub subtitle_zh: String,
     pub subtitle_ascii: String,
     pub enemies: Vec<EncounterEnemy>,
+    #[allow(dead_code)]
     pub bonus_dmg_on_win: f32,
     pub bonus_gold_on_win: u32,
 }
@@ -882,13 +859,20 @@ pub struct MiniBossDirectGrant {
     pub line_name_ascii: &'static str,
     pub newly_unlocked_rank: Option<u8>,
     pub fallback_upgraded_tier: Option<u8>,
+    pub salvage_gold: u32,
 }
 
 #[derive(Clone, Debug)]
 pub struct ShopPlaneOffer {
     pub plane_name: &'static str,
     pub br: f32,
-    pub br_delta: f32,
+    pub price: u32,
+    pub purchased: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ShopRewardOffer {
+    pub perk: crate::rewards::Perk,
     pub price: u32,
     pub purchased: bool,
 }
@@ -896,10 +880,7 @@ pub struct ShopPlaneOffer {
 #[derive(Clone, Debug, Default)]
 pub struct BlackMarketStock {
     pub plane_offers: Vec<ShopPlaneOffer>,
-    pub selected_upgrade_uid: Option<u64>,
-    pub selected_remove_uid: Option<u64>,
-    pub upgrades_bought_here: u32,
-    pub removal_used_here: bool,
+    pub reward_offers: Vec<ShopRewardOffer>,
 }
 
 // ============================================================================
@@ -1218,22 +1199,67 @@ impl EventTone {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpecialCombatKind {
+    ConvoyRaid,
+    RadioAmbush,
+    BomberRescue,
+}
+
+#[derive(Clone, Debug)]
+pub struct SpecialCombatSpoils {
+    #[allow(dead_code)]
+    pub kind: SpecialCombatKind,
+    pub reward_perk: Option<crate::rewards::Perk>,
+    pub random_pod: bool,
+    pub full_repair_squad: bool,
+    pub jam_escort: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum EventEffect {
-    UpgradeActiveTierAndGold { bonus_gold: u32 },
-    PilotCockpitArmor { mult: f32, g_bonus: f32 },
-    PermanentPower { mult: f32, hull_delta: f32 },
-    PermanentFirepower { dmg_mult: f32, spread_mult: f32, roll_mult: f32 },
-    PermanentAirframe { hp_mult: f32, roll_mult: f32, drag_mult: f32 },
-    PermanentCoolingAmmo { cooling_mult: f32, ammo_mult: f32 },
-    GrantGold { amount: u32 },
-    PrototypeNationDrop,
-    HullRepair { frac: f32 },
-    FlakDamageOnly { dmg_frac: f32 },
-    NextRoomPenalty { power_mult: f32, ammo_mult: f32, alt_bonus_m: f32, hull_delta: f32 },
-    RiskRaidLoot { dmg_frac: f32, bonus_dmg: f32, bonus_gold: u32 },
-    ScoutRadio,
-    TriggerAmbushFight { bonus_dmg_on_win: f32, bonus_gold_on_win: u32 },
+    /// Acquire a specific perk (optionally costing gold, active hull wear, or scrapping lowest-BR reserve plane).
+    AcquirePerk {
+        perk: crate::rewards::Perk,
+        gold_cost: u32,
+        hull_cost: f32,
+        scrap_lowest_plane: bool,
+    },
+    /// Top up all depleted/partial pods and re-issue the last spent consumable pod for gold.
+    RefillPods { gold_cost: u32 },
+    /// Grant a random unowned pod (for gold or active hull risk; falls back to gold if all pods owned).
+    GrantRandomPod { gold_cost: u32, hull_cost: f32, fallback_gold: u32 },
+    /// Grant gold (optionally with hull damage on active or lowest-BR reserve aircraft, and optional healing).
+    GrantGold { amount: u32, hull_cost: f32, target_reserve: bool, repair_frac: f32 },
+    /// Pay gold (up to balance if `cap_to_balance`) to safely bypass a hazard with optional repair.
+    PayGoldSafe { gold_cost: u32, cap_to_balance: bool, repair_frac: f32 },
+    /// Repair active plane or entire squadron (optionally costing gold).
+    RepairSquadron { frac: f32, whole_squadron: bool, gold_cost: u32 },
+    /// Upgrade active aircraft +1 full WT mod tier (with optional hull wear or bonus full squadron repair).
+    UpgradeActiveTier { hull_cost: f32, full_repair_squad: bool },
+    /// Dismantle lowest-BR reserve aircraft to fully repair active aircraft AND upgrade +1 full WT tier!
+    OrganTransplant,
+    /// Install a featured unowned Airframe perk directly onto the lowest-BR aircraft in the squadron.
+    SuperchargeLowestPlane { perk: crate::rewards::Perk },
+    /// Open a same-nation tech-tree draft (optionally trading in lowest-BR reserve plane or paying gold).
+    AircraftDraft { gold_cost: u32, trade_lowest_plane: bool, bonus_gold: u32 },
+    /// Transparent 70/30 smuggler crate gamble: 70% get `perk`, 30% refund + 25% repair.
+    MysteryCrate { perk: crate::rewards::Perk, gold_cost: u32, refund_gold: u32 },
+    /// Suppress next ace escort by paying gold (and optional reserve scout wear).
+    JamAceEscort { gold_cost: u32, reserve_wear: f32 },
+    /// Spend owned Missile pod to scatter ambushers without combat -> full squadron repair + gold.
+    MissileDeterrence { bonus_gold: u32 },
+    /// Safe zero-cost bypass.
+    LeaveQuietly,
+    /// Launch a special high-stakes combat encounter with concrete asset spoils on victory.
+    TriggerSpecialCombat {
+        kind: SpecialCombatKind,
+        bonus_gold: u32,
+        reward_perk: Option<crate::rewards::Perk>,
+        random_pod: bool,
+        full_repair_squad: bool,
+        jam_escort: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -1244,7 +1270,20 @@ pub struct EventChoice {
     pub effect_ascii: String,
     pub flavor_zh: String,
     pub is_risky: bool,
+    pub is_blue: bool,
     pub effect: EventEffect,
+}
+
+impl EventChoice {
+    pub fn preview_perk(&self) -> Option<crate::rewards::Perk> {
+        match self.effect {
+            EventEffect::AcquirePerk { perk, .. }
+            | EventEffect::SuperchargeLowestPlane { perk }
+            | EventEffect::MysteryCrate { perk, .. } => Some(perk),
+            EventEffect::TriggerSpecialCombat { reward_perk, .. } => reward_perk,
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1274,6 +1313,7 @@ pub struct CampaignBuffs {
     pub next_room_power_mult: f32,
     pub next_room_ammo_mult: f32,
     pub next_room_alt_bonus_m: f32,
+    #[allow(dead_code)]
     pub badges: Vec<String>,
 }
 
@@ -1429,6 +1469,8 @@ pub enum RunPhase {
     RandomEvent,
     /// Squadron selection, interactive approach chart and enemy formation.
     Briefing,
+    /// Boss close-up. Flight, weapons and damage stay paused until the chase camera takes over.
+    BossIntro,
     /// Active 3D Air Combat.
     InCombat,
     /// Post-Combat Victory Reward (Gold + 3 same-nation aircraft to ADD to Hangar!).
@@ -1445,6 +1487,16 @@ pub enum RunPhase {
     RunDefeat,
 }
 
+/// A tentative UI choice. Only an explicit confirmation resolves it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RewardChoice {
+    Event(usize),
+    Aircraft(usize),
+    Salvage,
+    ShopAircraft(usize),
+    ShopPilot(usize),
+}
+
 /// Complete persistent state for one WWII Europe Squadron Roguelike Run.
 #[derive(Resource, Clone, Debug)]
 pub struct RoguelikeRun {
@@ -1456,6 +1508,7 @@ pub struct RoguelikeRun {
     // --- Nation-Locked Squadron Hangar Collection & 3-Rank Tech Tree Gate ---
     pub nation: &'static str,
     pub squadron: Vec<OwnedAircraft>,
+    pub inventory: crate::rewards::Inventory,
     pub active_aircraft_idx: usize,
     pub next_aircraft_uid: u64,
     pub preferred_uid: Option<u64>,
@@ -1469,6 +1522,7 @@ pub struct RoguelikeRun {
 
     // --- Economy & Elapsed Campaign Time (no time limit!) ---
     pub gold: u32,
+    pub ledger: Vec<GoldEntry>,
     pub last_gold_earned: u32,
     pub removals_purchased: u32,
     pub campaign_elapsed_secs: f32,
@@ -1479,17 +1533,20 @@ pub struct RoguelikeRun {
     pub selected_node: Option<usize>,
     pub active_encounter: Option<ActiveEncounter>,
     pub active_event: Option<ActiveEvent>,
-    pub selected_event_idx: usize,
+    pub pending_reward: Option<RewardChoice>,
     pub seen_variants: Vec<u32>,
     pub objective: Objective,
-    pub field_offer: Option<FieldKit>,
-    pub field_kits: Vec<FieldKit>,
     pub seen_events: Vec<u32>,
     pub rooms_cleared: u32,
     pub events_visited: u32,
     pub kills: u32,
     pub mini_bosses_defeated: u32,
     pub defeat_cause: String,
+    /// Tracks Repair Hangar service usage (Quartermaster allows 1 Repair + 1 Upgrade per visit).
+    pub hangar_repaired: bool,
+    pub hangar_upgraded: bool,
+    /// Optional concrete spoils granted upon winning an event-triggered combat encounter.
+    pub pending_combat_spoils: Option<SpecialCombatSpoils>,
 
     // --- Pre-combat briefing plan ---
     pub briefing: BriefingPlan,
@@ -1497,7 +1554,6 @@ pub struct RoguelikeRun {
     // --- Post-Combat Aircraft Drop / Mini-Boss Direct Grant, Repair Hangar & Black Market ---
     pub reward_choices: Vec<PlaneDropOffer>,
     pub pending_miniboss_grant: Option<MiniBossDirectGrant>,
-    pub selected_reward_idx: usize,
     pub hangar_selected_uid: Option<u64>,
     pub shop: BlackMarketStock,
 
@@ -1507,6 +1563,8 @@ pub struct RoguelikeRun {
 
     // --- Signals Consumed by Encounter Manager (`p0_probe.rs`) ---
     pub pending_launch_encounter: bool,
+    /// Number of kills locked in while the final confirmation is still visible.
+    pub pending_victory: Option<u32>,
     pub pending_hangar_refresh: bool,
 }
 
@@ -1539,6 +1597,7 @@ impl RoguelikeRun {
             rng_state: (seed ^ 0x9E37_79B9_7F4A_7C15) | 1,
             nation,
             squadron: vec![starter],
+            inventory: Default::default(),
             active_aircraft_idx: 0,
             next_aircraft_uid: 2,
             preferred_uid: None,
@@ -1547,6 +1606,7 @@ impl RoguelikeRun {
             player_plane: start_plane,
             unlocked_tech_rank: 1,
             gold: 30,
+            ledger: vec![GoldEntry { reason: ["初始军费", "Starting funds"], change: 30, balance: 30 }],
             last_gold_earned: 0,
             removals_purchased: 0,
             campaign_elapsed_secs: 0.0,
@@ -1555,26 +1615,27 @@ impl RoguelikeRun {
             selected_node: first_sel,
             active_encounter: None,
             active_event: None,
-            selected_event_idx: 0,
+            pending_reward: None,
             seen_variants: Vec::new(),
             objective: Objective::Sweep,
-            field_offer: None,
-            field_kits: Vec::new(),
             seen_events: Vec::new(),
             rooms_cleared: 0,
             events_visited: 0,
             kills: 0,
             mini_bosses_defeated: 0,
             defeat_cause: String::new(),
+            hangar_repaired: false,
+            hangar_upgraded: false,
+            pending_combat_spoils: None,
             briefing: BriefingPlan::default(),
             reward_choices: Vec::new(),
             pending_miniboss_grant: None,
-            selected_reward_idx: 0,
             hangar_selected_uid: Some(1),
             shop: BlackMarketStock::default(),
             buffs: CampaignBuffs::default(),
             status_banner: String::new(),
             pending_launch_encounter: false,
+            pending_victory: None,
             pending_hangar_refresh: false,
         };
         if initial_phase == RunPhase::OpeningEvent {
@@ -1630,7 +1691,20 @@ impl RoguelikeRun {
         }
     }
 
-    pub fn add_plane_to_squadron(&mut self, plane_name: &str) -> u64 {
+    fn change_gold(&mut self, delta: i64, reason: [&'static str; 2]) {
+        if delta == 0 { return; }
+        self.gold = u32::try_from(i64::from(self.gold) + delta).expect("valid campaign balance");
+        self.ledger.push(GoldEntry { reason, change: delta, balance: self.gold });
+    }
+
+    pub fn hangar_full(&self) -> bool {
+        self.squadron.len() >= HANGAR_CAPACITY
+    }
+
+    pub fn add_plane_to_squadron(&mut self, plane_name: &str) -> Option<u64> {
+        if self.hangar_full() {
+            return None;
+        }
         let uid = self.next_aircraft_uid;
         self.next_aircraft_uid += 1;
         self.squadron.push(OwnedAircraft::new(uid, plane_name.to_string()));
@@ -1640,7 +1714,7 @@ impl RoguelikeRun {
             self.player_plane = plane_name.to_string();
         }
         self.pending_hangar_refresh = true;
-        uid
+        Some(uid)
     }
 
     /// Highest War Thunder BR among all aircraft currently in the Squadron Hangar.
@@ -1731,8 +1805,39 @@ impl RoguelikeRun {
         ((self.next_rand() >> 40) as f32) / ((1u64 << 24) as f32)
     }
 
+    pub fn red_baron_br_gap(&self) -> f32 {
+        if self.inventory.pilot != Some(crate::rewards::Perk::RedBaron) {
+            return 0.0;
+        }
+        let max_enemy_br = self
+            .active_encounter
+            .as_ref()
+            .and_then(|e| {
+                e.enemies
+                    .iter()
+                    .map(|foe| plane_br(foe.plane_name))
+                    .reduce(f32::max)
+            })
+            .unwrap_or(0.0);
+        (max_enemy_br - self.active_aircraft().br()).max(0.0)
+    }
+
     pub fn apply_upgrades_to_spec(&self, spec: &mut AircraftSpec) {
         self.active_aircraft().apply_upgrades_to_spec(&self.buffs, spec);
+        let gap = self.red_baron_br_gap();
+        if gap > 0.01 {
+            let pwr = (1.0 + 0.18 * gap).min(2.40);
+            let dmg = (1.0 + 0.30 * gap).min(3.20);
+            let roll = (1.0 + 0.12 * gap).min(2.00);
+            spec.max_power *= pwr;
+            spec.static_thrust *= pwr;
+            spec.roll_rate *= roll;
+            spec.max_ias *= (1.0 + 0.08 * gap).min(1.65);
+            spec.g_limit += (0.65 * gap).min(4.5);
+            for gun in &mut spec.guns {
+                gun.damage *= dmg;
+            }
+        }
     }
 
     pub fn apply_to_crew(&self, crew: &mut CrewSkills) {
@@ -1740,59 +1845,102 @@ impl RoguelikeRun {
     }
 
     pub fn apply_carryover_to_player(&self, ac: &mut Aircraft, dmg: &mut DamageModel) {
+        use crate::rewards::Perk;
         self.active_aircraft().apply_carryover(&self.buffs, ac, dmg);
+        let mods = &self.active_aircraft().loadout.mods;
+        ac.kit.pilot = self.inventory.pilot;
+        ac.kit.pod = self.active_aircraft().loadout.pod;
+        ac.kit.running = ac.kit.pod.is_some_and(|s| s.perk == Perk::Booster && s.seconds < 60.);
+        ac.kit.proximity = mods.contains(&Perk::Proximity);
+        ac.kit.stalinium = mods.contains(&Perk::Stalinium);
+        ac.kit.cryo = mods.contains(&Perk::Cryo);
+        ac.kit.alloy = mods.contains(&Perk::Alloy);
+        ac.kit.comet_saves = if self.inventory.pilot == Some(Perk::RedComet) { 2 } else { 0 };
+        ac.kit.red_baron_gap = self.red_baron_br_gap();
+        ac.kit.dodge_rng = (self.seed ^ (self.rooms_cleared as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03)) | 1;
+        dmg.stalinium_guard = ac.kit.stalinium;
+        dmg.stalinium_saved = false;
+        dmg.stalinium_flash = 0.0;
+        if self.inventory.pilot == Some(Perk::Star) {
+            dmg.pilot_damage_mult = 0.;
+        }
+    }
+
+    /// Martin-Baker mid-air ejection hot-swap: scrap the downed aircraft (rescuing any unspent
+    /// ventral pod onto the hangar rack) and immediately switch to the best surviving reserve plane!
+    pub fn martin_baker_hot_swap(&mut self, dying_ac: &Aircraft) -> Option<(String, String, usize)> {
+        if self.inventory.pilot != Some(crate::rewards::Perk::MartinBaker) || self.squadron.len() <= 1 {
+            return None;
+        }
+        self.finish_pod(dying_ac);
+        let old_idx = self.active_aircraft_idx.min(self.squadron.len() - 1);
+        let lost = self.squadron.remove(old_idx);
+        if let Some(store) = lost.loadout.pod {
+            self.inventory.rack.push(store);
+        }
+        if self.preferred_uid == Some(lost.uid) {
+            self.preferred_uid = None;
+        }
+        // Pick the healthiest highest-BR reserve aircraft to deploy immediately!
+        let next_idx = self
+            .squadron
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let sa = (a.tech_rank() as f32) * 140.0
+                    + a.br() * 80.0
+                    + (a.mod_tier as f32) * 30.0
+                    + a.hull_percent(&self.buffs) as f32 * 2.6;
+                let sb = (b.tech_rank() as f32) * 140.0
+                    + b.br() * 80.0
+                    + (b.mod_tier as f32) * 30.0
+                    + b.hull_percent(&self.buffs) as f32 * 2.6;
+                sa.total_cmp(&sb)
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        self.active_aircraft_idx = next_idx;
+        self.squadron[next_idx].sorties += 1;
+        // If the arriving reserve has no pod mounted and we rescued one onto the rack, mount it!
+        if self.squadron[next_idx].loadout.pod.is_none() && !self.inventory.rack.is_empty() {
+            let rescued = self.inventory.rack.pop().unwrap();
+            self.squadron[next_idx].loadout.pod = Some(rescued);
+        }
+        let next_name = self.squadron[next_idx].plane_name.clone();
+        self.player_plane = next_name.clone();
+        self.inventory.chaff_blind = 0.0;
+        let remaining_reserves = self.squadron.len().saturating_sub(1);
+        Some((lost.plane_name, next_name, remaining_reserves))
     }
 
     // ------------------------------------------------------------------------
     // Opening Positive Event (3 Upgrades Before Choosing European Theater!)
     // ------------------------------------------------------------------------
 
+    fn sample_perks(&mut self, count: usize) -> Vec<crate::rewards::Perk> {
+        let mut pool: Vec<_> = crate::rewards::BOOK.iter().map(|e| e.perk)
+            .filter(|&p| self.can_take(p)).collect();
+        (0..count.min(pool.len())).map(|_| {
+            let index = self.rand_usize(pool.len());
+            pool.swap_remove(index)
+        }).collect()
+    }
+
+    fn draw_perks(&mut self, count: usize) -> Vec<EventChoice> {
+        self.sample_perks(count).into_iter().map(|p| p.choice()).collect()
+    }
+
     pub fn roll_opening_event(&mut self) {
-        let scenario_idx = self.rand_usize(4);
-        let (title_zh, title_ascii, narrative_zh, narrative_ascii) = match scenario_idx {
-            0 => (
-                "战前有利奇遇 · 欧洲战区总司令部先遣嘉奖",
-                "OPENING BLESSING: European HQ Allocation",
-                "在从布列塔尼、比斯开湾或伊比利亚发起反攻柏林的行动前，战区司令部为你批准了一项优先中队强化。请从三项方案中任选其一！",
-                "Before launching your strike toward Berlin, HQ authorizes 1 of 3 permanent squadron upgrades!",
-            ),
-            1 => (
-                "战前有利奇遇 · 传奇教官临行特训",
-                "OPENING BLESSING: Ace Instructor Pre-Flight",
-                "一位击落过 40 架敌机的老王牌在停机坪拦下了你的中队，亲自调校座机与座舱防护。任选一项开局强化！",
-                "A legendary 40-kill ace meets your squadron on the tarmac. Claim 1 of 3 opening perks!",
-            ),
-            2 => (
-                "战前有利奇遇 · 后勤总站秘密增配",
-                "OPENING BLESSING: Secret Depot Shipment",
-                "夜航运输机卸下了几箱实验型航空部件与军费补给。趁出击前挑走最契合你战术风格的一套装备！",
-                "A midnight transport dropped experimental parts & war funds. Pick 1 of 3 upgrades!",
-            ),
-            _ => (
-                "战前有利奇遇 · 情报局前线专项支援",
-                "OPENING BLESSING: Intel Wing Tactical Support",
-                "情报部门已标出通往柏林的欧洲空域防线与秘密黑市位置，并为你的中队附赠了一项战前专项支援！",
-                "Intel mapped the corridors to Berlin and delivered a tactical support package. Pick 1 of 3!",
-            ),
-        };
-
-        let mut pool = opening_blessing_pool();
-        for i in (1..pool.len()).rev() {
-            let j = self.rand_usize(i + 1);
-            pool.swap(i, j);
-        }
-        pool.truncate(3);
-
+        let choices = self.draw_perks(3);
         self.active_event = Some(ActiveEvent {
-            event_id: 900 + scenario_idx as u32,
+            event_id: 900,
             tone: EventTone::Positive,
-            title_zh: title_zh.into(),
-            title_ascii: title_ascii.into(),
-            narrative_zh: narrative_zh.into(),
-            narrative_ascii: narrative_ascii.into(),
-            choices: pool,
+            title_zh: "开局奖励".into(), title_ascii: "Opening rewards".into(),
+            narrative_zh: "任选一项，带入本次战役。".into(),
+            narrative_ascii: "Choose one reward for this campaign.".into(),
+            choices,
         });
-        self.selected_event_idx = 0;
+        self.pending_reward = None;
         self.phase = RunPhase::OpeningEvent;
     }
 
@@ -1811,10 +1959,11 @@ impl RoguelikeRun {
         let tier = node.tier;
         let col = node.col;
         self.objective = Objective::Sweep;
-        self.field_offer = None;
+        self.pending_combat_spoils = None;
         node.visited = true;
 
         self.current_node = Some(node_id);
+        self.pending_reward = None;
         self.selected_node = None;
         self.status_banner.clear();
 
@@ -1824,11 +1973,12 @@ impl RoguelikeRun {
                 let evt = self.roll_random_event(col);
                 self.seen_events.push(evt.event_id);
                 self.active_event = Some(evt);
-                self.selected_event_idx = 0;
                 self.phase = RunPhase::RandomEvent;
                 true
             }
             RoomTier::RepairHangar => {
+                self.hangar_repaired = false;
+                self.hangar_upgraded = false;
                 self.hangar_selected_uid = self
                     .squadron
                     .iter()
@@ -1893,8 +2043,19 @@ impl RoguelikeRun {
         if self.phase != RunPhase::Briefing {
             return;
         }
+        self.inventory.stop = 0.;
+        self.inventory.stop_used = false;
+        self.inventory.chaff_blind = 0.;
+        self.inventory.combat_toast_timer = 0.;
+        self.pending_victory = None;
         self.active_aircraft_mut().sorties += 1;
-        self.phase = RunPhase::InCombat;
+        self.phase = if self.active_encounter.as_ref().is_some_and(|enc| {
+            matches!(enc.tier, RoomTier::MiniBoss | RoomTier::BigBoss) && !enc.enemies.is_empty()
+        }) {
+            RunPhase::BossIntro
+        } else {
+            RunPhase::InCombat
+        };
         self.pending_hangar_refresh = false;
         self.pending_launch_encounter = true;
     }
@@ -2016,7 +2177,7 @@ impl RoguelikeRun {
 
         self.pending_miniboss_grant = None;
         self.reward_choices = offers;
-        self.selected_reward_idx = 0;
+        self.pending_reward = None;
     }
 
     /// Mini-Boss direct Tech-Tree promotion (NO 3-pick lottery!):
@@ -2061,14 +2222,15 @@ impl RoguelikeRun {
         }
 
         self.reward_choices.clear();
-        self.selected_reward_idx = 0;
+        self.pending_reward = None;
 
-        if let Some(target) = chosen {
+        if let Some(target) = chosen.filter(|_| !self.hangar_full()) {
             let line_meta = nation_lines
                 .iter()
                 .find(|l| l.line_idx == target.line_idx)
                 .copied();
-            self.add_plane_to_squadron(target.plane_id);
+            let uid = self.add_plane_to_squadron(target.plane_id).expect("free hangar slot");
+            self.inventory.history.push(Award::Plane { uid, name: target.plane_id });
             self.pending_miniboss_grant = Some(MiniBossDirectGrant {
                 from_plane: active_name,
                 granted_plane: target.plane_id,
@@ -2077,23 +2239,32 @@ impl RoguelikeRun {
                 line_name_ascii: line_meta.map_or("Research Line", |l| l.name_ascii),
                 newly_unlocked_rank,
                 fallback_upgraded_tier: None,
+                salvage_gold: 0,
             });
         } else {
-            // Entire nation tech tree already owned up to Rank III pinnacle: award +1 free Full Mod Tier!
+            // Never replace an owned plane. Keep the rank unlock even at capacity.
             let upg = self.active_aircraft_mut().upgrade_full_tier();
+            let salvage_gold = if upg.is_none() { 20 } else { 0 };
+            self.change_gold(i64::from(salvage_gold), ["王牌战备件回收", "Ace salvage"]);
             let line_meta = nation_lines
                 .iter()
                 .find(|l| l.line_idx == active_line_idx)
                 .copied();
             let current_static = planes::find(&active_name).map_or(STARTER_PLANES[0], |p| p.id);
+            if let Some(tier) = upg {
+                self.inventory.history.push(Award::Upgrade {
+                    uid: self.active_aircraft().uid, name: current_static, tier,
+                });
+            }
             self.pending_miniboss_grant = Some(MiniBossDirectGrant {
                 from_plane: active_name,
                 granted_plane: current_static,
-                granted_rank: self.unlocked_tech_rank,
+                granted_rank: self.active_aircraft().tech_rank(),
                 line_name_zh: line_meta.map_or("主研发线", |l| l.name_zh),
                 line_name_ascii: line_meta.map_or("Research Line", |l| l.name_ascii),
                 newly_unlocked_rank,
                 fallback_upgraded_tier: upg,
+                salvage_gold,
             });
         }
     }
@@ -2112,16 +2283,18 @@ impl RoguelikeRun {
                 .newly_unlocked_rank
                 .map(|r| format!("  |  科技树已解锁至 {}！", planes::rank_label(r, true)))
                 .unwrap_or_default();
-            if let Some(t) = grant.fallback_upgraded_tier {
+            if grant.salvage_gold > 0 {
+                format!("战机已满改，回收备件 +{} G  {}", grant.salvage_gold, rank_msg)
+            } else if let Some(t) = grant.fallback_upgraded_tier {
                 format!(
-                    "★ 王牌晋升：{} 已为本线顶级战机，免费升满至 {} 级改装！{}",
-                    grant.granted_plane, t, rank_msg
+                    "★ 王牌晋升：{} 免费升至 {} 级改装！{}",
+                    planes::display_name(grant.granted_plane, true), t, rank_msg
                 )
             } else {
                 format!(
                     "★ 科技树直通晋升：{} → {} [{}] 已直接编入机库！{}",
-                    grant.from_plane,
-                    grant.granted_plane,
+                    planes::display_name(&grant.from_plane, true),
+                    planes::display_name(grant.granted_plane, true),
                     planes::rank_label(grant.granted_rank, true),
                     rank_msg
                 )
@@ -2142,11 +2315,14 @@ impl RoguelikeRun {
         let Some(offer) = self.reward_choices.get(idx).cloned() else {
             return;
         };
-        self.add_plane_to_squadron(offer.plane_name);
+        let Some(uid) = self.add_plane_to_squadron(offer.plane_name) else {
+            return;
+        };
+        self.inventory.history.push(Award::Plane { uid, name: offer.plane_name });
         self.reward_choices.clear();
         let banner = format!(
             "★ 新机入库：{} [{} · BR {:.1}] 已编入你的中队机库（当前共 {} 架）！",
-            offer.plane_name,
+            planes::display_name(offer.plane_name, true),
             planes::rank_label(offer.tech_rank, true),
             offer.br,
             self.squadron.len()
@@ -2160,16 +2336,31 @@ impl RoguelikeRun {
             self.acknowledge_miniboss_grant();
             return;
         }
-        self.gold += 20;
+        self.change_gold(20, ["战后备件回收", "Salvage"]);
         self.reward_choices.clear();
         self.return_to_route_map("跳过收编新机，回收航空备件获得额外 +20 金币！".into());
     }
 
     // ------------------------------------------------------------------------
-    // Forward Repair Hangar POI (Req #3 — Repair 100% OR Upgrade 1 Full Tier!)
+    // Forward Repair Hangar POI (Repair 100% OR Upgrade 1 Full Tier; Quartermaster gets BOTH!)
     // ------------------------------------------------------------------------
 
+    pub fn has_quartermaster(&self) -> bool {
+        self.inventory.pilot == Some(crate::rewards::Perk::Quartermaster)
+    }
+
+    pub fn hangar_can_repair(&self) -> bool {
+        !self.hangar_repaired && self.squadron.iter().any(|a| a.is_damaged(&self.buffs))
+    }
+
+    pub fn hangar_can_upgrade(&self) -> bool {
+        !self.hangar_upgraded && self.squadron.iter().any(|a| a.can_upgrade_tier())
+    }
+
     pub fn hangar_repair_aircraft(&mut self, uid: u64) -> bool {
+        if self.hangar_repaired {
+            return false;
+        }
         let Some(plane) = self.squadron.iter_mut().find(|a| a.uid == uid) else {
             return false;
         };
@@ -2178,12 +2369,26 @@ impl RoguelikeRun {
         }
         plane.repair_full();
         let name = plane.plane_name.clone();
+        self.hangar_repaired = true;
+        if self.has_quartermaster() && self.hangar_can_upgrade() {
+            self.status_banner = format!(
+                "★ 老地勤总管：{} 已修满 100%！还可再免费升级一架战机！",
+                planes::display_name(&name, true)
+            );
+            return true;
+        }
         self.mark_current_node_cleared();
-        self.return_to_route_map(format!("★ 维修机库整备完成：{} 已完全修复至 100% 耐久！", name));
+        self.return_to_route_map(format!(
+            "★ 维修机库整备完成：{} 已完全修复至 100% 耐久！",
+            planes::display_name(&name, true)
+        ));
         true
     }
 
     pub fn hangar_upgrade_aircraft(&mut self, uid: u64) -> bool {
+        if self.hangar_upgraded {
+            return false;
+        }
         let Some(plane) = self.squadron.iter_mut().find(|a| a.uid == uid) else {
             return false;
         };
@@ -2191,11 +2396,21 @@ impl RoguelikeRun {
             return false;
         };
         let name = plane.plane_name.clone();
-        self.mark_current_node_cleared();
+        self.hangar_upgraded = true;
         let spaded = if new_tier >= 4 { "【★完全体达成!】" } else { "" };
+        if self.has_quartermaster() && self.hangar_can_repair() {
+            self.status_banner = format!(
+                "★ 老地勤总管：{} 升至 {} 级全满{spaded}！还可再免费修满一架受损战机！",
+                planes::display_name(&name, true),
+                new_tier
+            );
+            return true;
+        }
+        self.mark_current_node_cleared();
         self.return_to_route_map(format!(
             "★ 机库整级改装完成：{} 晋升至 {} 级全满（3项改装同步装机）{spaded}！",
-            name, new_tier
+            planes::display_name(&name, true),
+            new_tier
         ));
         true
     }
@@ -2219,7 +2434,8 @@ impl RoguelikeRun {
     }
 
     pub fn shop_remove_cost(&self) -> u32 {
-        45 + self.removals_purchased * 15
+        let base = 45 + self.removals_purchased * 15;
+        if self.has_quartermaster() { base / 2 } else { base }
     }
 
     fn roll_black_market_stock(&mut self) {
@@ -2252,13 +2468,13 @@ impl RoguelikeRun {
                 bucket.swap(i, j);
             }
         }
-        let mut picks: Vec<&'static str> = Vec::with_capacity(3);
+        let mut picks: Vec<&'static str> = Vec::with_capacity(MARKET_SLOTS);
         for p in unowned_top
             .into_iter()
             .chain(unowned_low.into_iter())
             .chain(owned_unlocked.into_iter())
         {
-            if picks.len() >= 3 {
+            if picks.len() >= MARKET_SLOTS {
                 break;
             }
             if !picks.contains(&p) {
@@ -2277,55 +2493,86 @@ impl RoguelikeRun {
                 ShopPlaneOffer {
                     plane_name: p,
                     br,
-                    br_delta: delta,
                     price,
                     purchased: false,
                 }
             })
             .collect();
 
-        let default_upg = self
-            .squadron
-            .iter()
-            .find(|a| a.can_upgrade_tier())
-            .map(|a| a.uid);
-        let default_rem = self
-            .squadron
-            .iter()
-            .min_by(|a, b| a.br().total_cmp(&b.br()))
-            .map(|a| a.uid);
+        use crate::rewards::{BOOK, Kind};
+        let mut perks = self.sample_perks(MARKET_SLOTS);
+        // A near-complete collection can exhaust the pool. Prefer mods for
+        // another aircraft, then fill unavailable slots without duplicates.
+        if perks.len() < MARKET_SLOTS {
+            let mut rest: Vec<_> = BOOK.iter().map(|e| e.perk)
+                .filter(|p| !perks.contains(p)).collect();
+            for i in (1..rest.len()).rev() {
+                let j = self.rand_usize(i + 1);
+                rest.swap(i, j);
+            }
+            rest.sort_by_key(|p| !(p.entry().kind == Kind::Airframe
+                && self.squadron.iter().any(|a| !a.loadout.mods.contains(p))));
+            perks.extend(rest.into_iter().take(MARKET_SLOTS - perks.len()));
+        }
+        let reward_offers = perks.into_iter().map(|perk| ShopRewardOffer {
+            perk,
+            price: match perk.entry().kind {
+                Kind::Pod => 65,
+                Kind::Airframe => 85,
+                Kind::Pilot => 105,
+            },
+            purchased: false,
+        }).collect();
+        self.shop = BlackMarketStock { plane_offers, reward_offers };
+    }
 
-        self.shop = BlackMarketStock {
-            plane_offers,
-            selected_upgrade_uid: default_upg,
-            selected_remove_uid: default_rem,
-            upgrades_bought_here: 0,
-            removal_used_here: false,
+    pub fn shop_buy_reward(&mut self, index: usize) -> bool {
+        self.shop_buy_reward_for(index, self.active_aircraft_idx)
+    }
+
+    pub fn shop_buy_reward_for(&mut self, index: usize, aircraft: usize) -> bool {
+        let Some(&offer) = self.shop.reward_offers.get(index) else { return false; };
+        if self.phase != RunPhase::BlackMarket || offer.purchased || self.gold < offer.price
+            || !self.grant_perk_to(aircraft, offer.perk)
+        {
+            return false;
+        }
+        self.change_gold(-i64::from(offer.price), ["购买奖励", "Perk purchase"]);
+        self.shop.reward_offers[index].purchased = true;
+        let entry = offer.perk.entry();
+        let recipient = if entry.kind == crate::rewards::Kind::Pilot {
+            "中队驾驶员"
+        } else {
+            planes::display_name(&self.squadron[aircraft].plane_name, true)
         };
+        self.status_banner = format!("已购入 {}    /    {recipient}    /    支付 {} G", entry.name, offer.price);
+        true
     }
 
     pub fn shop_buy_plane(&mut self, offer_idx: usize) -> bool {
         let Some(offer) = self.shop.plane_offers.get(offer_idx) else {
             return false;
         };
-        if offer.purchased || self.gold < offer.price {
+        if self.phase != RunPhase::BlackMarket || offer.purchased || self.gold < offer.price {
             return false;
         }
         let name = offer.plane_name;
         let price = offer.price;
-        self.gold -= price;
+        if self.add_plane_to_squadron(name).is_none() {
+            return false;
+        }
+        self.change_gold(-i64::from(price), ["购入战机", "Aircraft purchase"]);
         self.shop.plane_offers[offer_idx].purchased = true;
-        self.add_plane_to_squadron(name);
+        self.select_squadron_idx(self.squadron.len() - 1);
         self.status_banner = format!(
-            "★ 黑市购机成功：花费 {} 金币将 {} [BR {:.1}] 收入机库！",
-            price,
-            name,
-            plane_br(name)
+            "新机入库    /    {}    BR {:.1}    /    支付 {} G",
+            planes::display_name(name, true), plane_br(name), price
         );
         true
     }
 
     pub fn shop_buy_upgrade(&mut self, uid: u64) -> bool {
+        if self.phase != RunPhase::BlackMarket { return false; }
         let Some(idx) = self.squadron.iter().position(|a| a.uid == uid) else {
             return false;
         };
@@ -2337,50 +2584,47 @@ impl RoguelikeRun {
         if self.gold < cost {
             return false;
         }
-        self.gold -= cost;
+        self.change_gold(-i64::from(cost), ["整级改装", "Tier upgrade"]);
         let new_tier = self.squadron[idx].upgrade_full_tier().unwrap_or(4);
         let name = self.squadron[idx].plane_name.clone();
-        self.shop.upgrades_bought_here += 1;
         self.status_banner = format!(
-            "★ 黑市改装成功：花费 {} 金币将 {} 升至 {} 级全满！",
-            cost, name, new_tier
+            "改装完成    /    {}    T{}    /    支付 {} G",
+            planes::display_name(&name, true), new_tier, cost
         );
         true
     }
 
+    pub fn can_shop_remove(&self, uid: u64) -> bool {
+        self.phase == RunPhase::BlackMarket && self.squadron.len() > 1
+            && self.gold >= self.shop_remove_cost() && self.squadron.iter().any(|a| a.uid == uid)
+    }
+
     pub fn shop_remove_plane(&mut self, uid: u64) -> bool {
-        if self.squadron.len() <= 1 || self.shop.removal_used_here {
+        if !self.can_shop_remove(uid) {
             return false;
         }
         let cost = self.shop_remove_cost();
-        if self.gold < cost {
-            return false;
-        }
         let Some(idx) = self.squadron.iter().position(|a| a.uid == uid) else {
             return false;
         };
-        self.gold -= cost;
+        self.change_gold(-i64::from(cost), ["拆解战机", "Dismantle"]);
         self.removals_purchased += 1;
-        self.shop.removal_used_here = true;
         let removed = self.squadron.remove(idx);
+        if let Some(store) = removed.loadout.pod { self.inventory.rack.push(store); }
         if self.preferred_uid == Some(uid) { self.preferred_uid = None; }
         if idx < self.active_aircraft_idx { self.active_aircraft_idx -= 1; }
         if self.active_aircraft_idx >= self.squadron.len() {
             self.active_aircraft_idx = self.squadron.len() - 1;
         }
         self.player_plane = self.squadron[self.active_aircraft_idx].plane_name.clone();
-        self.shop.selected_remove_uid = self.squadron.first().map(|a| a.uid);
-        self.shop.selected_upgrade_uid = self
-            .squadron
-            .iter()
-            .find(|a| a.can_upgrade_tier())
-            .map(|a| a.uid);
+        if self.hangar_selected_uid == Some(uid) {
+            self.hangar_selected_uid = None;
+        }
         self.pending_hangar_refresh = true;
         self.status_banner = format!(
-            "◆ 黑市拆解完成：花费 {} 金币移除 {}（当前机库 {} 架）",
-            cost,
-            removed.plane_name,
-            self.squadron.len()
+            "已拆解 {}    /    支付 {} G    /    机库空位 {}",
+            planes::display_name(&removed.plane_name, true), cost,
+            HANGAR_CAPACITY.saturating_sub(self.squadron.len())
         );
         true
     }
@@ -2396,7 +2640,7 @@ impl RoguelikeRun {
     }
 
     // ------------------------------------------------------------------------
-    // Random Events Resolution
+    // Random Events Resolution (12 Asset-Driven Events + FTL-Style Blue Options)
     // ------------------------------------------------------------------------
 
     /// One marked radio opportunity in the first act. Other events keep their
@@ -2406,34 +2650,226 @@ impl RoguelikeRun {
         n.tier == RoomTier::Event && n.col == 1 + rng.usize_below(3)
     }
 
+    /// Index of the lowest-BR non-active reserve aircraft (used for scrap/trade/scout options).
+    pub fn lowest_br_reserve_idx(&self) -> Option<usize> {
+        if self.squadron.len() <= 1 {
+            return None;
+        }
+        let active_uid = self.active_aircraft().uid;
+        self.squadron
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.uid != active_uid)
+            .min_by(|(_, a), (_, b)| {
+                a.br()
+                    .total_cmp(&b.br())
+                    .then_with(|| a.mod_tier.cmp(&b.mod_tier))
+            })
+            .map(|(i, _)| i)
+    }
+
+    /// Index of the lowest-BR aircraft across the entire squadron (even if it is the only one).
+    pub fn lowest_br_any_idx(&self) -> usize {
+        self.squadron
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                a.br()
+                    .total_cmp(&b.br())
+                    .then_with(|| a.mod_tier.cmp(&b.mod_tier))
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    fn sample_perk_of_kind(&mut self, kind: crate::rewards::Kind, target_idx: usize) -> Option<crate::rewards::Perk> {
+        let target = self.squadron.get(target_idx)?;
+        let mut pool: Vec<_> = crate::rewards::BOOK
+            .iter()
+            .filter(|e| e.kind == kind)
+            .map(|e| e.perk)
+            .filter(|&p| self.can_take_on(target, p))
+            .collect();
+        if pool.is_empty() {
+            return None;
+        }
+        Some(pool.swap_remove(self.rand_usize(pool.len())))
+    }
+
+    fn sample_any_unowned_perk(&mut self) -> Option<crate::rewards::Perk> {
+        self.sample_perks(1).into_iter().next()
+    }
+
+    pub fn event_choice_blocked_reason(&self, idx: usize, cjk: bool) -> Option<&'static str> {
+        let l = |zh, en| if cjk { zh } else { en };
+        let evt = self.active_event.as_ref()?;
+        let choice = evt.choices.get(idx)?;
+        match choice.effect {
+            EventEffect::AcquirePerk {
+                perk,
+                gold_cost,
+                scrap_lowest_plane,
+                ..
+            } => {
+                if !self.can_take(perk) {
+                    return Some(l("不可装备", "Unavailable"));
+                }
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+                if scrap_lowest_plane && self.lowest_br_reserve_idx().is_none() {
+                    return Some(l("缺少备用机", "No reserve"));
+                }
+            }
+            EventEffect::RefillPods { gold_cost } => {
+                if !self.can_refill_any_pod() {
+                    return Some(l("无需充能", "All full"));
+                }
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+            }
+            EventEffect::GrantRandomPod { gold_cost, .. } => {
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+            }
+            EventEffect::PayGoldSafe {
+                gold_cost,
+                cap_to_balance,
+                ..
+            } => {
+                if !cap_to_balance && self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+            }
+            EventEffect::RepairSquadron { gold_cost, .. } => {
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+            }
+            EventEffect::OrganTransplant => {
+                if self.lowest_br_reserve_idx().is_none() {
+                    return Some(l("缺少备用机", "No reserve"));
+                }
+            }
+            EventEffect::AircraftDraft {
+                gold_cost,
+                trade_lowest_plane,
+                ..
+            } => {
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+                if trade_lowest_plane && self.lowest_br_reserve_idx().is_none() {
+                    return Some(l("缺少备用机", "No reserve"));
+                }
+                if !trade_lowest_plane && self.hangar_full() {
+                    return Some(l("机库已满", "Hangar full"));
+                }
+            }
+            EventEffect::MysteryCrate { gold_cost, .. } => {
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+            }
+            EventEffect::JamAceEscort {
+                gold_cost,
+                reserve_wear,
+            } => {
+                if self.gold < gold_cost {
+                    return Some(l("金币不足", "Low funds"));
+                }
+                if reserve_wear > 0.0 && self.lowest_br_reserve_idx().is_none() {
+                    return Some(l("缺少备用机", "No reserve"));
+                }
+            }
+            EventEffect::MissileDeterrence { .. } => {
+                if !self.has_pod(crate::rewards::Perk::Missile) {
+                    return Some(l("需要超时空导弹", "Needs AIM-9M"));
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    pub fn can_choose_event_option(&self, idx: usize) -> bool {
+        self.event_choice_blocked_reason(idx, true).is_none()
+    }
+
     fn roll_random_event(&mut self, col: usize) -> ActiveEvent {
         if self.current_node.is_some_and(|id| self.radio_stop(&self.map.nodes[id])) {
-            let mut evt = build_random_event(11, col, self.nation);
-            if let Some(scout) = self.squadron.iter().find(|a| a.uid != self.active_aircraft().uid)
-                .filter(|_| self.gold >= 30)
-            {
-                evt.choices.push(EventChoice {
-                    title_zh: "派备用机定位电台".into(),
-                    title_ascii: "Send reserve scout".into(),
-                    effect_zh: format!("花费 30 G，派 {} 出动。避开伏击，下一场王牌战少一架护航机。", scout.plane_name),
-                    effect_ascii: format!("-30 G. Send {} to skip the ambush and remove one ace escort.", scout.plane_name),
-                    flavor_zh: "侦察机将在下一站前归队。".into(),
-                    is_risky: false,
-                    effect: EventEffect::ScoutRadio,
-                });
-            }
-            return evt;
+            return self.build_random_event(11, col);
         }
         let total = 11usize;
-        let unseen: Vec<usize> = (0..total)
-            .filter(|&i| !self.seen_events.contains(&(500 + i as u32)))
+        let any_damaged = self.squadron.iter().any(|a| a.is_damaged(&self.buffs));
+        let has_reserve = self.squadron.len() >= 2;
+        let smart_ok = |i: usize| -> bool {
+            match i {
+                // Skip pure repair-centric bay if entire squadron is pristine and active is already spaded
+                5 => any_damaged || self.active_aircraft().can_upgrade_tier(),
+                // Prefer chop shop when we either have a reserve plane or damaged planes
+                3 => has_reserve || any_damaged || self.active_aircraft().br() <= 2.5,
+                _ => true,
+            }
+        };
+        let mut unseen: Vec<usize> = (0..total)
+            .filter(|&i| !self.seen_events.contains(&(500 + i as u32)) && smart_ok(i))
             .collect();
+        if unseen.is_empty() {
+            unseen = (0..total)
+                .filter(|&i| !self.seen_events.contains(&(500 + i as u32)))
+                .collect();
+        }
         let pick = if !unseen.is_empty() {
             unseen[self.rand_usize(unseen.len())]
         } else {
             self.rand_usize(total)
         };
-        build_random_event(pick, col, self.nation)
+        self.build_random_event(pick, col)
+    }
+
+    fn remove_squadron_idx(&mut self, idx: usize) -> OwnedAircraft {
+        let removed = self.squadron.remove(idx);
+        if let Some(store) = removed.loadout.pod {
+            self.inventory.rack.push(store);
+        }
+        if self.preferred_uid == Some(removed.uid) {
+            self.preferred_uid = None;
+        }
+        if idx < self.active_aircraft_idx {
+            self.active_aircraft_idx -= 1;
+        }
+        if self.active_aircraft_idx >= self.squadron.len() {
+            self.active_aircraft_idx = self.squadron.len() - 1;
+        }
+        self.player_plane = self.squadron[self.active_aircraft_idx].plane_name.clone();
+        if self.hangar_selected_uid == Some(removed.uid) {
+            self.hangar_selected_uid = None;
+        }
+        self.pending_hangar_refresh = true;
+        removed
+    }
+
+    fn consume_owned_pod(&mut self, perk: crate::rewards::Perk) -> bool {
+        if let Some(i) = self.inventory.rack.iter().position(|s| s.perk == perk) {
+            self.inventory.rack.remove(i);
+            if perk.is_consumable_pod() {
+                self.inventory.last_spent_pod = Some(perk);
+            }
+            return true;
+        }
+        for ac in &mut self.squadron {
+            if ac.loadout.pod.is_some_and(|s| s.perk == perk) {
+                ac.loadout.pod = None;
+                if perk.is_consumable_pod() {
+                    self.inventory.last_spent_pod = Some(perk);
+                }
+                return true;
+            }
+        }
+        false
     }
 
     pub fn apply_event_choice(&mut self, idx: usize) {
@@ -2444,153 +2880,317 @@ impl RoguelikeRun {
         let Some(choice) = evt.choices.get(idx).cloned() else {
             return;
         };
-        if matches!(choice.effect, EventEffect::ScoutRadio) && (self.gold < 30 || self.squadron.len() < 2) {
+        if !self.can_choose_event_option(idx) {
             return;
         }
         let is_opening = self.phase == RunPhase::OpeningEvent;
         self.active_event = None;
-
         if !is_opening {
             self.mark_current_node_cleared();
         }
 
+        let record_event = |run: &mut Self, c: &EventChoice| {
+            run.inventory.history.push(Award::Event {
+                choice: Box::new(c.clone()),
+                aces: run.mini_bosses_defeated,
+            });
+        };
+
         let banner = match choice.effect {
-            EventEffect::UpgradeActiveTierAndGold { bonus_gold } => {
-                self.gold += bonus_gold;
-                if let Some(t) = self.active_aircraft_mut().upgrade_full_tier() {
-                    let name = self.active_aircraft().plane_name.clone();
-                    self.buffs.badges.push(format!("{name} +{t}级"));
-                    format!(
-                        "★ 奇遇收获：{} 免费升满至 {} 级改装，并获赠 +{} 金币！",
-                        name, t, bonus_gold
-                    )
+            EventEffect::AcquirePerk {
+                perk,
+                gold_cost,
+                hull_cost,
+                scrap_lowest_plane,
+            } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["事件购入道具", "Event perk"]);
+                }
+                let mut extra = String::new();
+                if scrap_lowest_plane && let Some(ridx) = self.lowest_br_reserve_idx() {
+                    let scrapped = self.remove_squadron_idx(ridx);
+                    extra = format!("（拆解 {} 抵债）", planes::display_name(&scrapped.plane_name, true));
+                }
+                if hull_cost > 0.0 {
+                    self.damage_active_hp(hull_cost);
+                    extra = format!("（试飞战损 {:.0}%）", hull_cost * 100.0);
+                }
+                if !self.grant_perk(perk) {
+                    return;
+                }
+                format!("★ 获得{}   /   {}{extra}", perk.entry().kind.name(), perk.entry().name)
+            }
+            EventEffect::RefillPods { gold_cost } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["吊舱充能补货", "Pod refill"]);
+                }
+                let list = self.refill_all_pods();
+                record_event(self, &choice);
+                let names = list
+                    .iter()
+                    .map(|p| p.entry().name)
+                    .collect::<Vec<_>>()
+                    .join("、");
+                format!("★ 外星地勤整备完成！已充满/补发：{names}")
+            }
+            EventEffect::GrantRandomPod {
+                gold_cost,
+                hull_cost,
+                fallback_gold,
+            } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["购买神奇挂载", "Buy pod"]);
+                }
+                if hull_cost > 0.0 {
+                    self.damage_active_hp(hull_cost);
+                }
+                if let Some(pod) = self.sample_perk_of_kind(crate::rewards::Kind::Pod, self.active_aircraft_idx) {
+                    self.grant_perk(pod);
+                    format!("★ 获得神奇挂载   /   {}！", pod.entry().name)
                 } else {
-                    self.gold += 50;
-                    format!("★ 奇遇收获：主机已完全体，改为获得 +{} 金币！", bonus_gold + 50)
+                    self.change_gold(i64::from(fallback_gold), ["重复挂载折现", "Pod salvage"]);
+                    format!("★ 挂载已集齐，折现军费 +{fallback_gold} G！")
                 }
             }
-            EventEffect::PilotCockpitArmor { mult, g_bonus } => {
-                self.buffs.pilot_damage_mult = (self.buffs.pilot_damage_mult * mult).clamp(0.35, 1.0);
-                self.buffs.g_tol_bonus += g_bonus;
-                if let Some(ref mut fracs) = self.active_aircraft_mut().part_integrity {
-                    fracs[AircraftPart::Pilot.index()] = 1.0;
+            EventEffect::GrantGold {
+                amount,
+                hull_cost,
+                target_reserve,
+                repair_frac,
+            } => {
+                if hull_cost > 0.0 {
+                    if target_reserve && let Some(ridx) = self.lowest_br_reserve_idx() {
+                        self.damage_plane_idx(ridx, hull_cost);
+                    } else {
+                        self.damage_active_hp(hull_cost);
+                    }
                 }
-                self.buffs.badges.push("防弹座舱".into());
-                format!("★ 座舱强化：全中队飞行员抗击打大幅提升，过载耐受 +{:.1}G！", g_bonus)
-            }
-            EventEffect::PermanentPower { mult, hull_delta } => {
-                self.buffs.power_mult *= mult;
-                if hull_delta > 0.0 {
-                    self.heal_active_hp(hull_delta);
-                } else if hull_delta < 0.0 {
-                    self.damage_active_hp(-hull_delta);
+                if repair_frac > 0.0 {
+                    self.heal_active_hp(repair_frac);
                 }
-                self.buffs.badges.push(format!("出力+{:.0}%", (mult - 1.0) * 100.0));
-                if hull_delta < 0.0 {
-                    format!(
-                        "◆ 实验超压生效：全中队引擎出力永久 +{:.0}%，主机承受 {:.0}% 负荷损伤！",
-                        (mult - 1.0) * 100.0,
-                        -hull_delta * 100.0
-                    )
+                if amount > 0 {
+                    self.change_gold(i64::from(amount), ["事件赏金", "Event bounty"]);
+                }
+                record_event(self, &choice);
+                if hull_cost > 0.0 && target_reserve {
+                    "◆ 备用机探路承受擦伤，主力战机零损通过！".into()
+                } else if hull_cost > 0.0 {
+                    format!("◆ 险中突围：承受 {:.0}% 战损，缴获 +{amount} G！", hull_cost * 100.0)
+                } else if repair_frac > 0.0 {
+                    format!("★ 熟人关照：获得 +{amount} G 并修复主机 +{:.0}%！", repair_frac * 100.0)
                 } else {
-                    format!("★ 动力升级：全中队引擎出力永久 +{:.0}%！", (mult - 1.0) * 100.0)
+                    format!("★ 行动顺利：获得 +{amount} G 军费！")
                 }
             }
-            EventEffect::PermanentFirepower { dmg_mult, spread_mult, roll_mult } => {
-                self.buffs.damage_mult *= dmg_mult;
-                self.buffs.spread_mult *= spread_mult;
-                self.buffs.roll_mult *= roll_mult;
-                self.buffs.badges.push(format!("火力+{:.0}%", (dmg_mult - 1.0) * 100.0));
-                format!("★ 火力精校：全中队机炮毁伤永久 +{:.0}%，弹道散布优化！", (dmg_mult - 1.0) * 100.0)
+            EventEffect::PayGoldSafe {
+                gold_cost,
+                cap_to_balance,
+                repair_frac,
+            } => {
+                let paid = if cap_to_balance {
+                    gold_cost.min(self.gold)
+                } else {
+                    gold_cost
+                };
+                if paid > 0 {
+                    self.change_gold(-i64::from(paid), ["绕行与避风费用", "Detour fee"]);
+                }
+                if repair_frac > 0.0 {
+                    self.heal_active_hp(repair_frac);
+                }
+                record_event(self, &choice);
+                if repair_frac > 0.0 {
+                    format!("★ 安全避险：支付 {paid} G，顺手修补主机 +{:.0}%！", repair_frac * 100.0)
+                } else {
+                    format!("★ 支付 {paid} G 走安全航路，全机零战损通过！")
+                }
             }
-            EventEffect::PermanentAirframe { hp_mult, roll_mult, drag_mult } => {
-                self.buffs.hp_mult *= hp_mult;
-                self.buffs.roll_mult *= roll_mult;
-                self.buffs.drag_mult *= drag_mult;
-                self.buffs.badges.push("结构强化".into());
-                "★ 机体强化：全中队气动外形与翼梁结构获得永久升级！".into()
+            EventEffect::RepairSquadron {
+                frac,
+                whole_squadron,
+                gold_cost,
+            } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["野战维修费用", "Field repair"]);
+                }
+                if whole_squadron {
+                    for i in 0..self.squadron.len() {
+                        if frac >= 0.99 {
+                            self.squadron[i].repair_full();
+                        } else {
+                            self.heal_plane_idx(i, frac);
+                        }
+                    }
+                } else if frac >= 0.99 {
+                    self.active_aircraft_mut().repair_full();
+                } else {
+                    self.heal_active_hp(frac);
+                }
+                record_event(self, &choice);
+                if whole_squadron {
+                    format!("★ 全中队抢修完成：所有战机耐久恢复 +{:.0}%！", frac * 100.0)
+                } else {
+                    format!("★ 野战抢修完成：当前主机耐久恢复 +{:.0}%！", frac * 100.0)
+                }
             }
-            EventEffect::PermanentCoolingAmmo { cooling_mult, ammo_mult } => {
-                self.buffs.cooling_mult *= cooling_mult;
-                self.buffs.ammo_mult *= ammo_mult;
-                self.buffs.badges.push("散热/扩容".into());
-                "★ 后勤升级：全中队枪管散热与备弹上限永久提升！".into()
+            EventEffect::UpgradeActiveTier {
+                hull_cost,
+                full_repair_squad,
+            } => {
+                let tier = self.active_aircraft_mut().upgrade_full_tier();
+                if full_repair_squad {
+                    for ac in &mut self.squadron {
+                        ac.repair_full();
+                    }
+                } else if hull_cost > 0.0 {
+                    self.damage_active_hp(hull_cost);
+                }
+                record_event(self, &choice);
+                let name = planes::display_name(&self.active_aircraft().plane_name, true);
+                match (tier, full_repair_squad) {
+                    (Some(t), true) => format!("★ 联动大修：{name} 零损晋升 T{t}，全中队耐久 100% 恢复！"),
+                    (Some(t), false) => format!("◆ 仓促强改：{name} 晋升 T{t}，试车磨损 {:.0}%！", hull_cost * 100.0),
+                    (None, true) => "★ 联动大修：全中队耐久 100% 恢复！".into(),
+                    (None, false) => "★ 主机已满级，整备完成。".into(),
+                }
             }
-            EventEffect::GrantGold { amount } => {
-                self.gold += amount;
-                self.buffs.badges.push(format!("军费+{amount}G"));
-                format!("★ 军费空投：获得 +{} 金币，可在黑市商店购买高阶战机或整级改装！", amount)
+            EventEffect::OrganTransplant => {
+                let Some(ridx) = self.lowest_br_reserve_idx() else {
+                    return;
+                };
+                let donor = self.remove_squadron_idx(ridx);
+                self.active_aircraft_mut().repair_full();
+                let new_tier = self.active_aircraft_mut().upgrade_full_tier();
+                record_event(self, &choice);
+                let donor_zh = planes::display_name(&donor.plane_name, true);
+                let main_zh = planes::display_name(&self.active_aircraft().plane_name, true);
+                if let Some(t) = new_tier {
+                    format!("★ 拆旧补新：拆解 {donor_zh} → {main_zh} 满血复活并免费晋升 T{t}！")
+                } else {
+                    format!("★ 拆旧补新：拆解 {donor_zh} → {main_zh} 满血复活至 100%！")
+                }
             }
-            EventEffect::PrototypeNationDrop => {
-                self.last_gold_earned = 35;
-                self.gold += 35;
+            EventEffect::SuperchargeLowestPlane { perk } => {
+                let target_idx = self.lowest_br_any_idx();
+                let name = planes::display_name(&self.squadron[target_idx].plane_name, true).to_string();
+                if self.grant_perk_to(target_idx, perk) {
+                    format!("★ 魔改小玩具：{name} 免费装配了「{}」！", perk.entry().name)
+                } else {
+                    self.change_gold(40, ["魔改折现", "Mod salvage"]);
+                    "★ 备件折现 +40 G！".into()
+                }
+            }
+            EventEffect::AircraftDraft {
+                gold_cost,
+                trade_lowest_plane,
+                bonus_gold,
+            } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["黑市走私选机", "Smuggler draft"]);
+                }
+                let mut note = String::new();
+                if trade_lowest_plane && let Some(ridx) = self.lowest_br_reserve_idx() {
+                    let old = self.remove_squadron_idx(ridx);
+                    note = format!("已置换 {}，", planes::display_name(&old.plane_name, true));
+                }
+                if bonus_gold > 0 {
+                    self.change_gold(i64::from(bonus_gold), ["转场差价补贴", "Transfer bonus"]);
+                }
+                self.last_gold_earned = bonus_gold;
                 self.roll_skirmish_tech_drops();
+                record_event(self, &choice);
                 self.status_banner = format!(
-                    "★ 秘密转场机库！免费获得 +35 金币并可按当前已解锁科技等级（{}）挑选本国战机入库！",
+                    "★ 秘密转场坪：{note}可按当前已解锁等级（{}）挑选本国新机入库！",
                     planes::rank_label(self.unlocked_tech_rank, true)
                 );
                 self.phase = RunPhase::PostCombatReward;
                 return;
             }
-            EventEffect::HullRepair { frac } => {
-                if frac >= 0.99 {
-                    self.active_aircraft_mut().repair_full();
+            EventEffect::MysteryCrate {
+                perk,
+                gold_cost,
+                refund_gold,
+            } => {
+                self.change_gold(-i64::from(gold_cost), ["盲盒开箱", "Smuggler crate"]);
+                let won = self.rand_f32() < 0.70 && self.can_take(perk);
+                if won && self.grant_perk(perk) {
+                    format!("★ 盲盒大爆！开出「{}」！", perk.entry().name)
                 } else {
-                    self.heal_active_hp(frac);
-                }
-                format!("★ 野战抢修：当前主机耐久恢复 +{:.0}%！", frac * 100.0)
-            }
-            EventEffect::FlakDamageOnly { dmg_frac } => {
-                self.damage_active_hp(dmg_frac);
-                format!("▲ 穿越防空火网：当前主机承受 {:.0}% 结构战损！", dmg_frac * 100.0)
-            }
-            EventEffect::NextRoomPenalty { power_mult, ammo_mult, alt_bonus_m, hull_delta } => {
-                self.buffs.next_room_power_mult *= power_mult;
-                self.buffs.next_room_ammo_mult *= ammo_mult;
-                self.buffs.next_room_alt_bonus_m += alt_bonus_m;
-                if hull_delta < 0.0 {
-                    self.damage_active_hp(-hull_delta);
-                } else if hull_delta > 0.0 {
-                    self.heal_active_hp(hull_delta);
-                }
-                if alt_bonus_m > 50.0 {
-                    format!("◆ 借强气流爬升：下场空战进场半球额外获得 +{:.0}m 高度优势！", alt_bonus_m)
-                } else if power_mult < 0.99 {
-                    format!("▲ 负面影响：下场空战引擎出力暂时下降 {:.0}%！", (1.0 - power_mult) * 100.0)
-                } else {
-                    "▲ 抛弃副挂脱险：机体无损，下场备弹临时缩减 20%！".into()
+                    self.change_gold(i64::from(refund_gold), ["盲盒保底退赔", "Crate salvage"]);
+                    self.heal_active_hp(0.25);
+                    record_event(self, &choice);
+                    format!("◆ 开出破损零件箱：变卖保底退回 +{refund_gold} G，并修补主机 +25%！")
                 }
             }
-            EventEffect::RiskRaidLoot { dmg_frac, bonus_dmg, bonus_gold } => {
-                self.damage_active_hp(dmg_frac);
-                self.buffs.damage_mult *= 1.0 + bonus_dmg;
-                self.gold += bonus_gold;
-                self.buffs.badges.push("突袭赏金".into());
-                format!(
-                    "◆ 险中求胜：承受 {:.0}% 防空擦伤，缴获 +{} 金币且全中队火力永久 +{:.0}%！",
-                    dmg_frac * 100.0,
-                    bonus_gold,
-                    bonus_dmg * 100.0
-                )
-            }
-            EventEffect::ScoutRadio => {
-                self.gold -= 30;
+            EventEffect::JamAceEscort {
+                gold_cost,
+                reserve_wear,
+            } => {
+                if gold_cost > 0 {
+                    self.change_gold(-i64::from(gold_cost), ["情报/佯动经费", "Intel / decoy"]);
+                }
+                if reserve_wear > 0.0 && let Some(ridx) = self.lowest_br_reserve_idx() {
+                    self.damage_plane_idx(ridx, reserve_wear);
+                }
                 self.jammed_escort = true;
-                "侦察机已归队，电台已定位。下一场王牌战少一架护航机。".into()
+                record_event(self, &choice);
+                "★ 情报/佯动得手！下一场王牌战将少一架护航敌机！".into()
             }
-            EventEffect::TriggerAmbushFight { bonus_dmg_on_win, bonus_gold_on_win } => {
+            EventEffect::MissileDeterrence { bonus_gold } => {
+                if !self.consume_owned_pod(crate::rewards::Perk::Missile) {
+                    return;
+                }
+                for ac in &mut self.squadron {
+                    ac.repair_full();
+                }
+                self.change_gold(i64::from(bonus_gold), ["轰炸机编队重谢", "Bomber gratitude"]);
+                record_event(self, &choice);
+                format!("★ 超时空导弹一发吓退敌军！友军轰炸机重谢全队修满 100% + {bonus_gold} G！")
+            }
+            EventEffect::LeaveQuietly => "★ 静默脱离空域，全中队零战损继续推进。".into(),
+            EventEffect::TriggerSpecialCombat {
+                kind,
+                bonus_gold,
+                reward_perk,
+                random_pod,
+                full_repair_squad,
+                jam_escort,
+            } => {
                 let col = self.current_col();
                 let base = if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 };
                 let mut enc = build_skirmish_encounter(self.pick_unseen_variant(base, 4), col);
                 self.seen_variants.push(enc.variant_id);
                 self.objective = Objective::Sweep;
                 self.last_skirmish = Some(self.objective);
-                enc.title_zh = format!("▲ 突发伏击战 · {}", enc.title_zh);
-                enc.title_ascii = format!("AMBUSH: {}", enc.title_ascii);
-                enc.subtitle_zh = "击破电台守军，下一场王牌战将少一架护航机。".into();
-                enc.subtitle_ascii = "Win to cut one escort from the next ace flight.".into();
-                enc.bonus_dmg_on_win = bonus_dmg_on_win;
-                enc.bonus_gold_on_win = bonus_gold_on_win;
+                match kind {
+                    SpecialCombatKind::ConvoyRaid => {
+                        enc.title_zh = format!("◆ 运宝编队截击 · {}", enc.title_zh);
+                        enc.title_ascii = format!("CONVOY RAID: {}", enc.title_ascii);
+                        let p_name = reward_perk.map_or("特殊道具", |p| p.entry().name);
+                        enc.subtitle_zh = format!("击落护航敌机即可夺取「{p_name}」与 +{bonus_gold} G 赏金！");
+                        enc.subtitle_ascii = format!("Win to seize {p_name} + {bonus_gold} G!");
+                    }
+                    SpecialCombatKind::RadioAmbush => {
+                        enc.title_zh = format!("▲ 强攻电台守军 · {}", enc.title_zh);
+                        enc.title_ascii = format!("RADIO ASSAULT: {}", enc.title_ascii);
+                        enc.subtitle_zh = "击破守军可阻断下一场王牌护航，并额外缴获 1 件神奇挂载！".into();
+                        enc.subtitle_ascii = "Win to ground one ace escort and claim a bonus pod!".into();
+                    }
+                    SpecialCombatKind::BomberRescue => {
+                        enc.title_zh = format!("★ 救援友军轰炸机 · {}", enc.title_zh);
+                        enc.title_ascii = format!("BOMBER RESCUE: {}", enc.title_ascii);
+                        enc.subtitle_zh = format!("击退拦截敌机，友军将全中队免费满修并重谢 +{bonus_gold} G！");
+                        enc.subtitle_ascii = format!("Win for full squadron repair + {bonus_gold} G!");
+                    }
+                }
+                enc.bonus_gold_on_win = bonus_gold;
+                self.pending_combat_spoils = Some(SpecialCombatSpoils {
+                    kind,
+                    reward_perk,
+                    random_pod,
+                    full_repair_squad,
+                    jam_escort,
+                });
                 self.enter_briefing_with_encounter(enc);
                 return;
             }
@@ -2609,7 +3209,7 @@ impl RoguelikeRun {
         let col = node.col;
         let mut rng = Lcg::new(self.seed ^ (col as u64 + 1).wrapping_mul(0xD1B5_4A32_D192_ED03));
         let lane = self.map.columns[col].iter().position(|&i| i == id)?;
-        let (base, objective) = match node.tier {
+        let (base, variant_count, objective) = match node.tier {
             RoomTier::Skirmish => {
                 let shift = if col == 0 { 0 } else { rng.usize_below(3) };
                 let goals = [Objective::Intercept, Objective::Breakaway, Objective::Sweep];
@@ -2621,15 +3221,17 @@ impl RoguelikeRun {
                         && goals[(i + shift) % goals.len()] == g);
                     goal = goals.into_iter().find(|&g| g != goal && !used(g)).unwrap_or(goal);
                 }
-                (if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 }, goal)
+                (if col <= 3 { 100 } else if col <= 6 { 120 } else { 140 }, 4, goal)
             }
-            RoomTier::MiniBoss => (if col <= 4 { 200 } else { 220 }, Objective::Sweep),
-            RoomTier::BigBoss => (300, Objective::Sweep),
+            RoomTier::MiniBoss => (if col <= 4 { 200 } else { 220 }, 4, Objective::Sweep),
+            RoomTier::BigBoss => (BERLIN_BASE_ID, BERLIN_FLIGHTS.len(), Objective::Sweep),
             _ => return None,
         };
-        let available: Vec<usize> = (0..4).filter(|i| !self.seen_variants.contains(&(base + *i as u32))).collect();
+        let available: Vec<usize> = (0..variant_count)
+            .filter(|i| !self.seen_variants.contains(&(base + *i as u32)))
+            .collect();
         let variant = if available.is_empty() {
-            (rng.usize_below(4) + lane) % 4
+            (rng.usize_below(variant_count) + lane) % variant_count
         } else {
             available[(rng.usize_below(available.len()) + lane) % available.len()]
         };
@@ -2676,18 +3278,6 @@ impl RoguelikeRun {
         self.launch_from_briefing();
     }
 
-    pub fn claim_kit(&mut self) {
-        if self.phase != RunPhase::PostCombatReward || self.pending_miniboss_grant.is_some() {
-            return;
-        }
-        if let Some(kit) = self.field_offer.take() {
-            kit.install(&mut self.buffs);
-            self.field_kits.push(kit);
-            self.reward_choices.clear();
-            self.return_to_route_map(format!("全中队已装备 {}", kit.card(true).0));
-        }
-    }
-
     fn pick_unseen_variant(&mut self, base_id: u32, count: usize) -> usize {
         let unseen: Vec<usize> = (0..count)
             .filter(|&i| !self.seen_variants.contains(&(base_id + i as u32)))
@@ -2700,16 +3290,21 @@ impl RoguelikeRun {
     }
 
     /// Called when ALL enemies in the current combat room are neutralized.
-    /// - Preserves EXACT surviving damage into the sortie aircraft (NO auto-repair! Req #3).
-    /// - Awards random Gold + 3 same-nation aircraft drops (Req #5 & #7).
+    /// - Preserves EXACT surviving damage into the sortie aircraft (except Alloy / Quartermaster perks).
+    /// - Awards random Gold + 3 same-nation aircraft drops + any event special-combat spoils!
     pub fn on_room_cleared(
         &mut self,
-        _player_ac: &Aircraft,
+        player_ac: &Aircraft,
         player_dmg: &DamageModel,
         kills_this_room: u32,
     ) {
         self.kills += kills_this_room;
         self.rooms_cleared += 1;
+        self.inventory.hired = false;
+        self.inventory.stop = 0.;
+        self.inventory.chaff_blind = 0.;
+        self.inventory.combat_toast_timer = 0.;
+        self.finish_pod(player_ac);
         self.buffs.consume_one_room_modifiers();
         self.mark_current_node_cleared();
 
@@ -2730,18 +3325,54 @@ impl RoguelikeRun {
             ac.part_integrity = if any_damaged { Some(fracs) } else { None };
         }
 
-        let (tier, bonus_dmg, bonus_gold) = self
+        // Memory Alloy airframe mod: automatically heals +45% after every victorious sortie!
+        if self.active_aircraft().loadout.mods.contains(&crate::rewards::Perk::Alloy) {
+            self.heal_active_hp(0.45);
+        }
+        // Crew Chief (Quartermaster) pilot: automatically repairs entire hangar by +30% after victory!
+        if self.has_quartermaster() {
+            for i in 0..self.squadron.len() {
+                self.heal_plane_idx(i, 0.30);
+            }
+        }
+
+        let (tier, bonus_gold) = self
             .active_encounter
             .as_ref()
-            .map(|e| (e.tier, e.bonus_dmg_on_win, e.bonus_gold_on_win))
-            .unwrap_or((RoomTier::Skirmish, 0.0, 0));
+            .map(|e| (e.tier, e.bonus_gold_on_win))
+            .unwrap_or((RoomTier::Skirmish, 0));
 
         if self.current_node.is_some_and(|id| self.radio_stop(&self.map.nodes[id])) {
             self.jammed_escort = true;
         }
-        if bonus_dmg > 0.0 {
-            self.buffs.damage_mult *= 1.0 + bonus_dmg;
-            self.buffs.badges.push(format!("伏击赏金+{:.0}%", bonus_dmg * 100.0));
+
+        // Apply concrete spoils from event-triggered special combats (Convoy / Radio / Bomber Rescue)!
+        if let Some(spoils) = self.pending_combat_spoils.take() {
+            if spoils.jam_escort {
+                self.jammed_escort = true;
+            }
+            if spoils.full_repair_squad {
+                for ac in &mut self.squadron {
+                    ac.repair_full();
+                }
+                self.inventory.history.push(Award::SpecialSpoils {
+                    title_zh: "轰炸机编队重谢".into(),
+                    title_ascii: "Bomber rescue reward".into(),
+                    detail_zh: "全中队耐久已 100% 修复".into(),
+                    detail_ascii: "Entire squadron repaired to 100%".into(),
+                });
+            }
+            if let Some(perk) = spoils.reward_perk {
+                if !self.grant_perk(perk) {
+                    self.change_gold(60, ["重复战利品折现", "Duplicate spoils"]);
+                }
+            } else if spoils.random_pod {
+                if let Some(pod) = self.sample_perk_of_kind(crate::rewards::Kind::Pod, self.active_aircraft_idx) {
+                    self.grant_perk(pod);
+                } else {
+                    self.change_gold(50, ["多余挂载折现", "Extra pod salvage"]);
+                }
+            }
         }
 
         if tier == RoomTier::BigBoss {
@@ -2759,26 +3390,22 @@ impl RoguelikeRun {
         } else {
             42 + self.rand_usize(26) as u32
         };
-        let earned = base_gold + bonus_gold;
+        let earned = (base_gold + bonus_gold) *
+            if self.inventory.pilot == Some(crate::rewards::Perk::Bvvd) { 5 } else { 1 };
         self.last_gold_earned = earned;
-        self.gold += earned;
+        self.change_gold(i64::from(earned), ["战斗胜利", "Victory pay"]);
 
         if is_miniboss {
             self.grant_miniboss_tech_line_plane();
         } else {
             self.roll_skirmish_tech_drops();
-            let choices: Vec<_> = FieldKit::ALL.into_iter()
-                .filter(|k| !self.field_kits.contains(k))
-                .collect();
-            if !choices.is_empty() {
-                self.field_offer = Some(choices[self.rand_usize(choices.len())]);
-            }
         }
         self.phase = RunPhase::PostCombatReward;
     }
 
-    fn heal_active_hp(&mut self, frac: f32) {
-        if let Some(ref mut fracs) = self.active_aircraft_mut().part_integrity {
+    fn heal_plane_idx(&mut self, idx: usize, frac: f32) {
+        let Some(ac) = self.squadron.get_mut(idx) else { return; };
+        if let Some(ref mut fracs) = ac.part_integrity {
             let mut all_full = true;
             for f in fracs.iter_mut() {
                 *f = (*f + frac).min(1.0);
@@ -2787,20 +3414,30 @@ impl RoguelikeRun {
                 }
             }
             if all_full {
-                self.active_aircraft_mut().part_integrity = None;
+                ac.part_integrity = None;
             }
         }
     }
 
-    fn damage_active_hp(&mut self, frac: f32) {
-        let arr = self
-            .active_aircraft_mut()
+    fn damage_plane_idx(&mut self, idx: usize, frac: f32) {
+        let Some(ac) = self.squadron.get_mut(idx) else { return; };
+        let arr = ac
             .part_integrity
             .get_or_insert([1.0; AircraftPart::ALL.len()]);
         for &part in &AircraftPart::AIRFRAME {
-            let idx = part.index();
-            arr[idx] = (arr[idx] - frac).max(0.25);
+            let i = part.index();
+            arr[i] = (arr[i] - frac).max(0.25);
         }
+    }
+
+    fn heal_active_hp(&mut self, frac: f32) {
+        let idx = self.active_aircraft_idx.min(self.squadron.len().saturating_sub(1));
+        self.heal_plane_idx(idx, frac);
+    }
+
+    fn damage_active_hp(&mut self, frac: f32) {
+        let idx = self.active_aircraft_idx.min(self.squadron.len().saturating_sub(1));
+        self.damage_plane_idx(idx, frac);
     }
 
     fn mark_current_node_cleared(&mut self) {
@@ -2812,439 +3449,759 @@ impl RoguelikeRun {
     }
 
     fn return_to_route_map(&mut self, banner: String) {
-        self.field_offer = None;
+        self.pending_reward = None;
         self.status_banner = banner;
         let next = self.reachable_nodes();
         self.selected_node = next.first().copied();
         self.phase = RunPhase::RouteMap;
         self.pending_hangar_refresh = true;
     }
-}
 
-// ============================================================================
-// Opening Positive Event Blessing Pool (3 Randomly Offered Before Europe Map!)
-// ============================================================================
+    // ========================================================================
+    // 12 Redesigned European Theater Events (Zero Weird Buffs · High Agency)
+    // ========================================================================
 
-fn opening_blessing_pool() -> Vec<EventChoice> {
-    vec![
-        EventChoice {
-            title_zh: "首发机改装".into(),
-            title_ascii: "Starter Full Tier I + War Funds".into(),
-            effect_zh: "首发机升至 I 级改装，获得 45 金币".into(),
-            effect_ascii: "Max Tier I mods on starter + 45 Gold".into(),
-            flavor_zh: "抢跑起跑线，直奔第一座黑市与王牌战区！".into(),
-            is_risky: false,
-            effect: EventEffect::UpgradeActiveTierAndGold { bonus_gold: 45 },
-        },
-        EventChoice {
-            title_zh: "黑市军费".into(),
-            title_ascii: "Black Market Special War Chest".into(),
-            effect_zh: "立即获得 120 金币".into(),
-            effect_ascii: "Instant +120 Gold for Black Market".into(),
-            flavor_zh: "重金招兵买马，第一时间扩充你的欧洲王牌机库！".into(),
-            is_risky: false,
-            effect: EventEffect::GrantGold { amount: 120 },
-        },
-        EventChoice {
-            title_zh: "防弹座舱".into(),
-            title_ascii: "Squadron Armored Cockpits".into(),
-            effect_zh: "全队飞行员减伤 42%  /  抗荷 +1.5G".into(),
-            effect_ascii: "Squadron pilot dmg -42% | +1.5G tolerance".into(),
-            flavor_zh: "防止迎头对射时被敌机一发狙杀飞行员！".into(),
-            is_risky: false,
-            effect: EventEffect::PilotCockpitArmor { mult: 0.58, g_bonus: 1.5 },
-        },
-        EventChoice {
-            title_zh: "高辛烷值燃油".into(),
-            title_ascii: "150-Octane High-Boost Fuel".into(),
-            effect_zh: "全队引擎功率 +10%".into(),
-            effect_ascii: "Permanent +10% engine power for entire squadron".into(),
-            flavor_zh: "简报阶段抢占更高进场能量与俯冲势能！".into(),
-            is_risky: false,
-            effect: EventEffect::PermanentPower { mult: 1.10, hull_delta: 0.0 },
-        },
-        EventChoice {
-            title_zh: "高爆对空弹链".into(),
-            title_ascii: "Precision Air-Target Belts".into(),
-            effect_zh: "全队火力 +15%  /  散布 -15%".into(),
-            effect_ascii: "Squadron gun dmg +15% | Spread -15%".into(),
-            flavor_zh: "快速击破敌机油箱与主翼，大幅压缩每场空战耗时！".into(),
-            is_risky: false,
-            effect: EventEffect::PermanentFirepower { dmg_mult: 1.15, spread_mult: 0.85, roll_mult: 1.0 },
-        },
-        EventChoice {
-            title_zh: "机体强化".into(),
-            title_ascii: "Reinforced Wing Spars & Armor".into(),
-            effect_zh: "全队耐久 +24%  /  滚转率 +5%".into(),
-            effect_ascii: "Squadron max HP +24% | Roll +5%".into(),
-            flavor_zh: "降低持续多场作战的战损积累！".into(),
-            is_risky: false,
-            effect: EventEffect::PermanentAirframe { hp_mult: 1.24, roll_mult: 1.05, drag_mult: 1.0 },
-        },
-        EventChoice {
-            title_zh: "气动抛光".into(),
-            title_ascii: "Mirror-Polish Aerodynamic Wax".into(),
-            effect_zh: "全队阻力 -8%  /  滚转 +10%  /  耐久 +6%".into(),
-            effect_ascii: "Squadron drag -8% | Roll +10% | HP +6%".into(),
-            flavor_zh: "极速与高速存能显著跃升！".into(),
-            is_risky: false,
-            effect: EventEffect::PermanentAirframe { hp_mult: 1.06, roll_mult: 1.10, drag_mult: 0.92 },
-        },
-    ]
-}
+    fn build_random_event(&mut self, variant: usize, col: usize) -> ActiveEvent {
+        use crate::rewards::{Kind, Perk};
+        let nat_zh = planes::nation_short_zh(self.nation);
+        let reserve_info = self.lowest_br_reserve_idx().map(|i| {
+            let ac = &self.squadron[i];
+            (
+                planes::display_name(&ac.plane_name, true).to_string(),
+                ac.plane_name.clone(),
+                ac.br(),
+            )
+        });
+        let lowest_any_idx = self.lowest_br_any_idx();
+        let lowest_any_zh = planes::display_name(&self.squadron[lowest_any_idx].plane_name, true).to_string();
+        let lowest_any_en = self.squadron[lowest_any_idx].plane_name.clone();
+        let active_zh = planes::display_name(&self.active_aircraft().plane_name, true).to_string();
+        let active_en = self.active_aircraft().plane_name.clone();
 
-// ============================================================================
-// 12 European Theater Mystery Events (5 Positive / 3 Mixed / 4 Negative)
-// ============================================================================
-
-fn build_random_event(variant: usize, col: usize, nation: &str) -> ActiveEvent {
-    let nat_zh = planes::nation_short_zh(nation);
-    match variant % 12 {
-        0 => ActiveEvent {
-            event_id: 500,
-            tone: EventTone::Positive,
-            title_zh: "盟军秘密野战空投站".into(),
-            title_ascii: "Allied Secret Supply Drop".into(),
-            narrative_zh: "你在欧陆低云下发现一处友军秘密空投场，地勤为你准备了两套紧急补给方案。".into(),
-            narrative_ascii: "A concealed forward drop zone offers immediate upgrades or gold.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "领取黑市军费箱 (+85 金币)".into(),
-                    title_ascii: "Claim War Chest (+85 Gold)".into(),
-                    effect_zh: "立即获得 +85 金币，可用于黑市购机或买整级改装".into(),
-                    effect_ascii: "+85 Gold for Black Market".into(),
-                    flavor_zh: "灵活扩充你的欧洲机库！".into(),
+        match variant % 12 {
+            // 0: Secret Black-Tech Proving Ground — trade gold, reserve plane, or hull for a perk!
+            0 => {
+                let featured = self.sample_any_unowned_perk();
+                let mut choices = Vec::new();
+                if let Some(perk) = featured {
+                    let e = perk.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("花 65 G 买下「{}」", e.name),
+                        title_ascii: format!("Buy {} (65 G)", e.en),
+                        effect_zh: format!("支付 65 G，直接装备：{}", e.summary),
+                        effect_ascii: format!("-65 G | Gain {}: {}", e.en, e.english),
+                        flavor_zh: "明码标价，童叟无欺的黑科技保险。".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::AcquirePerk {
+                            perk,
+                            gold_cost: 65,
+                            hull_cost: 0.0,
+                            scrap_lowest_plane: false,
+                        },
+                    });
+                    if let Some((rzh, ren, rbr)) = &reserve_info {
+                        choices.push(EventChoice {
+                            title_zh: format!("拆解 {rzh} (BR {rbr:.1}) 免费换取"),
+                            title_ascii: format!("Scrap {ren} (BR {rbr:.1}) for {}", e.en),
+                            effect_zh: format!("拆毁最低权重备用机抵债，免费带走「{}」", e.name),
+                            effect_ascii: format!("Dismantle {ren} to claim {} free", e.en),
+                            flavor_zh: "把抽歪的小玩具直接变成救命底牌！".into(),
+                            is_risky: false,
+                            is_blue: true,
+                            effect: EventEffect::AcquirePerk {
+                                perk,
+                                gold_cost: 0,
+                                hull_cost: 0.0,
+                                scrap_lowest_plane: true,
+                            },
+                        });
+                    }
+                    choices.push(EventChoice {
+                        title_zh: format!("充当免费试飞员（承受 22% 战损）"),
+                        title_ascii: format!("Test-fly {} (-22% hull)", e.en),
+                        effect_zh: format!("{active_zh} 承受 22% 试飞损伤，免费带走「{}」", e.name),
+                        effect_ascii: format!("{active_en} takes 22% wear to claim {} free", e.en),
+                        flavor_zh: "只要机身还没散架，保险就值回票价。".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::AcquirePerk {
+                            perk,
+                            gold_cost: 0,
+                            hull_cost: 0.22,
+                            scrap_lowest_plane: false,
+                        },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "婉拒试验并收下封口费 (+20 G)".into(),
+                    title_ascii: "Decline & take hush money (+20 G)".into(),
+                    effect_zh: "零风险离开试验场，获得 +20 G 军费".into(),
+                    effect_ascii: "Safe exit | +20 G".into(),
+                    flavor_zh: "牛顿的棺材板今天还是先按住吧。".into(),
                     is_risky: false,
-                    effect: EventEffect::GrantGold { amount: 85 },
-                },
-                EventChoice {
-                    title_zh: "主机全面大修恢复至 100%".into(),
-                    title_ascii: "Full 100% Airframe Overhaul".into(),
-                    effect_zh: "当前主机耐久与飞行员状态立刻恢复 100%".into(),
-                    effect_ascii: "100% full hull & pilot restore".into(),
-                    flavor_zh: "省下一次进维修机库的机会！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 20, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 500,
+                    tone: EventTone::Mixed,
+                    title_zh: "秘密黑科技试验场".into(),
+                    title_ascii: "Secret Black-Tech Proving Ground".into(),
+                    narrative_zh: "山谷停机坪里藏着一群疯子工程师，正举着违背 1943 年常识的神奇改装朝你招手。".into(),
+                    narrative_ascii: "Eccentric engineers in a hidden valley offer impossible wartime tech for a price.".into(),
+                    choices,
+                }
+            }
+            // 1: "Not From 1943" Ordnance Supply Truck — refill/reissue spent pods or buy a new pod!
+            1 => {
+                let featured_pod = self.sample_perk_of_kind(Kind::Pod, self.active_aircraft_idx);
+                let mut choices = Vec::new();
+                if self.can_refill_any_pod() {
+                    choices.push(EventChoice {
+                        title_zh: "外星地勤满额充能 / 补发耗尽吊舱 (35 G)".into(),
+                        title_ascii: "Refill & re-issue spent pods (35 G)".into(),
+                        effect_zh: "支付 35 G，将所有消耗型吊舱充满，并补回最近用光的吊舱！".into(),
+                        effect_ascii: "-35 G | Top up all pods and re-issue last expended pod!".into(),
+                        flavor_zh: "I 立场、火箭巢、AIM-9M 统统满血复活！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::RefillPods { gold_cost: 35 },
+                    });
+                }
+                if let Some(pod) = featured_pod {
+                    let e = pod.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("购入机腹挂载「{}」(55 G)", e.name),
+                        title_ascii: format!("Buy ventral pod: {} (55 G)", e.en),
+                        effect_zh: format!("支付 55 G，直接安装/入架：{}", e.summary),
+                        effect_ascii: format!("-55 G | Gain {}: {}", e.en, e.english),
+                        flavor_zh: "机腹挂载可随时在机库转挂给任意战机！".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::AcquirePerk {
+                            perk: pod,
+                            gold_cost: 55,
+                            hull_cost: 0.0,
+                            scrap_lowest_plane: false,
+                        },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: format!("请车队顺手抢修 {active_zh} (+45%)"),
+                    title_ascii: format!("Field-repair {active_en} (+45%)"),
+                    effect_zh: "免费将当前座机耐久恢复 +45%".into(),
+                    effect_ascii: "Free +45% repair on active aircraft".into(),
+                    flavor_zh: "连扳手都是钛合金的，修得飞快。".into(),
                     is_risky: false,
-                    effect: EventEffect::HullRepair { frac: 1.0 },
-                },
-            ],
-        },
-        1 => ActiveEvent {
-            event_id: 501,
-            tone: EventTone::Positive,
-            title_zh: "王牌地勤大师野战精调".into(),
-            title_ascii: "Master Mechanic Field Tune-Up".into(),
-            narrative_zh: "一位资深王牌机械师主动为你的中队调校机炮交汇与散热管路。".into(),
-            narrative_ascii: "A veteran chief mechanic offers to tune your squadron's guns or cooling.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "全中队精校炮组交汇点".into(),
-                    title_ascii: "Harmonize Squadron Guns".into(),
-                    effect_zh: "全中队火力永久 +12%  |  射击散布 -18%".into(),
-                    effect_ascii: "Squadron +12% dmg & -18% spread".into(),
-                    flavor_zh: "所有机库战机同步受益！".into(),
+                    is_blue: false,
+                    effect: EventEffect::RepairSquadron { frac: 0.45, whole_squadron: false, gold_cost: 0 },
+                });
+                choices.push(EventChoice {
+                    title_zh: "搜刮备件箱折现 (+30 G)".into(),
+                    title_ascii: "Salvage spare crates (+30 G)".into(),
+                    effect_zh: "零风险拿走 +30 G 军费".into(),
+                    effect_ascii: "Safe +30 G".into(),
+                    flavor_zh: "装满钞票去黑市同样稳妥。".into(),
                     is_risky: false,
-                    effect: EventEffect::PermanentFirepower { dmg_mult: 1.12, spread_mult: 0.82, roll_mult: 1.0 },
-                },
-                EventChoice {
-                    title_zh: "改装高效散热与扩容弹鼓".into(),
-                    title_ascii: "Upgraded Radiators & Ammo".into(),
-                    effect_zh: "全中队散热永久 +30%  |  备弹上限 +30%".into(),
-                    effect_ascii: "Squadron cooling +30% | Ammo +30%".into(),
-                    flavor_zh: "持久狗斗永不卡壳！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 30, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 501,
+                    tone: EventTone::Positive,
+                    title_zh: "“1943 不该存在”的军械补给车".into(),
+                    title_ascii: "Anachronistic Ordnance Truck".into(),
+                    narrative_zh: "野战跑道旁停着一辆贴满核警告标语的神秘卡车，专门维护和倒卖不合时宜的机腹挂载。".into(),
+                    narrative_ascii: "A suspicious truck draped in warning decals services and sells out-of-era ventral pods.".into(),
+                    choices,
+                }
+            }
+            // 2: Ace Pilots' Tavern — recruit a showcased Pilot, buy Ace intel, or VIP blue option!
+            2 => {
+                let featured_pilot = self.sample_perk_of_kind(Kind::Pilot, self.active_aircraft_idx);
+                let mut choices = Vec::new();
+                if let Some(pilot) = featured_pilot {
+                    let e = pilot.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("高薪雇佣「{}」(75 G)", e.name),
+                        title_ascii: format!("Hire {} (75 G)", e.en),
+                        effect_zh: format!("支付 75 G 替换现役驾驶员：{}", e.summary),
+                        effect_ascii: format!("-75 G | Hire {}: {}", e.en, e.english),
+                        flavor_zh: "神奇驾驶员随玩家换机生效，整局兜底！".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::AcquirePerk {
+                            perk: pilot,
+                            gold_cost: 75,
+                            hull_cost: 0.0,
+                            scrap_lowest_plane: false,
+                        },
+                    });
+                    choices.push(EventChoice {
+                        title_zh: format!("空中切磋赢取「{}」认可（战损 20%）", e.name),
+                        title_ascii: format!("Spar to recruit {} (-20% hull)", e.en),
+                        effect_zh: format!("{active_zh} 承受 20% 演习损耗，免费招募「{}」", e.name),
+                        effect_ascii: format!("{active_en} takes 20% wear to recruit {} free", e.en),
+                        flavor_zh: "用真本事把王牌请进座舱！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::AcquirePerk {
+                            perk: pilot,
+                            gold_cost: 0,
+                            hull_cost: 0.20,
+                            scrap_lowest_plane: false,
+                        },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "向酒保打听王牌动向 (25 G)".into(),
+                    title_ascii: "Buy ace flight intel (25 G)".into(),
+                    effect_zh: "支付 25 G，下一场王牌战直接少一架敌方护航机！".into(),
+                    effect_ascii: "-25 G | Ground one escort at the next ace encounter!".into(),
+                    flavor_zh: "提前截断王牌护航，大大降低翻车率。".into(),
                     is_risky: false,
-                    effect: EventEffect::PermanentCoolingAmmo { cooling_mult: 1.30, ammo_mult: 1.30 },
-                },
-            ],
-        },
-        2 => ActiveEvent {
-            event_id: 502,
-            tone: EventTone::Positive,
-            title_zh: format!("欧洲秘密【{nat_zh}】原型机库"),
-            title_ascii: format!("Secret {nation} Prototype Hangar"),
-            narrative_zh: format!("你在隐蔽山谷发现一座秘密转场机库，里面停放着尚未列装前线的【{nat_zh}】高阶战机！"),
-            narrative_ascii: format!("A hidden hangar holds advanced {nation} prototype aircraft ready to join your squadron!"),
-            choices: vec![
-                EventChoice {
-                    title_zh: format!("立刻征召 1 架【{nat_zh}】同级战机入库！"),
-                    title_ascii: format!("Recruit {nation} Tech-Tree Fighter!"),
-                    effect_zh: "按当前已解锁科技树等级开启本国战机挑选 + 35 金币！".into(),
-                    effect_ascii: "Pick an unlocked-rank same-nation fighter + 35 Gold!".into(),
-                    flavor_zh: "直接飞跃权重阶梯！".into(),
+                    is_blue: false,
+                    effect: EventEffect::JamAceEscort { gold_cost: 25, reserve_wear: 0.0 },
+                });
+                if matches!(self.inventory.pilot, Some(Perk::Bvvd | Perk::Mavrick)) {
+                    let who = self.inventory.pilot.unwrap().entry().name;
+                    choices.push(EventChoice {
+                        title_zh: format!("【{who} 刷脸】白嫖酒馆赞助 (+65 G + 修机 35%)"),
+                        title_ascii: format!("[VIP] Claim tavern sponsorship (+65 G & +35% repair)"),
+                        effect_zh: "凭大名震场，零代价白拿 +65 G 并顺手修补主机 +35%！".into(),
+                        effect_ascii: "Zero cost | +65 G and +35% active aircraft repair!".into(),
+                        flavor_zh: "全场飞行员起立敬礼并塞来一袋军费！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::GrantGold { amount: 65, hull_cost: 0.0, target_reserve: false, repair_frac: 0.35 },
+                    });
+                } else {
+                    choices.push(EventChoice {
+                        title_zh: "喝完一杯顺手摸走桌底零钱 (+20 G)".into(),
+                        title_ascii: "Finish a drink & leave (+20 G)".into(),
+                        effect_zh: "零风险离开酒馆，获得 +20 G".into(),
+                        effect_ascii: "Safe exit | +20 G".into(),
+                        flavor_zh: "留得青山在，不怕没酒喝。".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::GrantGold { amount: 20, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                    });
+                }
+                ActiveEvent {
+                    event_id: 502,
+                    tone: EventTone::Positive,
+                    title_zh: "战地奇人酒馆".into(),
+                    title_ascii: "Ace Pilots' Tavern".into(),
+                    narrative_zh: "防空洞改装的战地酒馆里烟雾缭绕，角落坐着几位画风明显不太对劲的王牌飞行员。".into(),
+                    narrative_ascii: "A smoke-filled dugout tavern hosts eccentric ace aviators and black-market intel.".into(),
+                    choices,
+                }
+            }
+            // 3: Frontline Organ-Transplant Chop Shop — turn 1.0 toys into real power!
+            3 => {
+                let mut choices = Vec::new();
+                if let Some((rzh, ren, rbr)) = &reserve_info {
+                    choices.push(EventChoice {
+                        title_zh: format!("器官移植：拆 {rzh} (BR {rbr:.1}) 补强主力"),
+                        title_ascii: format!("Organ transplant: scrap {ren} to boost main"),
+                        effect_zh: format!("拆毁 {rzh} → {active_zh} 立刻满修 100% 且免费升 1 整级改装！"),
+                        effect_ascii: format!("Dismantle {ren} -> 100% repair & +1 full tier on {active_en}!"),
+                        flavor_zh: "彻底消化抽歪的 1.0 小玩具，让主力起飞！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::OrganTransplant,
+                    });
+                }
+                if let Some(mod_perk) = self.sample_perk_of_kind(Kind::Airframe, lowest_any_idx) {
+                    let e = mod_perk.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("魔改 {lowest_any_zh}：免费装「{}」", e.name),
+                        title_ascii: format!("Supercharge {lowest_any_en} with {}", e.en),
+                        effect_zh: format!("免费给最低权重战机装配机体改装：{}", e.summary),
+                        effect_ascii: format!("Install {} free on {lowest_any_en}: {}", e.en, e.english),
+                        flavor_zh: "谁说 1.0 小玩具不能当王牌神车？".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::SuperchargeLowestPlane { perk: mod_perk },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "花 35 G 全中队统一大修 (+50%)".into(),
+                    title_ascii: "Squadron-wide repair (+50% all, 35 G)".into(),
+                    effect_zh: "支付 35 G，机库内所有战机耐久统一恢复 +50%".into(),
+                    effect_ascii: "-35 G | Repair every aircraft in hangar by +50%".into(),
+                    flavor_zh: "主力备用一起修，后路稳如泰山。".into(),
                     is_risky: false,
-                    effect: EventEffect::PrototypeNationDrop,
-                },
-                EventChoice {
-                    title_zh: "拆解原型机强化全中队动力".into(),
-                    title_ascii: "Salvage Prototype Engine Tech".into(),
-                    effect_zh: "全中队引擎出力永久 +9% + 当前主机抢修 35%".into(),
-                    effect_ascii: "Squadron +9% power + 35% repair".into(),
-                    flavor_zh: "全队共享顶尖动力红利！".into(),
+                    is_blue: false,
+                    effect: EventEffect::RepairSquadron { frac: 0.50, whole_squadron: true, gold_cost: 35 },
+                });
+                choices.push(EventChoice {
+                    title_zh: "顺手打包废铝卖钱 (+40 G)".into(),
+                    title_ascii: "Scavenge scrap metal (+40 G)".into(),
+                    effect_zh: "零成本带走 +40 G 军费".into(),
+                    effect_ascii: "Safe +40 G".into(),
+                    flavor_zh: "战时铝材比黄金还紧俏。".into(),
                     is_risky: false,
-                    effect: EventEffect::PermanentPower { mult: 1.09, hull_delta: 0.35 },
-                },
-            ],
-        },
-        3 => ActiveEvent {
-            event_id: 503,
-            tone: EventTone::Positive,
-            title_zh: "座舱防弹风挡与飞行员医疗站".into(),
-            title_ascii: "Armored Glass & Flight Surgeon".into(),
-            narrative_zh: "前沿机场刚运抵一批最新防弹风挡与飞行员抗荷护具。".into(),
-            narrative_ascii: "A forward field station received armored windshields and G-training gear.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "加装全中队防弹座舱与抗荷训练".into(),
-                    title_ascii: "Install Cockpit Armor + G-Training".into(),
-                    effect_zh: "飞行员受击减伤 38%  |  抗荷 +1.4G  |  飞行员回满".into(),
-                    effect_ascii: "Pilot dmg -38% | +1.4G | Full pilot HP".into(),
-                    flavor_zh: "远离被一发狙杀飞行员的噩梦！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 40, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 503,
+                    tone: EventTone::Positive,
+                    title_zh: "前线器官移植拆车厂".into(),
+                    title_ascii: "Frontline Salvage & Chop Shop".into(),
+                    narrative_zh: "地勤老头盯着你机库里吃灰的旧飞机两眼放光：“拆了它给主力换零件，还是把它魔改成怪物？”".into(),
+                    narrative_ascii: "A veteran salvage master eyes your older planes: strip one to supercharge your flagship, or hot-rod it!".into(),
+                    choices,
+                }
+            }
+            // 4: Secret Transfer Smuggler Strip — reroll/upgrade aircraft collection!
+            4 => {
+                let mut choices = Vec::new();
+                if let Some((rzh, ren, rbr)) = &reserve_info {
+                    choices.push(EventChoice {
+                        title_zh: format!("以旧换新：交出 {rzh} (BR {rbr:.1}) 重新选机"),
+                        title_ascii: format!("Trade in {ren} (BR {rbr:.1}) for a fresh draft"),
+                        effect_zh: format!("交出 {rzh}，立刻开启一次【{nat_zh}】选机并获补贴 +25 G！"),
+                        effect_ascii: format!("Trade {ren} for a same-nation fighter draft + 25 G!"),
+                        flavor_zh: "把低阶小玩具现场置换成高战力新机！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::AircraftDraft { gold_cost: 0, trade_lowest_plane: true, bonus_gold: 25 },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: format!("花 45 G 私购一次【{nat_zh}】选机"),
+                    title_ascii: "Pay 45 G for a smuggled fighter draft".into(),
+                    effect_zh: "支付 45 G，按当前已解锁科技树等级立刻挑选新机入库".into(),
+                    effect_ascii: "-45 G | Pick an unlocked-rank same-nation fighter".into(),
+                    flavor_zh: "多一架满血备用机就是多一份保险！".into(),
                     is_risky: false,
-                    effect: EventEffect::PilotCockpitArmor { mult: 0.62, g_bonus: 1.4 },
-                },
-                EventChoice {
-                    title_zh: "强化双翼主梁与蒙皮".into(),
-                    title_ascii: "Reinforce Squadron Wing Spars".into(),
-                    effect_zh: "全中队耐久上限 +18%  |  滚转率 +8%".into(),
-                    effect_ascii: "Squadron Max HP +18% | Roll +8%".into(),
-                    flavor_zh: "攻防兼备，硬刚柏林王牌！".into(),
+                    is_blue: false,
+                    effect: EventEffect::AircraftDraft { gold_cost: 45, trade_lowest_plane: false, bonus_gold: 0 },
+                });
+                choices.push(EventChoice {
+                    title_zh: "只要转场军费箱 (+70 G)".into(),
+                    title_ascii: "Take the transfer war chest (+70 G)".into(),
+                    effect_zh: "不换飞机，直接带走 +70 G 军费".into(),
+                    effect_ascii: "Safe +70 G".into(),
+                    flavor_zh: "留着钱进黑市买神器更香！".into(),
                     is_risky: false,
-                    effect: EventEffect::PermanentAirframe { hp_mult: 1.18, roll_mult: 1.08, drag_mult: 0.98 },
-                },
-            ],
-        },
-        4 => ActiveEvent {
-            event_id: 504,
-            tone: EventTone::Positive,
-            title_zh: "欧陆高空顺风喷流".into(),
-            title_ascii: "European Jetstream Tailwind".into(),
-            narrative_zh: "气象站为你规划了完美的顺风爬升走廊，进场能量半球大幅抬升！".into(),
-            narrative_ascii: "Meteorology plots a jetstream corridor boosting your next briefing altitude!".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "借顺风抬升下场出击半球 (+380m)".into(),
-                    title_ascii: "Ride Jetstream (+380m Next Briefing)".into(),
-                    effect_zh: "下场飞行简报出击高度额外 +380m + 主机小修 25%".into(),
-                    effect_ascii: "+380m briefing dome next fight + 25% repair".into(),
-                    flavor_zh: "居高临下直接俯冲碾压！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 70, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 504,
+                    tone: EventTone::Positive,
+                    title_zh: format!("【{nat_zh}】秘密转场走私坪"),
+                    title_ascii: format!("Secret {nat_zh} Transfer Airstrip"),
+                    narrative_zh: format!("伪装网下停着几架尚未分配前线的【{nat_zh}】新机，地勤头子压低声音问你要不要做笔私下交易。"),
+                    narrative_ascii: "Freshly delivered fighters hide under camouflage netting; the quartermaster is open to off-book deals.".into(),
+                    choices,
+                }
+            }
+            // 5: Heavy Field Maintenance Bay — free repair vs blood-for-tier upgrade + Engineer/Quartermaster Blue!
+            5 => {
+                let mut choices = Vec::new();
+                let multi = self.squadron.len() > 1;
+                choices.push(EventChoice {
+                    title_zh: if multi { "全中队免费抢修 (+45%)".into() } else { format!("{active_zh} 免费修满 100%") },
+                    title_ascii: if multi { "Free squadron repair (+45% all)".into() } else { "Free 100% airframe overhaul".into() },
+                    effect_zh: if multi { "免费将机库所有战机耐久恢复 +45%".into() } else { "当前座机耐久与飞行员状态立刻恢复 100%".into() },
+                    effect_ascii: if multi { "Free +45% repair across all planes".into() } else { "Restore active aircraft to 100%".into() },
+                    flavor_zh: "省下进维修机库的机会，稳健推进。".into(),
                     is_risky: false,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 1.0, ammo_mult: 1.0, alt_bonus_m: 380.0, hull_delta: 0.25 },
-                },
-                EventChoice {
-                    title_zh: "全中队气动修形抛光".into(),
-                    title_ascii: "Squadron Aerodynamic Polish".into(),
-                    effect_zh: "全中队寄生阻力永久 -7%  |  滚转率 +6%".into(),
-                    effect_ascii: "Squadron -7% drag & +6% roll".into(),
-                    flavor_zh: "永久拉满能量保持率！".into(),
+                    is_blue: false,
+                    effect: EventEffect::RepairSquadron { frac: if multi { 0.45 } else { 1.0 }, whole_squadron: multi, gold_cost: 0 },
+                });
+                if self.active_aircraft().can_upgrade_tier() {
+                    choices.push(EventChoice {
+                        title_zh: format!("带伤强改：{active_zh} 免费升 1 整级（磨损 18%）"),
+                        title_ascii: format!("Rush +1 full tier on {active_en} (-18% wear)"),
+                        effect_zh: "立刻升一整级战雷改装，但仓促试车带来 18% 结构磨损".into(),
+                        effect_ascii: "+1 full modification tier | Cost: 18% active hull wear".into(),
+                        flavor_zh: "用血量换实打实的整级硬实力！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::UpgradeActiveTier { hull_cost: 0.18, full_repair_squad: false },
+                    });
+                }
+                if matches!(self.inventory.pilot, Some(Perk::Engineer | Perk::Quartermaster)) {
+                    let who = self.inventory.pilot.unwrap().entry().name;
+                    choices.push(EventChoice {
+                        title_zh: format!("【{who} 亲自操刀】零损升 1 整级 + 全队修满！"),
+                        title_ascii: "[Master Mechanic] Free +1 tier & 100% squadron repair!".into(),
+                        effect_zh: "主力无磨损直接升一整级改装，同时全机库战机恢复 100% 耐久！".into(),
+                        effect_ascii: "Zero wear +1 tier on active plane AND 100% repair for all planes!".into(),
+                        flavor_zh: "专业人士出手，连一颗螺丝都没多剩！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::UpgradeActiveTier { hull_cost: 0.0, full_repair_squad: true },
+                    });
+                } else if !self.active_aircraft().can_upgrade_tier() {
+                    choices.push(EventChoice {
+                        title_zh: "折价收走剩余航材 (+45 G)".into(),
+                        title_ascii: "Cash out spare parts (+45 G)".into(),
+                        effect_zh: "主机已完全体，带走 +45 G 备件费".into(),
+                        effect_ascii: "Safe +45 G".into(),
+                        flavor_zh: "满改王牌当然直接拿钱走人。".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::GrantGold { amount: 45, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                    });
+                }
+                ActiveEvent {
+                    event_id: 505,
+                    tone: EventTone::Positive,
+                    title_zh: "战地重修工坊".into(),
+                    title_ascii: "Heavy Field Maintenance Bay".into(),
+                    narrative_zh: "友军重型维修连刚遭轰炸，只剩一套完整工装。修好机身，还是冒险硬塞一套整级改装？".into(),
+                    narrative_ascii: "A bombed-out field workshop has enough rigging left for either repairs or a rushed tier upgrade.".into(),
+                    choices,
+                }
+            }
+            // 6: Intercept Enemy Treasure Convoy — fight an ambush to win a showcased Perk + 50G!
+            6 => {
+                let featured = self.sample_any_unowned_perk();
+                let mut choices = Vec::new();
+                if let Some(perk) = featured {
+                    let e = perk.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("强行俯冲抢货！打赢必得「{}」+ 50 G", e.name),
+                        title_ascii: format!("Dive & raid convoy! Win {} + 50 G", e.en),
+                        effect_zh: format!("立刻触发护航拦截战！获胜除常规战利品外，必得「{}」+ 50 G！", e.name),
+                        effect_ascii: format!("Fight escort! Win for {} + 50 G + regular spoils!", e.en),
+                        flavor_zh: "真刀真枪把黑科技保险从敌军手里抢下来！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::TriggerSpecialCombat {
+                            kind: SpecialCombatKind::ConvoyRaid,
+                            bonus_gold: 50,
+                            reward_perk: Some(perk),
+                            random_pod: false,
+                            full_repair_squad: false,
+                            jam_escort: false,
+                        },
+                    });
+                } else {
+                    choices.push(EventChoice {
+                        title_zh: "强行俯冲截货！打赢额外赏金 +110 G".into(),
+                        title_ascii: "Dive & raid convoy! Win +110 G bonus".into(),
+                        effect_zh: "立刻触发空战，获胜除常规战利品外额外拿 +110 G！".into(),
+                        effect_ascii: "Fight escort for +110 bonus Gold + regular spoils!".into(),
+                        flavor_zh: "财大气粗，硬抢军费！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::TriggerSpecialCombat {
+                            kind: SpecialCombatKind::ConvoyRaid,
+                            bonus_gold: 110,
+                            reward_perk: None,
+                            random_pod: false,
+                            full_repair_squad: false,
+                            jam_escort: false,
+                        },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "高空尾随通报坐标 (+35 G)".into(),
+                    title_ascii: "Shadow from altitude & report (+35 G)".into(),
+                    effect_zh: "不交战零风险通过，领取侦察赏金 +35 G".into(),
+                    effect_ascii: "No combat | Safe +35 G recon pay".into(),
+                    flavor_zh: "保存机体耐久留给后面的王牌战。".into(),
                     is_risky: false,
-                    effect: EventEffect::PermanentAirframe { hp_mult: 1.04, roll_mult: 1.06, drag_mult: 0.93 },
-                },
-            ],
-        },
-        5 => ActiveEvent {
-            event_id: 505,
-            tone: EventTone::Mixed,
-            title_zh: "低空突袭轴心国军火列车".into(),
-            title_ascii: "Low-Alt Raid on Axis Supply Train".into(),
-            narrative_zh: "铁路线上发现一列满载军费与弹药的武装列车，但四周架设着密集 20mm 高炮！".into(),
-            narrative_ascii: "An armored Axis supply train rolls below under AA protection.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "冒险俯冲扫射缴获战利品".into(),
-                    title_ascii: "Risk AA Fire for Gold & Ammo".into(),
-                    effect_zh: "当前主机承受 20% 擦伤 → 获得 +75 金币 + 全中队永久火力 +12%！".into(),
-                    effect_ascii: "Take 20% AA dmg -> +75 Gold + 12% permanent gun dmg!".into(),
-                    flavor_zh: "高风险高回报，富贵险中求！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 35, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 506,
+                    tone: EventTone::Mixed,
+                    title_zh: "截击敌军秘密运宝编队".into(),
+                    title_ascii: "Enemy Black-Tech Escort Convoy".into(),
+                    narrative_zh: "低云下掠过一支护航严密的敌军秘密小队，情报显示他们正押运一件稀有的黑科技装置！".into(),
+                    narrative_ascii: "A heavily escorted enemy flight carries rare experimental gear below the cloud deck.".into(),
+                    choices,
+                }
+            }
+            // 7: Smuggler's Sealed Crate — transparent 70/30 gamble + BVVD 100% insider blue option!
+            7 => {
+                let featured = self.sample_any_unowned_perk();
+                let mut choices = Vec::new();
+                if let Some(perk) = featured {
+                    let e = perk.entry();
+                    choices.push(EventChoice {
+                        title_zh: format!("花 45 G 豪赌开箱（70% 开出「{}」）", e.name),
+                        title_ascii: format!("Gamble 45 G (70% {} / 30% refund)", e.en),
+                        effect_zh: format!("70% 拿到「{}」；30% 开出残件但退赔 30 G 并修机 +25%", e.name),
+                        effect_ascii: format!("70% win {}; 30% dud refunds 30 G + 25% repair", e.en),
+                        flavor_zh: "概率明写，就算手黑也有保底退赔！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::MysteryCrate { perk, gold_cost: 45, refund_gold: 30 },
+                    });
+                    if self.inventory.pilot == Some(Perk::Bvvd) {
+                        choices.push(EventChoice {
+                            title_zh: format!("【BVVD 内部验收】25 G 透视必得「{}」！", e.name),
+                            title_ascii: format!("[BVVD] Pay 25 G for guaranteed {}!", e.en),
+                            effect_zh: format!("安东星内部价仅需 25 G，100% 直接带走「{}」！", e.name),
+                            effect_ascii: format!("-25 G | 100% guaranteed {}!", e.en),
+                            flavor_zh: "这箱子本来就是从自家仓库流出来的。".into(),
+                            is_risky: false,
+                            is_blue: true,
+                            effect: EventEffect::AcquirePerk {
+                                perk,
+                                gold_cost: 25,
+                                hull_cost: 0.0,
+                                scrap_lowest_plane: false,
+                            },
+                        });
+                    }
+                }
+                choices.push(EventChoice {
+                    title_zh: "当场转卖给盟军情报局 (+45 G)".into(),
+                    title_ascii: "Sell sealed crate to Intel (+45 G)".into(),
+                    effect_zh: "零风险稳拿 +45 G 军费".into(),
+                    effect_ascii: "Safe +45 G".into(),
+                    flavor_zh: "把赌局留给情报官，现钱落袋为安。".into(),
+                    is_risky: false,
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 45, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 507,
+                    tone: EventTone::Mixed,
+                    title_zh: "黑市铅封盲盒舱".into(),
+                    title_ascii: "Smuggler's Sealed Crate".into(),
+                    narrative_zh: "黑市贩子拖来一只贴满铅封的军用木箱，声称里面装着稀世珍宝——敢赌一把，还是转手卖掉？".into(),
+                    narrative_ascii: "A smuggler offers a heavy lead-sealed crate: gamble for rare tech or flip it for safe gold.".into(),
+                    choices,
+                }
+            }
+            // 8: Besieged Allied Bombers — fight for full squadron 100% repair + 75G, or Missile Blue option!
+            8 => {
+                let mut choices = vec![EventChoice {
+                    title_zh: "俯冲救援！打赢全中队 100% 满修 + 75 G".into(),
+                    title_ascii: "Dive to rescue! Win full squadron repair + 75 G".into(),
+                    effect_zh: "立刻触发护航救援战！获胜后全机库战机恢复 100% + 75 G 谢礼！".into(),
+                    effect_ascii: "Fight interceptors! Win for 100% full hangar repair + 75 G!".into(),
+                    flavor_zh: "全队半残时的绝佳翻盘补给站！".into(),
                     is_risky: true,
-                    effect: EventEffect::RiskRaidLoot { dmg_frac: 0.20, bonus_dmg: 0.12, bonus_gold: 75 },
-                },
-                EventChoice {
-                    title_zh: "高空绕飞保存实力".into(),
-                    title_ascii: "Stay High & Conserve Airframe".into(),
-                    effect_zh: "零风险安全通过，获得侦察情报赏金 +25 金币".into(),
-                    effect_ascii: "Safe bypass + 25 recon Gold".into(),
-                    flavor_zh: "稳扎稳打，避免无谓战损。".into(),
+                    is_blue: false,
+                    effect: EventEffect::TriggerSpecialCombat {
+                        kind: SpecialCombatKind::BomberRescue,
+                        bonus_gold: 75,
+                        reward_perk: None,
+                        random_pod: false,
+                        full_repair_squad: true,
+                        jam_escort: false,
+                    },
+                }];
+                if self.has_pod(Perk::Missile) {
+                    choices.push(EventChoice {
+                        title_zh: "【超时空导弹】超视距一发吓退敌机！".into(),
+                        title_ascii: "[AIM-9M] Scatter interceptors from BVR!".into(),
+                        effect_zh: "消耗超时空导弹免战脱险，轰炸机编队重谢全队满修 100% + 80 G！".into(),
+                        effect_ascii: "Spend AIM-9M to skip combat -> 100% full hangar repair + 80 G!".into(),
+                        flavor_zh: "二战截击机看到冷战导弹拖尾当场掉头跑路！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::MissileDeterrence { bonus_gold: 80 },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "远距通报方位并撤离 (+15 G)".into(),
+                    title_ascii: "Relay position & stay clear (+15 G)".into(),
+                    effect_zh: "避免接战零损通过，领取通报赏金 +15 G".into(),
+                    effect_ascii: "Avoid combat | +15 G".into(),
+                    flavor_zh: "当前状态不宜强战，留命要紧。".into(),
                     is_risky: false,
-                    effect: EventEffect::GrantGold { amount: 25 },
-                },
-            ],
-        },
-        6 => ActiveEvent {
-            event_id: 506,
-            tone: EventTone::Mixed,
-            title_zh: "实验型超压甲醇喷射燃料".into(),
-            title_ascii: "Experimental Overboost Methanol".into(),
-            narrative_zh: "缴获一桶实验级超高标号喷射液，注入后引擎推力暴涨，但会对主机造成热损伤。".into(),
-            narrative_ascii: "Experimental overboost fuel gives massive power at the cost of hull wear.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "强行加注超压燃料！".into(),
-                    title_ascii: "Inject Experimental Boost".into(),
-                    effect_zh: "全中队引擎出力永久 +14%  |  代价：当前主机受损 18%".into(),
-                    effect_ascii: "Squadron +14% power | Cost: -18% active plane HP".into(),
-                    flavor_zh: "把全队推重比拉爆！".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 15, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                });
+                ActiveEvent {
+                    event_id: 508,
+                    tone: EventTone::Mixed,
+                    title_zh: "遭围攻的友军轰炸机编队".into(),
+                    title_ascii: "Besieged Allied Bombers".into(),
+                    narrative_zh: "无线电里传来友军重型轰炸机中队的求救呼号，他们正被敌军截击机死死咬住！".into(),
+                    narrative_ascii: "A battered Allied bomber box broadcasts a Mayday while under fighter attack below.".into(),
+                    choices,
+                }
+            }
+            // 9: 88mm Flak Corridor — redesigned hazard with gold bounty, reserve scout, detour, and Shield/Star/Chaff Blue!
+            9 => {
+                let mut choices = vec![EventChoice {
+                    title_zh: "压低机头硬穿火网并端掉阵地 (+55 G)".into(),
+                    title_ascii: "Dash through flak & strafe battery (+55 G)".into(),
+                    effect_zh: format!("{active_zh} 承受 22% 破片战损，但顺手摧毁防空炮赢得 +55 G！"),
+                    effect_ascii: format!("{active_en} takes 22% flak wear, earn +55 G bounty!"),
+                    flavor_zh: "硬扛破片顺手捞一笔战功赏金！".into(),
                     is_risky: true,
-                    effect: EventEffect::PermanentPower { mult: 1.14, hull_delta: -0.18 },
-                },
-                EventChoice {
-                    title_zh: "倒卖给黑市换取军费 (+55 金币)".into(),
-                    title_ascii: "Sell Fuel to Smugglers (+55 Gold)".into(),
-                    effect_zh: "零风险获得 +55 金币".into(),
-                    effect_ascii: "Safe +55 Gold".into(),
-                    flavor_zh: "换成实打实的军费最稳妥。".into(),
+                    is_blue: false,
+                    effect: EventEffect::GrantGold { amount: 55, hull_cost: 0.22, target_reserve: false, repair_frac: 0.0 },
+                }];
+                if let Some((rzh, ren, rbr)) = &reserve_info {
+                    choices.push(EventChoice {
+                        title_zh: format!("派备用机 {rzh} (BR {rbr:.1}) 探路引开火力"),
+                        title_ascii: format!("Send reserve {ren} to draw AA fire"),
+                        effect_zh: format!("{rzh} 承受 30% 擦伤，主力战机 {active_zh} 零损伤通过！"),
+                        effect_ascii: format!("{ren} takes 30% wear; flagship passes unscathed!"),
+                        flavor_zh: "关键时刻备用小玩具就是最好的盾牌。".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::GrantGold { amount: 0, hull_cost: 0.30, target_reserve: true, repair_frac: 0.0 },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "向当地游击队买绕行航路 (35 G)".into(),
+                    title_ascii: "Buy partisan safe corridor (35 G)".into(),
+                    effect_zh: "支付 35 G，全中队零战损安全绕开高炮网".into(),
+                    effect_ascii: "-35 G | Zero damage detour".into(),
+                    flavor_zh: "能用钱解决的事绝不掉一滴血。".into(),
                     is_risky: false,
-                    effect: EventEffect::GrantGold { amount: 55 },
-                },
-            ],
-        },
-        7 => ActiveEvent {
-            event_id: 507,
-            tone: EventTone::Mixed,
-            title_zh: "坠毁王牌战机残骸搜寻".into(),
-            title_ascii: "Downed Ace Wreckage Salvage".into(),
-            narrative_zh: "山坡上躺着一架刚迫降的王牌机残骸，机炮与航空仪表完好无损。".into(),
-            narrative_ascii: "A freshly downed ace wreck lies below with intact cannons & parts.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "移植重炮枪管（略增翼重）".into(),
-                    title_ascii: "Mount Salvaged Heavy Barrels".into(),
-                    effect_zh: "全中队火力永久 +16%，散布 -10%  |  代价：滚转率 -4%".into(),
-                    effect_ascii: "Squadron +16% dmg & -10% spread | Cost: -4% roll".into(),
-                    flavor_zh: "火力至上主义！".into(),
+                    is_blue: false,
+                    effect: EventEffect::PayGoldSafe { gold_cost: 35, cap_to_balance: false, repair_frac: 0.0 },
+                });
+                let immune_tag = if self.has_pod(Perk::Shield) {
+                    Some("I 立场吊舱")
+                } else if self.inventory.pilot == Some(Perk::Star) {
+                    Some("白金之星")
+                } else if self.has_pod(Perk::Chaff) {
+                    Some("闪光干扰箔条仓")
+                } else {
+                    None
+                };
+                if let Some(tag) = immune_tag {
+                    choices.push(EventChoice {
+                        title_zh: format!("【{tag}】直接无视炮火顺手捡空投 (+65 G)！"),
+                        title_ascii: "[Countermeasure] Breeze through unscathed (+65 G)!".into(),
+                        effect_zh: "零战损大摇大摆穿过 88mm 防空网，顺手回收 +65 G 空投军费！".into(),
+                        effect_ascii: "0% damage & claim +65 G supply drop!".into(),
+                        flavor_zh: "拿黑科技 insurance 碾压二战防空炮的感觉太爽了！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::GrantGold { amount: 65, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                    });
+                }
+                ActiveEvent {
+                    event_id: 509,
+                    tone: EventTone::Negative,
+                    title_zh: "▲ 德军 88mm 高炮防空封锁线".into(),
+                    title_ascii: "! 88MM FLAK BARRAGE CORRIDOR !".into(),
+                    narrative_zh: "密集的 88mm 高炮黑烟瞬间封锁航路！硬闯捞赏金、花钱绕路，还是动用你的保险硬吃？".into(),
+                    narrative_ascii: "Dense 88mm flak bursts wall off the valley! Fight through, buy a detour, or counter it.".into(),
+                    choices,
+                }
+            }
+            // 10: Alpine Supercell Storm — shelter repair vs hailstorm pod recovery vs Aero/Pilot Blue!
+            10 => {
+                let mut choices = vec![
+                    EventChoice {
+                        title_zh: "迫降山谷野战机场避风（最多付 30 G，修 25%）".into(),
+                        title_ascii: "Emergency shelter landing (up to 30 G, +25% repair)".into(),
+                        effect_zh: "支付至多 30 G 补给费安全避风，顺手修补当前座机 +25%".into(),
+                        effect_ascii: "Pay up to 30 G | Safe shelter + 25% repair on active plane".into(),
+                        flavor_zh: "钱不够也没关系，山谷地勤照样收留你。".into(),
+                        is_risky: false,
+                        is_blue: false,
+                        effect: EventEffect::PayGoldSafe { gold_cost: 30, cap_to_balance: true, repair_frac: 0.25 },
+                    },
+                    EventChoice {
+                        title_zh: "硬穿雷暴眼打捞高空坠落物资（战损 18%）".into(),
+                        title_ascii: "Punch storm eye for dropped pod (-18% hull)".into(),
+                        effect_zh: format!("{active_zh} 承受 18% 冰雹损伤，直接截获 1 件随机「神奇挂载」（满则换 75 G）！"),
+                        effect_ascii: format!("{active_en} takes 18% wear -> Gain a random Pod (or +75 G)!"),
+                        flavor_zh: "暴风眼里藏着走私机扔下的宝贝吊舱！".into(),
+                        is_risky: true,
+                        is_blue: false,
+                        effect: EventEffect::GrantRandomPod { gold_cost: 0, hull_cost: 0.18, fallback_gold: 75 },
+                    },
+                ];
+                let climb_tag = if self.equipped(self.active_aircraft(), Perk::Tunnel) {
+                    Some("超级风洞分析")
+                } else if self.equipped(self.active_aircraft(), Perk::Fuel) {
+                    Some("精炼航空燃油")
+                } else if self.inventory.pilot == Some(Perk::Mavrick) {
+                    Some("Mavrick")
+                } else if self.inventory.pilot == Some(Perk::RedComet) {
+                    Some("红色有角")
+                } else {
+                    None
+                };
+                if let Some(tag) = climb_tag {
+                    choices.push(EventChoice {
+                        title_zh: format!("【{tag}】直接拉升越过云顶 (+50 G)！"),
+                        title_ascii: "[Aero / Ace] Climb straight over the storm (+50 G)!".into(),
+                        effect_zh: "凭借离谱气动与推力从平流层越过雷暴，零战损拿到 +50 G 气象赏金！".into(),
+                        effect_ascii: "0% damage & +50 G weather recon bounty!".into(),
+                        flavor_zh: "什么雷暴？在平流层上看云海风景正好！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::GrantGold { amount: 50, hull_cost: 0.0, target_reserve: false, repair_frac: 0.0 },
+                    });
+                }
+                ActiveEvent {
+                    event_id: 510,
+                    tone: EventTone::Negative,
+                    title_zh: "▲ 阿尔卑斯超级雷暴云墙".into(),
+                    title_ascii: "! ALPINE SUPERCELL STORM !".into(),
+                    narrative_zh: "狂暴的冰雹雷云挡在山口之前，但雷达显示风暴眼内漂浮着一个盟军空投信标。".into(),
+                    narrative_ascii: "A towering Alpine storm wall blocks the pass—with a supply beacon pinging inside the eye.".into(),
+                    choices,
+                }
+            }
+            // 11: Marked Act-1 Radio Decoy Station — storm for Pod+Gold+Jam, reserve decoy, or silent bypass!
+            _ => {
+                let mut choices = vec![EventChoice {
+                    title_zh: "强攻电台守军（打赢夺挂载 + 55 G + 断护航）".into(),
+                    title_ascii: "Storm transmitter (Win Pod + 55 G + Jam escort)".into(),
+                    effect_zh: "全歼守军可额外获得 +55 G、1 件随机「神奇挂载」，且下一场王牌战少一架护航机！".into(),
+                    effect_ascii: "Fight ambush! Win for +55 G, 1 random Pod, and -1 ace escort!".into(),
+                    flavor_zh: "实打实的挂载保险 + 削弱王牌，一举两得！".into(),
                     is_risky: true,
-                    effect: EventEffect::PermanentFirepower { dmg_mult: 1.16, spread_mult: 0.90, roll_mult: 0.96 },
-                },
-                EventChoice {
-                    title_zh: "拆解精密零件换修补与金币".into(),
-                    title_ascii: "Salvage Spare Parts (+40% HP)".into(),
-                    effect_zh: "无副作用，当前主机耐久恢复 +40%".into(),
-                    effect_ascii: "Safe +40% hull repair".into(),
-                    flavor_zh: "修好爱机迎战下一战区！".into(),
+                    is_blue: false,
+                    effect: EventEffect::TriggerSpecialCombat {
+                        kind: SpecialCombatKind::RadioAmbush,
+                        bonus_gold: 55,
+                        reward_perk: None,
+                        random_pod: true,
+                        full_repair_squad: false,
+                        jam_escort: true,
+                    },
+                }];
+                if let Some((rzh, ren, rbr)) = &reserve_info {
+                    choices.push(EventChoice {
+                        title_zh: format!("派备用机 {rzh} (BR {rbr:.1}) 低空佯动断电台 (25 G)"),
+                        title_ascii: format!("Send reserve {ren} decoy (25 G, -25% reserve)"),
+                        effect_zh: format!("花费 25 G，{rzh} 承受 25% 擦伤，免战斗直接让下一场王牌战少一架护航机！"),
+                        effect_ascii: format!("-25 G, {ren} takes 25% wear | Skip combat & remove 1 ace escort!"),
+                        flavor_zh: "派闲置备用机干脏活，主力养精蓄锐打王牌！".into(),
+                        is_risky: false,
+                        is_blue: true,
+                        effect: EventEffect::JamAceEscort { gold_cost: 25, reserve_wear: 0.25 },
+                    });
+                }
+                choices.push(EventChoice {
+                    title_zh: "保持无线电静默绕行".into(),
+                    title_ascii: "Maintain radio silence & bypass".into(),
+                    effect_zh: "零战损安全避开伏击，但敌方电台将继续呼叫王牌护航".into(),
+                    effect_ascii: "Zero damage safe bypass | Ace keeps full escort".into(),
+                    flavor_zh: "保存完整状态直面下一战。".into(),
                     is_risky: false,
-                    effect: EventEffect::HullRepair { frac: 0.40 },
-                },
-            ],
-        },
-        8 => ActiveEvent {
-            event_id: 508,
-            tone: EventTone::Negative,
-            title_zh: "▲ 误入德军 88mm 高炮防空火力网！".into(),
-            title_ascii: "! 88MM FLAK BARRAGE ZONE !".into(),
-            narrative_zh: "密集的 88mm 高炮黑烟在编队四周炸开！立即抉择突围方式以减少损失！".into(),
-            narrative_ascii: "Dense 88mm AA flak bursts erupt around your wing! Choose your escape!".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "压低机头全速硬闯".into(),
-                    title_ascii: "Power Straight Through Flak".into(),
-                    effect_zh: "当前主机承受 22% 破片战损，无其他负面惩罚".into(),
-                    effect_ascii: "Take 22% shrapnel dmg on active plane".into(),
-                    flavor_zh: "硬扛破片保节奏！".into(),
-                    is_risky: true,
-                    effect: EventEffect::FlakDamageOnly { dmg_frac: 0.22 },
-                },
-                EventChoice {
-                    title_zh: "紧急抛弃副挂减重拉升".into(),
-                    title_ascii: "Jettison Gear & Climb Out".into(),
-                    effect_zh: "无伤脱险！代价：下场空战备弹暂时 -20%".into(),
-                    effect_ascii: "Zero hull dmg | Cost: -20% ammo next fight".into(),
-                    flavor_zh: "保住机体完整！".into(),
-                    is_risky: false,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 1.0, ammo_mult: 0.80, alt_bonus_m: 0.0, hull_delta: 0.0 },
-                },
-                EventChoice {
-                    title_zh: "剧烈蛇形机动规避".into(),
-                    title_ascii: "Violent Evasive Jinking".into(),
-                    effect_zh: "仅受 12% 轻伤，但引擎过劳使下场出力暂时 -8%".into(),
-                    effect_ascii: "12% hull wear | Cost: -8% power next fight".into(),
-                    flavor_zh: "折中保命方案。".into(),
-                    is_risky: false,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 0.92, ammo_mult: 1.0, alt_bonus_m: 0.0, hull_delta: -0.12 },
-                },
-            ],
-        },
-        9 => ActiveEvent {
-            event_id: 509,
-            tone: EventTone::Negative,
-            title_zh: "▲ 阿尔卑斯超级暴风雪雷云！".into(),
-            title_ascii: "! ALPINE SUPERCELL STORM !".into(),
-            narrative_zh: "狂暴的冰雹雷云封锁航线，机翼在剧烈乱流中结冰颤抖！".into(),
-            narrative_ascii: "A monstrous Alpine storm wall blocks the corridor with violent windshear!".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "硬穿风暴眼借强上升气流爬升".into(),
-                    title_ascii: "Punch Through Storm Eye".into(),
-                    effect_zh: "当前主机受损 18%，但下场简报出击高度额外 +280m！".into(),
-                    effect_ascii: "-18% HP, but +280m altitude next briefing!".into(),
-                    flavor_zh: "化危为机直扑敌机头顶！".into(),
-                    is_risky: true,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 1.0, ammo_mult: 1.0, alt_bonus_m: 280.0, hull_delta: -0.18 },
-                },
-                EventChoice {
-                    title_zh: "外围绕飞避开结冰区".into(),
-                    title_ascii: "Detour Around Storm Wall".into(),
-                    effect_zh: "机身无损，但下场引擎出力暂时 -7%".into(),
-                    effect_ascii: "Zero dmg | Cost: -7% power next fight".into(),
-                    flavor_zh: "保全爱机结构。".into(),
-                    is_risky: false,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 0.93, ammo_mult: 1.0, alt_bonus_m: 0.0, hull_delta: 0.0 },
-                },
-            ],
-        },
-        10 => ActiveEvent {
-            event_id: 510,
-            tone: EventTone::Negative,
-            title_zh: "▲ 野战油库混入劣质航空燃油！".into(),
-            title_ascii: "! CONTAMINATED AVIATION FUEL !".into(),
-            narrative_zh: "起飞后引擎出现爆震，地勤电台紧急通报油料辛烷值不达标！".into(),
-            narrative_ascii: "Your engine knocks mid-climb — low-octane fuel pumped by mistake!".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "降低增压硬撑飞完下一空域".into(),
-                    title_ascii: "Nurse Engine Through Next Sortie".into(),
-                    effect_zh: "机体无损，下场空战引擎出力暂时 -11%".into(),
-                    effect_ascii: "No dmg | Cost: -11% power next combat".into(),
-                    flavor_zh: "靠技术与能量走位撑过去！".into(),
-                    is_risky: false,
-                    effect: EventEffect::NextRoomPenalty { power_mult: 0.89, ammo_mult: 1.0, alt_bonus_m: 0.0, hull_delta: 0.0 },
-                },
-                EventChoice {
-                    title_zh: "迫降清洗油路（遭敌侦察机偷袭）".into(),
-                    title_ascii: "Emergency Flush (Strafed)".into(),
-                    effect_zh: "解除动力惩罚，但当前主机承受 16% 擦伤".into(),
-                    effect_ascii: "Clear fuel penalty | Cost: -16% hull HP".into(),
-                    flavor_zh: "决不让引擎在空战中软脚！".into(),
-                    is_risky: true,
-                    effect: EventEffect::FlakDamageOnly { dmg_frac: 0.16 },
-                },
-            ],
-        },
-        _ => ActiveEvent {
-            event_id: 511,
-            tone: EventTone::Mixed,
-            title_zh: format!("无线电诱饵  /  第 {} 站", col + 1),
-            title_ascii: "! HOSTILE RADIO DECOY AMBUSH !".into(),
-            narrative_zh: "求救电波来自一座敌军电台。打掉它或派备用机侦察，都能阻断王牌的护航请求。".into(),
-            narrative_ascii: "Destroy the transmitter or send a reserve scout to stop the ace from calling an escort.".into(),
-            choices: vec![
-                EventChoice {
-                    title_zh: "强攻电台".into(),
-                    title_ascii: "Turn Into Ambush & Fight!".into(),
-                    effect_zh: "全歼守军可额外获得 45 G、全队火力 +10%，下一场王牌战少一架护航机。".into(),
-                    effect_ascii: "Fight ambush! Win for +45 bonus Gold + 10% dmg + aircraft drop!".into(),
-                    flavor_zh: "这场空战也能获得常规战利品。".into(),
-                    is_risky: true,
-                    effect: EventEffect::TriggerAmbushFight { bonus_dmg_on_win: 0.10, bonus_gold_on_win: 45 },
-                },
-                EventChoice {
-                    title_zh: "避开伏击".into(),
-                    title_ascii: "Over-Rev Engine & Escape".into(),
-                    effect_zh: "避开战斗直接脱身，当前主机承受 20% 战损".into(),
-                    effect_ascii: "Avoid fight | Cost: -20% active plane HP".into(),
-                    flavor_zh: "敌方电台将继续工作。".into(),
-                    is_risky: false,
-                    effect: EventEffect::FlakDamageOnly { dmg_frac: 0.20 },
-                },
-            ],
-        },
+                    is_blue: false,
+                    effect: EventEffect::LeaveQuietly,
+                });
+                ActiveEvent {
+                    event_id: 511,
+                    tone: EventTone::Mixed,
+                    title_zh: format!("无线电诱饵电台  /  第 {} 站", col + 1),
+                    title_ascii: format!("Hostile Radio Decoy  /  Leg {}", col + 1),
+                    narrative_zh: "截获的求救波来自一座敌军诱饵电台。强攻可抢挂载并断掉王牌护航，也能派备用机佯动或静默绕开。".into(),
+                    narrative_ascii: "A fake Mayday leads to an enemy transmitter. Assault it for a pod, use a reserve decoy, or slip past.".into(),
+                    choices,
+                }
+            }
+        }
     }
 }
 
@@ -3281,14 +4238,14 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::Skirmish,
                 title_zh: "欧洲外围 · 早期单翼巡逻双机".into(),
                 title_ascii: "Act I: Early Monoplane Patrol Pair".into(),
-                subtitle_zh: "敌方 He 112 B-0 与 Bf 109 E-1 早期巡逻双机，先手抢高逐个击破！".into(),
+                subtitle_zh: "敌方 亨克尔 He 112 B-0 与 梅塞施密特 Bf 109 E-1 早期巡逻双机，先手抢高逐个击破！".into(),
                 subtitle_ascii: "Rank I He 112 B-0 + staggered Bf 109 E-1 patrol!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "He 112 B-0",
-                        callsign_zh: "巡逻长机 He 112".into(),
+                        callsign_zh: "巡逻长机 亨克尔 He 112".into(),
                         callsign_ascii: "Patrol He 112 #1".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 40.0,
@@ -3321,7 +4278,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::Skirmish,
                 title_zh: "欧洲外围 · 双翼轻战缠斗分队".into(),
                 title_ascii: "Act I: Biplane & Featherweight Flight".into(),
-                subtitle_zh: "I-153 与 Gladiator Mk II 双翼机分队，保持速度切勿低速硬绕！".into(),
+                subtitle_zh: "I-153 海鸥与 斗士 Mk II 双翼机分队，保持速度切勿低速硬绕！".into(),
                 subtitle_ascii: "I-153 Chaika + staggered Gladiator Mk II biplane pair!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3342,7 +4299,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "I-153 M-62",
-                        callsign_zh: "双翼海鸥 I-153".into(),
+                        callsign_zh: "双翼先锋 I-153 海鸥".into(),
                         callsign_ascii: "Chaika I-153 #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 90.0,
@@ -3359,9 +4316,9 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
             2 => ActiveEncounter {
                 variant_id: 102,
                 tier: RoomTier::Skirmish,
-                title_zh: "海峡前哨 · 飓风与战鹰防空组".into(),
+                title_zh: "海峡前哨 · 飓风与鹰防空组".into(),
                 title_ascii: "Act I: Channel Defense Pair".into(),
-                subtitle_zh: "Hurricane Mk I/L 长机配 P-36C 侧翼截击，避开 400m 迎头弹幕！".into(),
+                subtitle_zh: "飓风 Mk I/L 长机配 P-36C 鹰 侧翼截击，避开 400m 迎头弹幕！".into(),
                 subtitle_ascii: "Hurricane Mk I/L lead + P-36C flanker!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3382,7 +4339,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "P-36C Hawk",
-                        callsign_zh: "侧翼僚机 P-36C".into(),
+                        callsign_zh: "侧翼僚机 P-36C 鹰".into(),
                         callsign_ascii: "Flanker P-36C #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 150.0,
@@ -3399,16 +4356,16 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
             _ => ActiveEncounter {
                 variant_id: 103,
                 tier: RoomTier::Skirmish,
-                title_zh: "前沿拦截 · He 100 高速侦察小队".into(),
+                title_zh: "前沿拦截 · 亨克尔 He 100 高速侦察小队".into(),
                 title_ascii: "Act I: Fast Scout Interceptor Pair".into(),
-                subtitle_zh: "He 100 D-1 高速长机 + Ki-27 缠斗僚机，利用简报高度抢先压制！".into(),
+                subtitle_zh: "亨克尔 He 100 D-1 高速长机 + Ki-27 九七式 缠斗僚机，利用简报高度抢先压制！".into(),
                 subtitle_ascii: "He 100 D-1 speedster + Ki-27 turn wingman!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "He 100 D-1",
-                        callsign_zh: "高速长机 He 100".into(),
+                        callsign_zh: "高速长机 亨克尔 He 100".into(),
                         callsign_ascii: "He 100 D-1 #1".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 110.0,
@@ -3422,7 +4379,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "Ki-27 otsu",
-                        callsign_zh: "缠斗僚机 Ki-27".into(),
+                        callsign_zh: "缠斗僚机 Ki-27 九七式".into(),
                         callsign_ascii: "Ki-27 #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 60.0,
@@ -3441,9 +4398,9 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
             0 => ActiveEncounter {
                 variant_id: 120,
                 tier: RoomTier::Skirmish,
-                title_zh: "欧陆腹地 · 艾米尔与战斧拦截网".into(),
+                title_zh: "欧陆腹地 · 艾米尔与战鹰拦截网".into(),
                 title_ascii: "Act II: Emil & Warhawk Intercept".into(),
-                subtitle_zh: "Bf 109 E-4 + P-40E + Yak-7B 三波阶梯拦截编队！".into(),
+                subtitle_zh: "梅塞施密特 Bf 109 E-4 + P-40E 战鹰 + 雅克-7B 三波阶梯拦截编队！".into(),
                 subtitle_ascii: "Bf 109 E-4 + P-40E + Yak-7B 3-wave intercept!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3464,7 +4421,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "P-40E Warhawk",
-                        callsign_zh: "二波僚机 P-40E".into(),
+                        callsign_zh: "二波僚机 P-40E 战鹰".into(),
                         callsign_ascii: "P-40E #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 180.0,
@@ -3478,7 +4435,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "Yak-7B",
-                        callsign_zh: "三波策应 Yak-7B".into(),
+                        callsign_zh: "三波策应 雅克-7B".into(),
                         callsign_ascii: "Wave-3 Yak-7B #3".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 240.0,
@@ -3497,14 +4454,14 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::Skirmish,
                 title_zh: "欧陆腹地 · 拉沃契金低空猎手".into(),
                 title_ascii: "Act II: La-5FN & Yak-1B Hunters".into(),
-                subtitle_zh: "La-5FN 与 Yak-1B 双机低空突击，善用简报高空势能压制！".into(),
+                subtitle_zh: "拉-5FN 与 雅克-1B 双机低空突击，善用简报高空势能压制！".into(),
                 subtitle_ascii: "La-5FN + staggered Yak-1B hunter pair!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "La-5FN",
-                        callsign_zh: "猎手长机 La-5FN".into(),
+                        callsign_zh: "猎手长机 拉-5FN".into(),
                         callsign_ascii: "La-5FN #1".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 70.0,
@@ -3518,7 +4475,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "Yak-1B",
-                        callsign_zh: "僚机 Yak-1B".into(),
+                        callsign_zh: "僚机 雅克-1B".into(),
                         callsign_ascii: "Yak-1B #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 150.0,
@@ -3537,7 +4494,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::Skirmish,
                 title_zh: "莱茵河上空 · 弗里德里希中队".into(),
                 title_ascii: "Act II: Friedrich & Mustang Patrol".into(),
-                subtitle_zh: "Bf 109 F-4 轴炮长机配 P-51C 高速僚机！".into(),
+                subtitle_zh: "梅塞施密特 Bf 109 F-4 轴炮长机配 P-51C 野马 高速僚机！".into(),
                 subtitle_ascii: "Bf 109 F-4 lead + staggered P-51C wingman!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3558,7 +4515,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "P-51C-10 Mustang",
-                        callsign_zh: "高速僚机 P-51C".into(),
+                        callsign_zh: "高速僚机 P-51C 野马".into(),
                         callsign_ascii: "P-51C #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 190.0,
@@ -3577,7 +4534,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::Skirmish,
                 title_zh: "阿尔卑斯隘口 · 喷火与钟馗双机".into(),
                 title_ascii: "Act II: Spitfire Vb & Shoki Flight".into(),
-                subtitle_zh: "Spitfire Mk Vb 与 Ki-44-II 混合截击，提防高低夹击！".into(),
+                subtitle_zh: "喷火 Mk Vb 与 Ki-44 钟馗二型 混合截击，提防高低夹击！".into(),
                 subtitle_ascii: "Spitfire Mk Vb + staggered Ki-44-II hei!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3598,7 +4555,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "Ki-44-II hei",
-                        callsign_zh: "爬升僚机 Ki-44".into(),
+                        callsign_zh: "爬升僚机 Ki-44 钟馗".into(),
                         callsign_ascii: "Ki-44-II #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 180.0,
@@ -3626,7 +4583,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "Fw 190 D-9",
-                        callsign_zh: "长鼻长机 Fw 190 D-9".into(),
+                        callsign_zh: "长鼻长机 Fw 190 D-9 百舌鸟".into(),
                         callsign_ascii: "Fw 190 D-9 #1".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 160.0,
@@ -3694,7 +4651,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "P-47D-28 Thunderbolt",
-                        callsign_zh: "重装僚机 P-47D-28".into(),
+                        callsign_zh: "重装僚机 P-47D-28 雷电".into(),
                         callsign_ascii: "P-47D-28 #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 230.0,
@@ -3711,16 +4668,16 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
             2 => ActiveEncounter {
                 variant_id: 142,
                 tier: RoomTier::Skirmish,
-                title_zh: "易北河防空区 · 雅克3与拉7精锐组".into(),
+                title_zh: "易北河防空区 · 雅克-3 与拉-7精锐组".into(),
                 title_ascii: "Act III: Yak-3 & La-7 Elite Flight".into(),
-                subtitle_zh: "Yak-3 与 La-7 中低空王牌双机，切勿陷入低空失速绕圈！".into(),
+                subtitle_zh: "雅克-3 与 拉-7 中低空王牌双机，切勿陷入低空失速绕圈！".into(),
                 subtitle_ascii: "Yak-3 + staggered La-7 elite flight!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "Yak-3",
-                        callsign_zh: "精锐长机 Yak-3".into(),
+                        callsign_zh: "精锐长机 雅克-3".into(),
                         callsign_ascii: "Yak-3 #1".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 130.0,
@@ -3734,7 +4691,7 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "La-7",
-                        callsign_zh: "精锐僚机 La-7".into(),
+                        callsign_zh: "精锐僚机 拉-7".into(),
                         callsign_ascii: "La-7 #2".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 190.0,
@@ -3751,9 +4708,9 @@ fn build_skirmish_encounter(variant: usize, col: usize) -> ActiveEncounter {
             _ => ActiveEncounter {
                 variant_id: 143,
                 tier: RoomTier::Skirmish,
-                title_zh: "帝国核心外围 · 喷火IXc与台风防线".into(),
+                title_zh: "帝国核心外围 · 喷火 IXc与台风防线".into(),
                 title_ascii: "Act III: Spitfire IXc & Typhoon Line".into(),
-                subtitle_zh: "Spitfire F Mk IXc + Typhoon Mk Ib/L + Bf 109 G-6 三波远距精锐拦截！".into(),
+                subtitle_zh: "喷火 F Mk IXc + 台风 Mk Ib/L + 梅塞施密特 Bf 109 G-6 三波远距精锐拦截！".into(),
                 subtitle_ascii: "Spitfire IXc + Typhoon + Bf 109 G-6 3-wave!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3823,7 +4780,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::MiniBoss,
                 title_zh: "★ 第一战区王牌小Boss · 不列颠黑鹰 109 E-4".into(),
                 title_ascii: "ACT I MINI-BOSS: Black Eagle Bf 109 E-4".into(),
-                subtitle_zh: "王牌 Bf 109 E-4 携 He 112 护航！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
+                subtitle_zh: "王牌 梅塞施密特 Bf 109 E-4 携 亨克尔 He 112 护航！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
                 subtitle_ascii: "Ace Bf 109 E-4 + He 112 escort! Unlocks Rank II & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3844,7 +4801,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "He 112 B-0",
-                        callsign_zh: "护航僚机 He 112".into(),
+                        callsign_zh: "护航僚机 亨克尔 He 112".into(),
                         callsign_ascii: "Escort He 112".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 110.0,
@@ -3861,16 +4818,16 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
             1 => ActiveEncounter {
                 variant_id: 201,
                 tier: RoomTier::MiniBoss,
-                title_zh: "★ 第一战区王牌小Boss · 飞虎战斧 P-40E".into(),
+                title_zh: "★ 第一战区王牌小Boss · 飞虎战鹰 P-40E".into(),
                 title_ascii: "ACT I MINI-BOSS: Flying Tiger P-40E Ace".into(),
-                subtitle_zh: "王牌 P-40E 携 P-36A 护航来袭！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
+                subtitle_zh: "王牌 P-40E 战鹰 携 P-36A 鹰 护航来袭！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
                 subtitle_ascii: "Ace P-40E + P-36A escort! Unlocks Rank II & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "P-40E Warhawk",
-                        callsign_zh: "★王牌 飞虎战斧 (P-40E)".into(),
+                        callsign_zh: "★王牌 飞虎战鹰 (P-40E)".into(),
                         callsign_ascii: "* ACE P-40E Warhawk".into(),
                         rank: EnemyRank::MiniBoss,
                         alt_offset_m: 150.0,
@@ -3884,7 +4841,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "P-36A Hawk",
-                        callsign_zh: "护航僚机 P-36A".into(),
+                        callsign_zh: "护航僚机 P-36A 鹰".into(),
                         callsign_ascii: "Escort P-36A".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 100.0,
@@ -3901,16 +4858,16 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
             2 => ActiveEncounter {
                 variant_id: 202,
                 tier: RoomTier::MiniBoss,
-                title_zh: "★ 第一战区王牌小Boss · 红星猎隼 Yak-1B".into(),
+                title_zh: "★ 第一战区王牌小Boss · 红星猎隼 雅克-1B".into(),
                 title_ascii: "ACT I MINI-BOSS: Red Star Yak-1B Ace".into(),
-                subtitle_zh: "王牌 Yak-1B 配 I-153 双翼护卫！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
+                subtitle_zh: "王牌 雅克-1B 配 I-153 海鸥双翼护卫！击破解锁科技树 II 级并直接获得本线下一架战机！".into(),
                 subtitle_ascii: "Ace Yak-1B + I-153 escort! Unlocks Rank II & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "Yak-1B",
-                        callsign_zh: "★王牌 红星猎隼 (Yak-1B)".into(),
+                        callsign_zh: "★王牌 红星猎隼 (雅克-1B)".into(),
                         callsign_ascii: "* ACE Yak-1B".into(),
                         rank: EnemyRank::MiniBoss,
                         alt_offset_m: 140.0,
@@ -3924,7 +4881,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "I-153 M-62",
-                        callsign_zh: "护航双翼 I-153".into(),
+                        callsign_zh: "护航双翼 I-153 海鸥".into(),
                         callsign_ascii: "Escort I-153".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 80.0,
@@ -3943,7 +4900,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::MiniBoss,
                 title_zh: "★ 第一战区王牌小Boss · 皇家新星 喷火 Vb".into(),
                 title_ascii: "ACT I MINI-BOSS: Royal Star Spitfire Mk Vb".into(),
-                subtitle_zh: "王牌 Spitfire Mk Vb 携飓风僚机迎战！击破解锁科技树 II 级并直通本线下一架！".into(),
+                subtitle_zh: "王牌 喷火 Mk Vb 携飓风僚机迎战！击破解锁科技树 II 级并直通本线下一架！".into(),
                 subtitle_ascii: "Ace Spitfire Mk Vb + Hurricane! Unlocks Rank II & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -3985,7 +4942,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::MiniBoss,
                 title_zh: "★ 帝国防空王牌小Boss · 选帝侯 Bf 109 K-4".into(),
                 title_ascii: "ACT II MINI-BOSS: Kurfurst Bf 109 K-4 Ace".into(),
-                subtitle_zh: "高阶王牌 Bf 109 K-4 携 109 G-6 护航！击破解锁科技树 III 级并直通本线下一架！".into(),
+                subtitle_zh: "高阶王牌 Bf 109 K-4 选帝侯 携 109 G-6 护航！击破解锁科技树 III 级并直通本线下一架！".into(),
                 subtitle_ascii: "Ace Bf 109 K-4 + 109 G-6 escort! Unlocks Rank III & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -4025,7 +4982,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 tier: RoomTier::MiniBoss,
                 title_zh: "★ 帝国防空王牌小Boss · 长鼻朵拉 Fw 190 D-9".into(),
                 title_ascii: "ACT II MINI-BOSS: Long-Nose Fw 190 D-9 Ace".into(),
-                subtitle_zh: "王牌 Fw 190 D-9 携 Fw 190 A-5 高速俯冲！击破解锁本国高阶战机！".into(),
+                subtitle_zh: "王牌 Fw 190 D-9 百舌鸟 携 Fw 190 A-5 百舌鸟 高速俯冲！击破解锁本国高阶战机！".into(),
                 subtitle_ascii: "Ace Fw 190 D-9 + Fw 190 A-5 wingman!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
@@ -4046,7 +5003,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "Fw 190 A-5",
-                        callsign_zh: "高速僚机 Fw 190 A-5".into(),
+                        callsign_zh: "高速僚机 Fw 190 A-5 百舌鸟".into(),
                         callsign_ascii: "Wingman Fw 190 A-5".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 160.0,
@@ -4063,7 +5020,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
             2 => ActiveEncounter {
                 variant_id: 222,
                 tier: RoomTier::MiniBoss,
-                title_zh: "★ 帝国防空王牌小Boss · 暴风 Tempest Mk V".into(),
+                title_zh: "★ 帝国防空王牌小Boss · 暴风 Mk V".into(),
                 title_ascii: "ACT II MINI-BOSS: Tempest Mk V Ace".into(),
                 subtitle_zh: "高阶四炮暴风王牌携喷火 IXc 僚机！击破解锁科技树 III 级并直通本线下一架！".into(),
                 subtitle_ascii: "Ace Tempest Mk V + Spitfire IXc! Unlocks Rank III & grants next plane on line!".into(),
@@ -4072,7 +5029,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "Tempest Mk V",
-                        callsign_zh: "★王牌 帝国暴风 (Tempest V)".into(),
+                        callsign_zh: "★王牌 帝国暴风 (暴风 Mk V)".into(),
                         callsign_ascii: "* ACE Tempest Mk V".into(),
                         rank: EnemyRank::MiniBoss,
                         alt_offset_m: 190.0,
@@ -4103,16 +5060,16 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
             _ => ActiveEncounter {
                 variant_id: 223,
                 tier: RoomTier::MiniBoss,
-                title_zh: "★ 帝国防空王牌小Boss · 赤焰雅克 Yak-3U".into(),
+                title_zh: "★ 帝国防空王牌小Boss · 赤焰雅克 雅克-3U".into(),
                 title_ascii: "ACT II MINI-BOSS: Crimson Yak-3U Ace".into(),
-                subtitle_zh: "星型引擎 Yak-3U 王牌配 La-7 护航！击破解锁科技树 III 级并直通本线下一架！".into(),
+                subtitle_zh: "星型引擎 雅克-3U 王牌配 拉-7 护航！击破解锁科技树 III 级并直通本线下一架！".into(),
                 subtitle_ascii: "Ace Yak-3U + La-7 wingman! Unlocks Rank III & grants next plane on line!".into(),
                 bonus_dmg_on_win: 0.0,
                 bonus_gold_on_win: 0,
                 enemies: vec![
                     EncounterEnemy {
                         plane_name: "Yak-3U",
-                        callsign_zh: "★王牌 赤焰雅克 (Yak-3U)".into(),
+                        callsign_zh: "★王牌 赤焰雅克 (雅克-3U)".into(),
                         callsign_ascii: "* ACE Yak-3U".into(),
                         rank: EnemyRank::MiniBoss,
                         alt_offset_m: 180.0,
@@ -4126,7 +5083,7 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
                     },
                     EncounterEnemy {
                         plane_name: "La-7",
-                        callsign_zh: "高速策应 La-7".into(),
+                        callsign_zh: "高速策应 拉-7".into(),
                         callsign_ascii: "Cover La-7".into(),
                         rank: EnemyRank::Regular,
                         alt_offset_m: 170.0,
@@ -4151,232 +5108,78 @@ fn build_miniboss_encounter(variant: usize, col: usize) -> ActiveEncounter {
     enc
 }
 
+const BERLIN_BASE_ID: u32 = 300;
+// Each flight lists the flagship, guard and escort with altitude and lateral offsets in metres.
+const BERLIN_FLIGHTS: &[[(&str, f32, f32); 3]] = &[
+    [
+        ("Me 262 C-2b", 250.0, -70.0),
+        ("Me 262 A-1a", 190.0, 260.0),
+        ("Ho 229 V3", 240.0, -260.0),
+    ],
+    [
+        ("Meteor F Mk 8 G.41K", 230.0, 0.0),
+        ("Meteor F Mk 3", 170.0, -260.0),
+        ("Attacker FB 1", 240.0, 260.0),
+    ],
+    [
+        ("F-86A-5", 240.0, 60.0),
+        ("F2H-2", 180.0, -260.0),
+        ("F-80A-5", 220.0, 260.0),
+    ],
+    [
+        ("MiG-15", 210.0, -80.0),
+        ("MiG-9", 220.0, 260.0),
+        ("Su-9", 150.0, -260.0),
+    ],
+    // Kikka is the only Japanese-built jet in the current BR 7.0–8.0 roster.
+    [
+        ("Kikka", 210.0, 80.0),
+        ("Kikka", 220.0, -260.0),
+        ("Kikka", 150.0, 260.0),
+    ],
+];
+
 fn build_bigboss_encounter(variant: usize) -> ActiveEncounter {
-    let mut enc = match variant % 4 {
-        0 => ActiveEncounter {
-            variant_id: 300,
-            tier: RoomTier::BigBoss,
-            title_zh: "※ 柏林大Boss · 帝国末代长翼 Ta 152 防空总队".into(),
-            title_ascii: "BERLIN BOSS: Reich Ta 152 Command Wing".into(),
-            subtitle_zh: "德国柏林终局决战！Ta 152 H-1 总司令旗舰领衔三波末代王牌死守柏林！".into(),
-            subtitle_ascii: "Berlin Finale! Ta 152 H-1 Flagship + 3 staggered escorts!".into(),
-            bonus_dmg_on_win: 0.0,
-            bonus_gold_on_win: 0,
-            enemies: vec![
-                EncounterEnemy {
-                    plane_name: "Ta 152 H-1",
-                    callsign_zh: "※柏林总司令 Ta 152 H-1".into(),
-                    callsign_ascii: "BOSS Ta 152 H-1".into(),
-                    rank: EnemyRank::BigBoss,
-                    alt_offset_m: 250.0,
-                    stagger_m: 0.0,
-                    lateral_m: -70.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.10,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 1.00,
-                },
-                EncounterEnemy {
-                    plane_name: "Bf 109 K-4",
-                    callsign_zh: "柏林近卫 109 K-4".into(),
-                    callsign_ascii: "Guard Bf 109 K-4".into(),
-                    rank: EnemyRank::MiniBoss,
-                    alt_offset_m: 190.0,
-                    stagger_m: 2650.0,
-                    lateral_m: 260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.95,
-                },
-                EncounterEnemy {
-                    plane_name: "Fw 190 D-9",
-                    callsign_zh: "高空援护 Fw 190 D-9".into(),
-                    callsign_ascii: "High Guard Fw 190 D-9".into(),
-                    rank: EnemyRank::Regular,
-                    alt_offset_m: 240.0,
-                    stagger_m: 5100.0,
-                    lateral_m: -260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.92,
-                },
-            ],
-        },
-        1 => ActiveEncounter {
-            variant_id: 301,
-            tier: RoomTier::BigBoss,
-            title_zh: "※ 柏林大Boss · 格里芬皇冠最高统帅联队".into(),
-            title_ascii: "BERLIN BOSS: Griffon Crown Supreme Wing".into(),
-            subtitle_zh: "BR 6.7 传说旗舰 Spitfire F Mk 24 坐镇柏林上空，击破全联队夺取制空权！".into(),
-            subtitle_ascii: "BR 6.7 Spitfire F Mk 24 Flagship + 2 staggered escorts!".into(),
-            bonus_dmg_on_win: 0.0,
-            bonus_gold_on_win: 0,
-            enemies: vec![
-                EncounterEnemy {
-                    plane_name: "Spitfire F Mk 24",
-                    callsign_zh: "※总司令 格里芬喷火 Mk 24".into(),
-                    callsign_ascii: "BOSS Spitfire F Mk 24".into(),
-                    rank: EnemyRank::BigBoss,
-                    alt_offset_m: 230.0,
-                    stagger_m: 0.0,
-                    lateral_m: 0.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.10,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 1.00,
-                },
-                EncounterEnemy {
-                    plane_name: "Spitfire F Mk XIVe",
-                    callsign_zh: "皇家近卫 喷火 XIVe".into(),
-                    callsign_ascii: "Guard Spitfire XIVe".into(),
-                    rank: EnemyRank::MiniBoss,
-                    alt_offset_m: 170.0,
-                    stagger_m: 2650.0,
-                    lateral_m: -260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.95,
-                },
-                EncounterEnemy {
-                    plane_name: "Tempest Mk V",
-                    callsign_zh: "高位策应 Tempest V".into(),
-                    callsign_ascii: "High Guard Tempest V".into(),
-                    rank: EnemyRank::Regular,
-                    alt_offset_m: 240.0,
-                    stagger_m: 5100.0,
-                    lateral_m: 260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.92,
-                },
-            ],
-        },
-        2 => ActiveEncounter {
-            variant_id: 302,
-            tier: RoomTier::BigBoss,
-            title_zh: "※ 柏林大Boss · 银色野马雷霆最高联队".into(),
-            title_ascii: "BERLIN BOSS: Mustang Thunder Command Wing".into(),
-            subtitle_zh: "BR 6.3 末代最快活塞 P-51H-5-NA 旗舰配精锐护航决战柏林！".into(),
-            subtitle_ascii: "P-51H-5-NA Flagship + 2 staggered escorts!".into(),
-            bonus_dmg_on_win: 0.0,
-            bonus_gold_on_win: 0,
-            enemies: vec![
-                EncounterEnemy {
-                    plane_name: "P-51H-5-NA",
-                    callsign_zh: "※总司令 末代野马 P-51H".into(),
-                    callsign_ascii: "BOSS P-51H-5-NA".into(),
-                    rank: EnemyRank::BigBoss,
-                    alt_offset_m: 240.0,
-                    stagger_m: 0.0,
-                    lateral_m: 60.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.10,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 1.00,
-                },
-                EncounterEnemy {
-                    plane_name: "F4U-4B Corsair",
-                    callsign_zh: "雷霆副将 F4U-4B".into(),
-                    callsign_ascii: "Guard F4U-4B".into(),
-                    rank: EnemyRank::MiniBoss,
-                    alt_offset_m: 180.0,
-                    stagger_m: 2650.0,
-                    lateral_m: -260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.95,
-                },
-                EncounterEnemy {
-                    plane_name: "P-51D-30 Mustang",
-                    callsign_zh: "机动援护 P-51D-30".into(),
-                    callsign_ascii: "Guard P-51D-30".into(),
-                    rank: EnemyRank::Regular,
-                    alt_offset_m: 220.0,
-                    stagger_m: 5100.0,
-                    lateral_m: 260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.92,
-                },
-            ],
-        },
-        _ => ActiveEncounter {
-            variant_id: 303,
-            tier: RoomTier::BigBoss,
-            title_zh: "※ 柏林大Boss · 疾风赤雷末代双雄联队".into(),
-            title_ascii: "BERLIN BOSS: Hayate & Red Tempest Dual Superprops".into(),
-            subtitle_zh: "Ki-84 丙双30mm旗舰 + La-9 副将 + 紫电护航柏林终极决战！".into(),
-            subtitle_ascii: "Ki-84 Hei Flagship + La-9 & N1K2-J escorts!".into(),
-            bonus_dmg_on_win: 0.0,
-            bonus_gold_on_win: 0,
-            enemies: vec![
-                EncounterEnemy {
-                    plane_name: "Ki-84 Hei",
-                    callsign_zh: "※总司令 疾风鬼神 Ki-84 丙".into(),
-                    callsign_ascii: "BOSS Ki-84 Hei".into(),
-                    rank: EnemyRank::BigBoss,
-                    alt_offset_m: 210.0,
-                    stagger_m: 0.0,
-                    lateral_m: -80.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.10,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 1.00,
-                },
-                EncounterEnemy {
-                    plane_name: "La-9",
-                    callsign_zh: "★赤雷副将 La-9".into(),
-                    callsign_ascii: "* Master La-9".into(),
-                    rank: EnemyRank::MiniBoss,
-                    alt_offset_m: 220.0,
-                    stagger_m: 2650.0,
-                    lateral_m: 260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.95,
-                },
-                EncounterEnemy {
-                    plane_name: "N1K2-J Shiden-Kai",
-                    callsign_zh: "紫电援护 N1K2-J".into(),
-                    callsign_ascii: "Flanker N1K2-J".into(),
-                    rank: EnemyRank::Regular,
-                    alt_offset_m: 150.0,
-                    stagger_m: 5100.0,
-                    lateral_m: -260.0,
-                    hp_mult: 1.0,
-                    power_mult: 1.0,
-                    roll_mult: 1.0,
-                    gun_damage_mult: 1.0,
-                    ai_skill: 0.92,
-                },
-            ],
-        },
+    use EnemyRank::{BigBoss, MiniBoss, Regular};
+
+    // Keep the three waves and their difficulty independent of the selected jet flight.
+    let jet = |rank, (plane_name, alt_offset_m, lateral_m): (&'static str, f32, f32)| {
+        let (role_zh, role_ascii, stagger_m, ai_skill) = match rank {
+            BigBoss => ("※总司令", "BOSS", 0.0, 1.00),
+            MiniBoss => ("近卫", "Guard", 2650.0, 0.95),
+            Regular => ("护航", "Escort", 5100.0, 0.92),
+        };
+        EncounterEnemy {
+            plane_name,
+            callsign_zh: format!("{role_zh} {}", planes::display_name(plane_name, true)),
+            callsign_ascii: format!("{role_ascii} {plane_name}"),
+            rank,
+            alt_offset_m,
+            stagger_m,
+            lateral_m,
+            hp_mult: 1.0,
+            power_mult: 1.0,
+            roll_mult: 1.0,
+            gun_damage_mult: 1.0,
+            ai_skill,
+        }
     };
-    for e in &mut enc.enemies {
-        e.hp_mult = 1.0;
-        e.power_mult = if e.rank == EnemyRank::BigBoss { 1.10 } else { 1.0 };
-        e.roll_mult = 1.0;
-        e.gun_damage_mult = 1.0;
+    let [flagship, guard, escort] = BERLIN_FLIGHTS[variant];
+    let enemies = vec![jet(BigBoss, flagship), jet(MiniBoss, guard), jet(Regular, escort)];
+    let lead = enemies[0].plane_name;
+    let nation = plane_nation(lead);
+    let br = plane_br(lead);
+    ActiveEncounter {
+        variant_id: BERLIN_BASE_ID + variant as u32,
+        tier: RoomTier::BigBoss,
+        title_zh: format!("柏林决战 · {}喷气编队 · {}", planes::nation_short_zh(nation), planes::display_name(lead, true)),
+        title_ascii: format!("Berlin Finale - {nation} - {lead} Jet Flight"),
+        subtitle_zh: format!("旗舰 BR {br:.1}，另有两架喷气机护航。击落全部三架敌机。"),
+        subtitle_ascii: format!("BR {br:.1} flagship and two jet escorts. Destroy all three aircraft."),
+        bonus_dmg_on_win: 0.0,
+        bonus_gold_on_win: 0,
+        enemies,
     }
-    enc
 }
 
 struct Lcg(u64);
@@ -4418,7 +5221,7 @@ fn tick_campaign_timer(
     }
     if matches!(
         run.phase,
-        RunPhase::Hangar | RunPhase::RunVictory | RunPhase::RunDefeat | RunPhase::DeathReplay
+        RunPhase::Hangar | RunPhase::RunVictory | RunPhase::RunDefeat | RunPhase::DeathReplay | RunPhase::BossIntro
     ) {
         return;
     }
@@ -4451,13 +5254,158 @@ impl Plugin for RoguelikePlugin {
             RunPhase::InCombat
         };
         app.insert_resource(RoguelikeRun::new_campaign(active, start_plane, seed, phase))
-            .add_systems(Update, tick_campaign_timer);
+            .add_systems(Update, tick_campaign_timer)
+            .add_plugins(crate::rewards::RewardsPlugin);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn visit_market(starter: &str, seed: u64) -> RoguelikeRun {
+        let mut r = RoguelikeRun::new_campaign(true, starter.into(), seed, RunPhase::RouteMap);
+        let first = r.map.columns[0][0];
+        r.map.nodes[first].tier = RoomTier::BlackMarket;
+        assert!(r.enter_map_node(first));
+        r
+    }
+
+    #[test]
+    fn market_draws_three_distinct_aircraft_and_perks_and_does_not_reroll_on_purchase() {
+        let mut seen = [false; crate::rewards::BOOK.len()];
+        for starter in STARTER_PLANES {
+            for seed in 1..=32 {
+                let mut r = visit_market(starter, seed);
+                let aircraft: Vec<_> = r.shop.plane_offers.iter().map(|o| o.plane_name).collect();
+                let perks: Vec<_> = r.shop.reward_offers.iter().map(|o| o.perk).collect();
+                assert_eq!((aircraft.len(), perks.len()), (3, 3));
+                for i in 0..3 {
+                    assert!(!aircraft[..i].contains(&aircraft[i]));
+                    assert_eq!(plane_nation(aircraft[i]), r.nation);
+                    assert_eq!(planes::tech_rank(aircraft[i]), 1);
+                    assert!(!perks[..i].contains(&perks[i]) && r.can_take(perks[i]));
+                    seen[perks[i] as usize] = true;
+                }
+                let price = r.shop.reward_offers[0].price;
+                r.gold = price - 1;
+                assert!(!r.shop_buy_reward(0));
+                assert_eq!(r.gold, price - 1);
+                r.gold = 500;
+                assert!(r.shop_buy_reward(0));
+                assert!(r.equipped(r.active_aircraft(), perks[0]));
+                assert!(!r.shop_buy_reward(0));
+                assert_eq!(r.gold, 500 - price);
+                assert!(r.shop.reward_offers.iter().map(|o| o.perk).eq(perks));
+                assert!(r.shop.plane_offers.iter().map(|o| o.plane_name).eq(aircraft));
+                r.leave_black_market();
+                assert!(!r.shop_buy_plane(1) && !r.shop_buy_reward(1));
+            }
+        }
+        assert!(seen.into_iter().all(|found| found));
+    }
+
+    #[test]
+    fn market_respects_pilot_limits_and_mod_ownership_when_changing_aircraft() {
+        use crate::rewards::Perk::*;
+        let mut r = visit_market(STARTER_PLANES[0], 234);
+        r.gold = 500;
+        r.add_plane_to_squadron("P-36C Hawk").unwrap();
+        r.select_squadron_idx(0);
+        for (o, perk) in r.shop.reward_offers.iter_mut().zip([Star, Bvvd, Carbon]) {
+            o.perk = perk;
+        }
+        assert!(r.shop_buy_reward(0));
+        let after_pilot = r.gold;
+        assert!(!r.shop_buy_reward(1));
+        assert_eq!(r.gold, after_pilot);
+        assert!(!r.shop.reward_offers[1].purchased);
+        assert!(r.grant_perk(Carbon));
+        assert!(!r.shop_buy_reward(2));
+        assert_eq!(r.gold, after_pilot);
+        r.select_squadron_idx(1);
+        assert!(r.shop_buy_reward(2));
+        assert!(r.equipped(r.active_aircraft(), Carbon));
+        assert!(r.equipped(r.active_aircraft(), Star));
+        for perk in [
+            Alpha, Fuel, Tunnel, Proximity, Stalinium, Cryo, Alloy,
+            Shield, Booster, Missile, Magic, Turret, Rockets, Chaff, NanoRepair,
+        ] {
+            assert!(r.grant_perk(perk));
+        }
+        r.roll_black_market_stock();
+        assert_eq!(r.shop.reward_offers.len(), MARKET_SLOTS);
+        let before = r.gold;
+        assert!(!r.shop_buy_reward(0));
+        assert_eq!(r.gold, before);
+        r.select_squadron_idx(0);
+        assert!(r.shop_buy_reward(0));
+    }
+
+    #[test]
+    fn paid_scrapping_preserves_pods_and_the_last_aircraft_and_reopens_capacity() {
+        use crate::rewards::Perk;
+        let mut r = visit_market(STARTER_PLANES[0], 123);
+        r.gold = 1000;
+        assert!(!r.shop_remove_plane(r.active_aircraft().uid));
+        assert!(r.grant_perk(Perk::Shield));
+        r.active_aircraft_mut().loadout.pod.as_mut().unwrap().seconds = 12.;
+        let first = r.active_aircraft().uid;
+        for _ in 1..HANGAR_CAPACITY {
+            r.add_plane_to_squadron("P-36C Hawk").unwrap();
+        }
+        assert!(r.add_plane_to_squadron("P-40E Warhawk").is_none());
+        assert!(!r.shop_buy_plane(0) && !r.shop.plane_offers[0].purchased);
+        assert_eq!(r.gold, 1000);
+        r.select_squadron_idx(4);
+        let selected = r.active_aircraft().uid;
+        assert!(r.shop_remove_plane(first));
+        assert_eq!(r.active_aircraft().uid, selected);
+        assert_eq!(r.inventory.rack[0].seconds, 12.);
+        assert!(!r.shop_remove_plane(first));
+        assert_eq!(r.gold, 955);
+        assert!(r.shop_buy_plane(0));
+        assert!(r.hangar_full() && r.shop.plane_offers[0].purchased);
+        assert_eq!(r.gold, 955 - r.shop.plane_offers[0].price);
+        assert_eq!(r.shop_remove_cost(), 60);
+        let active = r.active_aircraft().uid;
+        r.gold = 59;
+        assert!(!r.shop_remove_plane(active));
+        r.gold = 60;
+        assert!(r.shop_remove_plane(active));
+        assert_eq!(r.gold, 0);
+        assert!(!r.shop_buy_plane(0));
+        assert_eq!(r.player_plane, r.active_aircraft().plane_name);
+        assert_ne!(r.preferred_uid, Some(active));
+    }
+
+    #[test]
+    fn full_hangar_blocks_drops_but_keeps_ace_unlocks_and_non_aircraft_rewards() {
+        let mut r = visit_market(STARTER_PLANES[0], 77);
+        r.gold = 500;
+        for _ in 1..HANGAR_CAPACITY {
+            r.add_plane_to_squadron("P-36C Hawk").unwrap();
+        }
+        assert!(r.shop_buy_reward(1));
+        let ids: Vec<_> = r.squadron.iter().map(|a| a.uid).collect();
+        r.phase = RunPhase::PostCombatReward;
+        r.roll_skirmish_tech_drops();
+        assert!(!r.reward_choices.is_empty());
+        r.claim_post_combat_plane(0);
+        assert_eq!(r.phase, RunPhase::PostCombatReward);
+        let gold = r.gold;
+        r.skip_post_combat_plane();
+        assert_eq!(r.gold, gold + 20);
+        assert_eq!(r.ace_reward().unwrap().fallback_upgraded_tier, Some(1));
+        assert_eq!(r.active_aircraft().mod_tier, 0);
+        r.grant_miniboss_tech_line_plane();
+        assert_eq!((r.unlocked_tech_rank, r.active_aircraft().mod_tier), (2, 1));
+        while r.active_aircraft_mut().upgrade_full_tier().is_some() {}
+        r.grant_miniboss_tech_line_plane();
+        assert_eq!(r.unlocked_tech_rank, 3);
+        assert_eq!(r.gold, gold + 40);
+        assert!(r.squadron.iter().map(|a| a.uid).eq(ids));
+    }
 
     fn spec_by_name(name: &str) -> AircraftSpec {
         AircraftSpec::from_config(
@@ -4556,14 +5504,13 @@ mod tests {
     }
 
     #[test]
-    fn all_starters_can_quick_launch_and_find_every_kit() {
+    fn all_starters_can_quick_launch_and_claim_drops() {
         for name in STARTER_PLANES {
             let spec = spec_by_name(name);
             let dmg = DamageModel::new(spec.max_health);
             let player = Aircraft::new(spec);
-            let mut found = Vec::new();
             let mut run = RoguelikeRun::new_campaign(true, name.into(), 1, RunPhase::Hangar);
-            for seed in (1..2000u64).step_by(2) {
+            for seed in (1..100u64).step_by(2) {
                 run.quick_sortie(name.into(), seed);
                 assert_eq!(run.phase, RunPhase::InCombat);
                 assert_eq!(run.objective, Objective::Intercept);
@@ -4573,58 +5520,108 @@ mod tests {
                 assert_eq!(run.kills, 1);
                 assert!(!run.reward_choices.is_empty(), "{name}, seed={seed}");
                 assert!(run.reward_choices.iter().all(|r| r.tech_rank <= run.unlocked_tech_rank));
-                let kit = run.field_offer.unwrap();
-                if !found.contains(&kit) { found.push(kit); }
-                run.claim_kit();
+                run.skip_post_combat_plane();
                 assert_eq!(run.phase, RunPhase::RouteMap);
-                assert!(run.reward_choices.is_empty() && run.field_offer.is_none());
-                assert_eq!(run.squadron.len(), 1);
-                assert_eq!(run.field_kits, vec![kit]);
+                assert!(run.reward_choices.is_empty());
             }
-            assert_eq!(found.len(), FieldKit::ALL.len(), "{name}");
         }
     }
 
     #[test]
-    fn installed_kits_are_removed_and_full_repair_is_never_wasted() {
+    fn full_repair_is_never_wasted_and_quartermaster_gets_dual_service() {
         let name = STARTER_PLANES[0];
         let mut run = RoguelikeRun::new_campaign(true, name.into(), 43, RunPhase::RepairHangar);
         let uid = run.active_aircraft().uid;
         assert!(!run.hangar_repair_aircraft(uid));
         assert_eq!(run.phase, RunPhase::RepairHangar);
-        let spec = spec_by_name(name);
-        let dmg = DamageModel::new(spec.max_health);
-        let player = Aircraft::new(spec);
-        for _ in 0..FieldKit::ALL.len() {
-            run.phase = RunPhase::InCombat;
-            run.on_room_cleared(&player, &dmg, 2);
-            assert!(!run.field_kits.contains(&run.field_offer.unwrap()));
-            run.claim_kit();
+
+        // With Quartermaster, damaged aircraft gets BOTH free repair AND free upgrade in one visit!
+        assert!(run.grant_perk(crate::rewards::Perk::Quartermaster));
+        run.damage_active_hp(0.35);
+        assert!(run.hangar_repair_aircraft(uid));
+        assert_eq!(run.phase, RunPhase::RepairHangar);
+        assert!(run.hangar_repaired && !run.hangar_upgraded);
+        assert!(!run.hangar_repair_aircraft(uid));
+        assert!(run.hangar_upgrade_aircraft(uid));
+        assert_eq!(run.phase, RunPhase::RouteMap);
+        assert_eq!(run.active_aircraft().mod_tier, 1);
+    }
+
+    #[test]
+    fn all_twelve_redesigned_events_are_playable_at_zero_gold_and_unlock_blue_options() {
+        use crate::rewards::Perk::*;
+        for variant in 0..12 {
+            let mut r = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 101 + variant as u64, RunPhase::RouteMap);
+            r.gold = 0;
+            r.phase = RunPhase::RandomEvent;
+            let evt = r.build_random_event(variant, 2);
+            assert!(evt.choices.len() >= 2, "variant {variant} must have >=2 choices");
+            r.active_event = Some(evt);
+            let playable = (0..r.active_event.as_ref().unwrap().choices.len())
+                .filter(|&i| r.can_choose_event_option(i))
+                .count();
+            assert!(playable >= 1, "variant {variant} must never soft-lock at 0G with 1 plane");
         }
-        run.on_room_cleared(&player, &dmg, 2);
-        assert_eq!(run.field_offer, None);
+        // Verify Blue Options unlock dynamically:
+        // 1) Shield unlocks blue option in 88mm Flak Corridor (variant 9)
+        let mut r = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 77, RunPhase::RandomEvent);
+        assert!(r.grant_perk(Shield));
+        let flak = r.build_random_event(9, 2);
+        assert!(flak.choices.iter().any(|c| c.is_blue));
+
+        // 2) Organ Transplant in Chop Shop (variant 3) scraps reserve -> 100% repair +1 tier
+        let mut r2 = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 88, RunPhase::RandomEvent);
+        r2.add_plane_to_squadron("P-40E Warhawk").unwrap();
+        r2.select_squadron_idx(1); // P-40E active, P-36A reserve
+        r2.damage_active_hp(0.45);
+        let chop = r2.build_random_event(3, 2);
+        assert!(chop.choices[0].is_blue);
+        r2.active_event = Some(chop);
+        r2.apply_event_choice(0);
+        assert_eq!(r2.squadron.len(), 1);
+        assert_eq!(r2.player_plane, "P-40E Warhawk");
+        assert_eq!(r2.hull_percent(), 100);
+        assert_eq!(r2.active_aircraft().mod_tier, 1);
+
+        // 3) Red Baron scales low-BR starter aircraft up against high-BR foes
+        let mut r3 = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 99, RunPhase::RouteMap);
+        let base_spec = {
+            let mut s = spec_by_name(STARTER_PLANES[0]);
+            r3.apply_upgrades_to_spec(&mut s);
+            s
+        };
+        assert!(r3.grant_perk(RedBaron));
+        r3.active_encounter = Some(build_bigboss_encounter(0));
+        let mut boosted = spec_by_name(STARTER_PLANES[0]);
+        r3.apply_upgrades_to_spec(&mut boosted);
+        assert!(boosted.max_power > base_spec.max_power * 1.8);
+        assert!(boosted.guns[0].damage > base_spec.guns[0].damage * 2.0);
     }
 
     #[test]
     fn radio_scout_is_optional_and_only_removes_one_escort_once() {
         let mut run = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), 111, RunPhase::RouteMap);
-        let signal = run.map.nodes.iter().find(|n|run.radio_stop(n)).unwrap().clone();
+        let signal = run.map.nodes.iter().find(|n| run.radio_stop(n)).unwrap().clone();
         run.current_node = Some(signal.id);
+        // With 1 aircraft: 2 choices (Assault + Radio Silence)
         assert_eq!(run.roll_random_event(signal.col).choices.len(), 2);
-        run.add_plane_to_squadron("P-36C Hawk");
+        run.add_plane_to_squadron("P-36C Hawk").unwrap();
         run.select_squadron_idx(0);
-        run.gold = 29;
-        assert_eq!(run.roll_random_event(signal.col).choices.len(), 2);
-        run.gold = 30;
+        // With reserve aircraft: 3 choices (Assault + Reserve Decoy [Blue] + Radio Silence)
+        run.gold = 24;
         run.phase = RunPhase::RandomEvent;
         run.active_event = Some(run.roll_random_event(signal.col));
+        assert_eq!(run.active_event.as_ref().unwrap().choices.len(), 3);
+        assert!(!run.can_choose_event_option(1)); // needs 25G!
+        run.gold = 25;
+        assert!(run.can_choose_event_option(1));
         let mut raid = run.clone();
         raid.apply_event_choice(0);
         let spec = spec_by_name(STARTER_PLANES[0]);
         let dmg = DamageModel::new(spec.max_health);
         raid.on_room_cleared(&Aircraft::new(spec), &dmg, 2);
         assert!(raid.jammed_escort);
-        run.apply_event_choice(2);
+        run.apply_event_choice(1);
         assert!(run.jammed_escort);
         assert_eq!(run.gold, 0);
         run.current_node = Some(run.map.columns[3][0]);
@@ -4689,7 +5686,53 @@ mod tests {
     }
 
     #[test]
-    fn enemy_difficulty_restores_stock_stats_champion_ai_curve_and_bigboss_engine_boost() {
+    fn berlin_has_one_early_jet_flight_per_nation() {
+        let configs = openthunder::plane_config::default_planes();
+        let nations = ["Germany", "Great Britain", "USA", "USSR", "Japan"];
+        assert_eq!(BERLIN_FLIGHTS.len(), nations.len());
+        for (variant, nation) in nations.into_iter().enumerate() {
+            let enc = build_bigboss_encounter(variant);
+            assert_eq!(enc.variant_id, 300 + variant as u32);
+            assert_eq!(enc.tier, RoomTier::BigBoss);
+            assert_eq!(enc.enemies.len(), 3);
+            let mut callsigns = std::collections::HashSet::new();
+            for enemy in &enc.enemies {
+                let id = enemy.plane_name;
+                assert_eq!(plane_nation(id), nation, "{id}");
+                assert!(callsigns.insert(&enemy.callsign_zh), "duplicate callsign for {id}");
+                if nation == "Japan" {
+                    assert_eq!(id, "Kikka");
+                }
+                assert!(planes::is_jet(id) && (7.0..=8.0).contains(&plane_br(id)), "{id}");
+                let config = configs.iter().find(|c| c.name == id).unwrap();
+                let spec = AircraftSpec::from_config(config);
+                assert!(spec.is_jet && spec.static_thrust > 0.0 && !spec.guns.is_empty(), "{id}");
+                assert!(enemy.callsign_zh.contains(planes::display_name(id, true)));
+                assert!(enemy.callsign_ascii.contains(id));
+            }
+        }
+    }
+
+    #[test]
+    fn berlin_preview_and_briefing_roll_all_five_flights() {
+        let mut flights = std::collections::HashSet::new();
+        for seed in (1..256).step_by(2) {
+            let mut run = RoguelikeRun::new_campaign(true, STARTER_PLANES[0].into(), seed, RunPhase::RouteMap);
+            run.current_node = Some(run.map.columns[MAP_COLUMNS - 2][0]);
+            let berlin = run.map.columns[MAP_COLUMNS - 1][0];
+            let (objective, preview) = run.preview_sortie(berlin).unwrap();
+            assert_eq!(objective, Objective::Sweep);
+            assert!(run.enter_map_node(berlin));
+            assert_eq!(run.phase, RunPhase::Briefing);
+            let encounter = run.active_encounter.as_ref().unwrap();
+            assert_eq!(encounter.variant_id, preview.variant_id);
+            flights.insert(encounter.variant_id);
+        }
+        assert_eq!(flights, (300..=304).collect());
+    }
+
+    #[test]
+    fn enemy_difficulty_preserves_stock_stats_and_champion_ai_curve() {
         let p40_spec = spec_by_name("P-40E Warhawk");
         // Act I Skirmish (col 0..=3): ai_skill in 0.55..=0.70, all other stats stock 1.00
         for col in 0..=3 {
@@ -4729,13 +5772,13 @@ mod tests {
                 }
             }
         }
-        // Berlin Big Boss: flagship has 1.00 full Champion AI + 1.10 engine power; escorts stock 1.00
-        for v in 0..4 {
+        // Berlin flagships keep full Champion AI and the same stock engine settings as escorts.
+        for v in 0..BERLIN_FLIGHTS.len() {
             let enc = build_bigboss_encounter(v);
             let boss = &enc.enemies[0];
             assert_eq!(boss.rank, EnemyRank::BigBoss);
             assert_eq!(boss.ai_skill, 1.0);
-            assert_eq!(boss.power_mult, 1.10);
+            assert_eq!(boss.power_mult, 1.0);
             assert_eq!((boss.hp_mult, boss.roll_mult, boss.gun_damage_mult), (1.0, 1.0, 1.0));
             let base = crate::ai::AiPolicyParams::for_plane(boss.plane_name);
             let got = boss.ai_params(boss.plane_name);

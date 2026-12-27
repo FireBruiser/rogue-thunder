@@ -34,10 +34,17 @@ use crate::menu::GameMenu;
 
 /// Radians of free-look orbit per pixel of mouse movement.
 const LOOK_SENSITIVITY: f32 = 0.0024;
+/// Exponential return rate (1/s) when gliding back from free-look after releasing `C`.
+const FREE_LOOK_RETURN_RATE: f32 = 24.0;
+/// Maximum duration (s) to suppress mouse-aim edits while the camera swings back
+/// from free-look (cleared sooner once the camera is within `FREE_LOOK_RETURN_UNLOCK_ANGLE`).
+const FREE_LOOK_RETURN_LOCK_MAX_SECS: f32 = 0.18;
+/// Angular error (rad) below which mouse-aim unlocks during free-look return.
+const FREE_LOOK_RETURN_UNLOCK_ANGLE: f32 = 8.0_f32.to_radians();
 /// Maximum camera/aim pitch (radians, ~85 degrees) to stay cleanly off the poles.
 pub const MAX_PITCH: f32 = 85.0_f32.to_radians();
 /// Normal vertical field of view (radians, 45 deg).
-const NORMAL_FOV: f32 = std::f32::consts::FRAC_PI_4;
+pub(crate) const NORMAL_FOV: f32 = std::f32::consts::FRAC_PI_4;
 /// Field of view while zoomed in (radians, ~18 deg).
 const ZOOM_FOV: f32 = 0.32;
 
@@ -82,8 +89,21 @@ pub fn cockpit_pivot(transform: &Transform, spec: &AircraftSpec) -> Vec3 {
     transform.translation + transform.rotation * local_cockpit
 }
 
+pub(crate) fn chase_pose(
+    aircraft: &Transform,
+    spec: &AircraftSpec,
+    rotation: Quat,
+    zoom: f32,
+    energy: f32,
+) -> Transform {
+    let distance = 18.0 - 5.0 * zoom + energy;
+    let vertical = 2.6 * (1.0 - 0.35 * zoom);
+    Transform::from_translation(cockpit_pivot(aircraft, spec) + rotation * Vec3::new(0., vertical, distance))
+        .with_rotation(rotation)
+}
+
 /// Horizon-level orbit angles (yaw around world `+Y`, pitch around local `+X`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct OrbitAngles {
     yaw: f32,
     pitch: f32,
@@ -96,6 +116,16 @@ pub struct FreeLook {
     /// True on the frame `C` was pressed or released so boundary mouse deltas do
     /// not accidentally nudge the flight aim target.
     pub boundary_frame: bool,
+    /// True while the chase camera is smoothly returning from free-look to `MouseAim`.
+    pub returning: bool,
+    /// Remaining safety window (seconds) during which mouse-aim ignores motion while
+    /// the camera is still swinging back from a large free-look angle. Cleared early
+    /// by `chase_camera` once the camera is within `FREE_LOOK_RETURN_UNLOCK_ANGLE`.
+    pub return_lock_timer: f32,
+    /// Latched when the player maneuvers with keyboard pitch/yaw while free-look is
+    /// turned beyond 90° from the aircraft nose or aim, so `MouseAim` and the returning
+    /// camera re-anchor onto the new nose instead of snapping back to the old nose.
+    pub recenter_to_nose: bool,
     /// World-space yaw around `+Y` (radians).
     pub yaw: f32,
     /// World-space pitch (radians, clamped to `[-MAX_PITCH, MAX_PITCH]`).
@@ -124,6 +154,12 @@ impl FreeLook {
     #[allow(dead_code)]
     pub fn rotation(&self) -> Quat {
         orientation_from_angles(self.yaw, self.pitch)
+    }
+
+    /// True while mouse deltas should NOT edit `MouseAim` (active free-look, press/release
+    /// boundary frame, or while the camera is still swinging back from a large rear look).
+    pub fn suppresses_mouse_aim(&self) -> bool {
+        self.active || self.boundary_frame || self.return_lock_timer > 0.0
     }
 }
 
@@ -160,6 +196,7 @@ fn spawn_camera(
                 .into(),
             ..default()
         },
+        bevy::camera::CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
         crate::lithograph::PrintSettings::default(),
         Hdr,
         Exposure { ev100: 13.3 },
@@ -220,7 +257,8 @@ fn spawn_camera(
 /// Hold the free-look key (`C`) and move the mouse to orbit the camera in world
 /// space around the cockpit while the aircraft keeps flying on its aim target.
 #[allow(clippy::too_many_arguments)]
-fn free_look_input(
+pub(crate) fn free_look_input(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     bindings: Res<Bindings>,
@@ -239,15 +277,23 @@ fn free_look_input(
     if ui_blocked {
         look.boundary_frame = false;
         look.active = false;
+        look.returning = false;
+        look.return_lock_timer = 0.0;
+        look.recenter_to_nose = false;
         return;
     }
     if let Ok(window) = windows.single() {
         if !window.focused {
             look.boundary_frame = false;
             look.active = false;
+            look.returning = false;
+            look.return_lock_timer = 0.0;
+            look.recenter_to_nose = false;
             return;
         }
     }
+
+    look.return_lock_timer = (look.return_lock_timer - time.delta_secs()).max(0.0);
 
     let down = bindings.pressed(&keys, &mouse, FREE_LOOK);
     let was_active = look.active;
@@ -255,16 +301,22 @@ fn free_look_input(
     look.active = down;
 
     if down {
+        look.return_lock_timer = 0.0;
         if !was_active {
-            // Seed free-look from the current world aim orientation so pressing C
-            // starts smoothly where the player is already looking (zero snap).
-            if let Some(aim) = mouse_aim.as_deref() {
-                if aim.engaged && aim.target != Vec3::ZERO {
-                    let (yaw, pitch) = aim.world_angles();
-                    look.yaw = yaw;
-                    look.pitch = pitch;
+            look.recenter_to_nose = false;
+            // Seed free-look from the current world aim orientation unless we are
+            // already mid-return from a prior free-look (in which case `look` already
+            // tracks the live camera angles, avoiding any snap on re-press).
+            if !look.returning {
+                if let Some(aim) = mouse_aim.as_deref() {
+                    if aim.engaged && aim.target != Vec3::ZERO {
+                        let (yaw, pitch) = aim.world_angles();
+                        look.yaw = yaw;
+                        look.pitch = pitch;
+                    }
                 }
             }
+            look.returning = false;
         }
         let delta = mouse_motion.delta;
         if delta != Vec2::ZERO {
@@ -274,15 +326,21 @@ fn free_look_input(
             look.yaw = wrap_angle(look.yaw - delta.x * sens);
             look.pitch = (look.pitch - delta.y * sens).clamp(-MAX_PITCH, MAX_PITCH);
         }
+    } else if was_active {
+        // C just released: begin returning the camera and briefly lock mouse-aim
+        // edits until the camera swings back near forward so trailing mouse motion
+        // or desk recentering never yanks the aircraft off course.
+        look.returning = true;
+        look.return_lock_timer = FREE_LOOK_RETURN_LOCK_MAX_SECS;
     }
 }
 
 /// Per-camera smoothing & showcase state bundled into one `Local` so
 /// `chase_camera` stays well within Bevy's 16-parameter system limit.
 #[derive(Default)]
-struct ChaseCamLocals {
+pub(crate) struct ChaseCamLocals {
     orbit: Option<OrbitAngles>,
-    returning_from_free_look: bool,
+    return_offset: OrbitAngles,
     was_free_look: bool,
     prev_speed: f32,
     energy: f32,
@@ -292,13 +350,14 @@ struct ChaseCamLocals {
 /// Bundled Roguelike camera-mode resources keeping `chase_camera` comfortably
 /// under Bevy's 16-parameter system limit.
 #[derive(bevy::ecs::system::SystemParam)]
-struct SpecialCamModes<'w> {
+pub(crate) struct SpecialCamModes<'w> {
     run: Option<Res<'w, crate::roguelike::RoguelikeRun>>,
     death_replay: Option<Res<'w, crate::death_replay::DeathReplayState>>,
+    cut: Option<Res<'w, crate::roguelike_ui::BattleCut>>,
 }
 
 #[allow(clippy::too_many_arguments)]
-fn chase_camera(
+pub(crate) fn chase_camera(
     time: Res<Time>,
     real_time: Option<Res<Time<Real>>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -308,7 +367,7 @@ fn chase_camera(
     spawn_state: Option<Res<crate::spawn_menu::SpawnState>>,
     modes: SpecialCamModes,
     windows: Query<&Window, With<PrimaryWindow>>,
-    look: Res<FreeLook>,
+    mut look: ResMut<FreeLook>,
     mouse_aim: Res<MouseAim>,
     mut zoom_state: ResMut<ZoomState>,
     target: Query<(&Transform, &Aircraft), (With<PlayerControlled>, Without<ChaseCamera>)>,
@@ -320,6 +379,14 @@ fn chase_camera(
         return;
     };
 
+    // Dolly the actual camera back along the last sight line. Keep its lens
+    // and orientation until the debrief is fully covered.
+    if let Some(step) = modes.cut.as_deref().and_then(|cut| cut.pullback) {
+        let back = camera_transform.back();
+        camera_transform.translation += back * step;
+        return;
+    }
+
     // 1. Cinematic Death Replay Camera (Stage 1: 2s Killer Cam -> Stage 2: Looping God's-Eye Slow-Mo!)
     if modes.run.as_deref().is_some_and(|r| r.is_death_replay()) {
         if let Some(replay) = modes.death_replay.as_deref() {
@@ -329,6 +396,9 @@ fn chase_camera(
             camera_transform.translation = replay.active_cam_pos;
             camera_transform.look_at(replay.active_cam_look, Vec3::Y);
             locals.orbit = None;
+            look.returning = false;
+            look.return_lock_timer = 0.0;
+            look.recenter_to_nose = false;
             return;
         }
     }
@@ -336,12 +406,22 @@ fn chase_camera(
     // The briefing chart handles Q/E independently of the flight camera.
     if modes.run.as_deref().is_some_and(|r| r.is_briefing_camera()) {
         locals.orbit = None;
+        look.returning = false;
+        look.return_lock_timer = 0.0;
+        look.recenter_to_nose = false;
         return;
     }
 
     let Ok((aircraft, aircraft_state)) = target.single() else {
         return;
     };
+
+    if modes.run.as_deref().is_some_and(|r| r.phase == crate::roguelike::RunPhase::BossIntro) {
+        // The intro owns the view. Don't inherit zoom, orbit or acceleration from the last fight.
+        *locals = ChaseCamLocals { prev_speed: aircraft_state.velocity.length(), ..default() };
+        *zoom_state = ZoomState::default();
+        return;
+    }
 
     // 3. Cinematic War Thunder Hangar showcase orbit while browsing Hangar / Europe Map / Shop!
     if modes.run.as_deref().is_some_and(|r| r.is_hangar_camera()) {
@@ -362,6 +442,9 @@ fn chase_camera(
         camera_transform.translation = pivot + offset;
         camera_transform.look_at(pivot + Vec3::new(0.0, 0.2, 0.0), Vec3::Y);
         locals.orbit = None;
+        look.returning = false;
+        look.return_lock_timer = 0.0;
+        look.recenter_to_nose = false;
         return;
     }
 
@@ -403,25 +486,46 @@ fn chase_camera(
     });
 
     if look.active {
-        locals.returning_from_free_look = false;
+        look.returning = false;
+        look.return_lock_timer = 0.0;
+        locals.return_offset = OrbitAngles::default();
         view.yaw = look.yaw;
         view.pitch = look.pitch;
     } else {
         if locals.was_free_look {
-            locals.returning_from_free_look = true;
+            locals.return_offset = OrbitAngles {
+                yaw: wrap_angle(view.yaw - aim_yaw),
+                pitch: view.pitch - aim_pitch,
+            };
+            look.returning = true;
+            if look.return_lock_timer <= 0.0 {
+                look.return_lock_timer = FREE_LOOK_RETURN_LOCK_MAX_SECS;
+            }
         }
-        if locals.returning_from_free_look {
-            let blend = (1.0 - (-18.0 * dt).exp()).clamp(0.0, 1.0);
-            let yaw_delta = wrap_angle(aim_yaw - view.yaw);
-            let pitch_delta = aim_pitch - view.pitch;
-            if yaw_delta.abs() < 0.002 && pitch_delta.abs() < 0.002 {
+        if look.returning {
+            let decay = (-FREE_LOOK_RETURN_RATE * dt).exp().clamp(0.0, 1.0);
+            locals.return_offset.yaw *= decay;
+            locals.return_offset.pitch *= decay;
+            if locals.return_offset.yaw.abs() < 0.005 && locals.return_offset.pitch.abs() < 0.005 {
+                locals.return_offset = OrbitAngles::default();
                 view.yaw = aim_yaw;
                 view.pitch = aim_pitch;
-                locals.returning_from_free_look = false;
+                look.returning = false;
+                look.return_lock_timer = 0.0;
+                look.recenter_to_nose = false;
             } else {
-                view.yaw = wrap_angle(view.yaw + yaw_delta * blend);
-                view.pitch = (view.pitch + pitch_delta * blend).clamp(-MAX_PITCH, MAX_PITCH);
+                view.yaw = wrap_angle(aim_yaw + locals.return_offset.yaw);
+                view.pitch = (aim_pitch + locals.return_offset.pitch).clamp(-MAX_PITCH, MAX_PITCH);
+                if locals.return_offset.yaw.abs() < FREE_LOOK_RETURN_UNLOCK_ANGLE
+                    && locals.return_offset.pitch.abs() < FREE_LOOK_RETURN_UNLOCK_ANGLE
+                {
+                    look.return_lock_timer = 0.0;
+                }
             }
+            // Keep FreeLook synced with the returning camera so re-pressing C
+            // mid-return picks up smoothly without snapping.
+            look.yaw = view.yaw;
+            look.pitch = view.pitch;
         } else {
             view.yaw = aim_yaw;
             view.pitch = aim_pitch;
@@ -430,8 +534,6 @@ fn chase_camera(
     locals.was_free_look = look.active;
 
     let look_rotation = orientation_from_angles(view.yaw, view.pitch);
-    let look_dir = look_rotation * Vec3::NEG_Z;
-    let cam_up = look_rotation * Vec3::Y;
 
     // --- Subtle acceleration pull-back for energy feedback (WT style) ---
     let speed = aircraft_state.velocity.length();
@@ -448,11 +550,7 @@ fn chase_camera(
     // Offsetting along camera-local `cam_up` (rather than world `+Y`) keeps the
     // aircraft consistently framed slightly below the reticle at every pitch
     // angle, including looking steeply up or down.
-    let pivot = cockpit_pivot(aircraft, &aircraft_state.spec);
-    let distance = 18.0 - 5.0 * zoom_state.amount + locals.energy;
-    let vertical_framing = 2.6 * (1.0 - 0.35 * zoom_state.amount);
-    camera_transform.translation = pivot - look_dir * distance + cam_up * vertical_framing;
-    camera_transform.rotation = look_rotation;
+    *camera_transform = chase_pose(aircraft, &aircraft_state.spec, look_rotation, zoom_state.amount, locals.energy);
 }
 
 #[cfg(test)]
@@ -1020,6 +1118,82 @@ mod tests {
         assert!(
             distance > 19.0,
             "the camera should pull back under acceleration, got {distance:.1} m"
+        );
+    }
+
+    #[test]
+    fn repressing_free_look_mid_return_continues_smoothly_without_snapping() {
+        use openthunder::keybinds::Keybinds;
+
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<FreeLook>()
+            .init_resource::<ZoomState>()
+            .init_resource::<MouseAim>()
+            .insert_resource(Bindings::from_config(&Keybinds::default()))
+            .add_systems(Update, (free_look_input, chase_camera).chain());
+
+        app.world_mut().spawn((
+            Transform::from_translation(Vec3::new(0.0, 1000.0, 0.0)),
+            test_aircraft(),
+            PlayerControlled,
+        ));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection::default()),
+                ChaseCamera,
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<MouseAim>()
+            .engage_along(Vec3::NEG_Z);
+
+        // Hold C and pan ~180 deg backwards.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::new(PI / LOOK_SENSITIVITY, 0.0);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+
+        // Release C for 2 frames so the camera is mid-return.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .release(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = Vec2::ZERO;
+        for _ in 0..2 {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(0.02));
+            app.update();
+        }
+        assert!(app.world().resource::<FreeLook>().returning);
+        let rot_mid = app.world().get::<Transform>(camera).unwrap().rotation;
+
+        // Re-press C mid-return: camera must stay right where it was instead of snapping to aim.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyC);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f32(0.02));
+        app.update();
+        let rot_repressed = app.world().get::<Transform>(camera).unwrap().rotation;
+        assert!(
+            rot_mid.angle_between(rot_repressed).to_degrees() < 0.5,
+            "re-pressing C mid-return snapped camera by {:.1} deg",
+            rot_mid.angle_between(rot_repressed).to_degrees()
         );
     }
 }

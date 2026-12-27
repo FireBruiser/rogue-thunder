@@ -37,7 +37,6 @@ pub const SHADE: Color = Color::srgb_u8(19, 62, 73);
 pub const BG_OVERLAY_DARK: Color = Color::srgba_u8(4, 23, 33, 221);
 pub const BG_OVERLAY_LIGHT: Color = Color::srgba_u8(4, 23, 33, 161);
 pub const PANEL_BG: Color = Color::srgba_u8(6, 30, 42, 245);
-pub const CARD_HOVER: Color = Color::srgb_u8(26, 83, 93);
 pub const HUD_PANEL_BG: Color = Color::srgba_u8(5, 29, 42, 188);
 pub const BORDER_SUBTLE: Color = Color::srgba_u8(255, 226, 175, 109);
 pub const ACCENT_GOLD: Color = Color::srgb_u8(255, 192, 98);
@@ -49,7 +48,6 @@ pub const ACCENT_CRIMSON: Color = Color::srgb_u8(255, 75, 50);
 pub const TEXT_PRIMARY: Color = PAPER;
 pub const TEXT_SECONDARY: Color = Color::srgb_u8(221, 210, 185);
 pub const TEXT_MUTED: Color = Color::srgb_u8(157, 173, 166);
-pub const BTN_PRIMARY_HOVER: Color = Color::srgb_u8(229, 66, 30);
 
 /// Color representing a part's structural integrity `0.0..=1.0`.
 pub fn integrity_color(integrity: f32) -> Color {

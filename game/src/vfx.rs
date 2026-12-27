@@ -60,6 +60,30 @@ pub enum VfxBurst {
         pos: Vec3,
         vel: Vec3,
     },
+    FlakBurst {
+        pos: Vec3,
+        scale: f32,
+    },
+    ChaffFlareBurst {
+        pos: Vec3,
+        vel: Vec3,
+        right: Vec3,
+        up: Vec3,
+    },
+    NanoHeal {
+        pos: Vec3,
+        vel: Vec3,
+    },
+    NewtypeFlash {
+        pos: Vec3,
+        vel: Vec3,
+    },
+    HotSwapArrival {
+        eject_pos: Vec3,
+        arrive_pos: Vec3,
+        arrive_fwd: Vec3,
+        vel: Vec3,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -91,6 +115,37 @@ impl VfxQueue {
     pub fn push_parachute(&mut self, pos: Vec3, vel: Vec3) {
         self.bursts.push(VfxBurst::Parachute { pos, vel });
     }
+    pub fn push_flak_burst(&mut self, pos: Vec3, scale: f32) {
+        self.bursts.push(VfxBurst::FlakBurst { pos, scale });
+    }
+    pub fn push_chaff_flare(&mut self, pos: Vec3, vel: Vec3, right: Vec3, up: Vec3) {
+        self.bursts.push(VfxBurst::ChaffFlareBurst {
+            pos,
+            vel,
+            right,
+            up,
+        });
+    }
+    pub fn push_nano_heal(&mut self, pos: Vec3, vel: Vec3) {
+        self.bursts.push(VfxBurst::NanoHeal { pos, vel });
+    }
+    pub fn push_newtype_flash(&mut self, pos: Vec3, vel: Vec3) {
+        self.bursts.push(VfxBurst::NewtypeFlash { pos, vel });
+    }
+    pub fn push_hot_swap_arrival(
+        &mut self,
+        eject_pos: Vec3,
+        arrive_pos: Vec3,
+        arrive_fwd: Vec3,
+        vel: Vec3,
+    ) {
+        self.bursts.push(VfxBurst::HotSwapArrival {
+            eject_pos,
+            arrive_pos,
+            arrive_fwd,
+            vel,
+        });
+    }
 }
 
 #[derive(Resource)]
@@ -120,6 +175,11 @@ struct VfxAssets {
     pilot_suit_mat: Handle<StandardMaterial>,
     pilot_vest_mat: Handle<StandardMaterial>,
     pilot_helmet_mat: Handle<StandardMaterial>,
+    flare_mat: Handle<StandardMaterial>,
+    chaff_mat: Handle<StandardMaterial>,
+    nano_mat: Handle<StandardMaterial>,
+    cyan_flash_mat: Handle<StandardMaterial>,
+    gold_swap_mat: Handle<StandardMaterial>,
 }
 
 #[derive(Component)]
@@ -419,6 +479,47 @@ fn setup_vfx_assets(
         perceptual_roughness: 0.60,
         ..default()
     });
+    let flare_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.96, 0.78),
+        emissive: LinearRgba::rgb(6.5, 5.2, 2.2),
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let chaff_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.95, 1.0),
+        emissive: LinearRgba::rgb(2.4, 3.0, 3.6),
+        metallic: 0.95,
+        perceptual_roughness: 0.15,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let nano_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.25, 0.98, 0.78),
+        emissive: LinearRgba::rgb(0.8, 5.5, 4.2),
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let cyan_flash_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.32, 0.96, 1.0),
+        emissive: LinearRgba::rgb(1.5, 5.8, 7.2),
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let gold_swap_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(1.0, 0.72, 0.22),
+        emissive: LinearRgba::rgb(7.5, 3.4, 0.65),
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
 
     commands.insert_resource(VfxAssets {
         quad_mesh,
@@ -451,6 +552,11 @@ fn setup_vfx_assets(
         pilot_suit_mat,
         pilot_vest_mat,
         pilot_helmet_mat,
+        flare_mat,
+        chaff_mat,
+        nano_mat,
+        cyan_flash_mat,
+        gold_swap_mat,
     });
 }
 
@@ -952,6 +1058,345 @@ fn consume_vfx_bursts(
                             ));
                         }
                     });
+            }
+            VfxBurst::FlakBurst { pos, scale } => {
+                // Airburst proximity-fuse / rocket flak puff + bright radial shrapnel!
+                spawn_sprite(
+                    &mut commands,
+                    &assets,
+                    Vec::new(),
+                    &assets.smoke_dark,
+                    pos,
+                    Vec3::Y * 2.0,
+                    0.0,
+                    2.0,
+                    0.95,
+                    1.6 * scale,
+                    6.8 * scale,
+                    timer.rand_signed() * std::f32::consts::PI,
+                    0.8,
+                );
+                spawn_sprite(
+                    &mut commands,
+                    &assets,
+                    Vec::new(),
+                    &assets.flare_mat,
+                    pos,
+                    Vec3::ZERO,
+                    0.0,
+                    1.0,
+                    0.18,
+                    1.2 * scale,
+                    4.5 * scale,
+                    0.0,
+                    0.0,
+                );
+                for _ in 0..10 {
+                    let dir = Vec3::new(
+                        timer.rand_signed(),
+                        timer.rand_signed(),
+                        timer.rand_signed(),
+                    )
+                    .normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(assets.gold_swap_mat.clone()),
+                        Transform::from_translation(pos)
+                            .looking_to(dir, Vec3::Y)
+                            .with_scale(Vec3::new(0.18 * scale, 0.18 * scale, 2.8 * scale)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: dir * (42.0 * scale),
+                            gravity: -9.8,
+                            drag: 2.2,
+                            age: 0.0,
+                            max_age: 0.30,
+                            start_scale: 1.0,
+                            end_scale: 0.15,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: false,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+            }
+            VfxBurst::ChaffFlareBurst { pos, vel, right, up } => {
+                if let Some(ref mut a) = audio {
+                    a.push_flyby_crack(0.0, 0.9);
+                }
+                // 14 blazing white-gold magnesium flares fanning outward and trailing smoke
+                for k in 0..14 {
+                    let ang = std::f32::consts::TAU * (k as f32) / 14.0;
+                    let fan = (right * ang.cos() + up * (ang.sin() * 0.7 - 0.35)).normalize_or(Vec3::NEG_Y);
+                    let fvel = vel * 0.45 + fan * (28.0 + (k % 3) as f32 * 9.0);
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(assets.flare_mat.clone()),
+                        Transform::from_translation(pos)
+                            .looking_to(fvel.normalize_or(Vec3::NEG_Y), Vec3::Y)
+                            .with_scale(Vec3::new(0.55, 0.55, 2.2)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: fvel,
+                            gravity: -14.0,
+                            drag: 1.15,
+                            age: 0.0,
+                            max_age: 2.4,
+                            start_scale: 1.0,
+                            end_scale: 0.25,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: true,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+                // 24 shimmering silver chaff foil ribbons fluttering behind the plane
+                for _ in 0..24 {
+                    let dir = Vec3::new(
+                        timer.rand_signed(),
+                        timer.rand_signed(),
+                        timer.rand_signed(),
+                    )
+                    .normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Mesh3d(assets.debris_shard_mesh.clone()),
+                        MeshMaterial3d(assets.chaff_mat.clone()),
+                        Transform::from_translation(pos + dir * 2.5)
+                            .with_scale(Vec3::new(0.55, 0.14, 1.1)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: vel * 0.25 + dir * (22.0 + timer.rand_signed().abs() * 24.0),
+                            gravity: -2.8,
+                            drag: 2.2,
+                            age: 0.0,
+                            max_age: 3.4,
+                            start_scale: 0.9,
+                            end_scale: 0.45,
+                            billboard: false,
+                            align_velocity: false,
+                            roll: timer.rand_signed() * std::f32::consts::PI,
+                            roll_speed: 9.0 + timer.rand_signed().abs() * 8.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: false,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+            }
+            VfxBurst::NanoHeal { pos, vel } => {
+                if let Some(ref mut a) = audio {
+                    a.push_unlock_reward();
+                }
+                // Emerald-cyan swirling repair halo + ascending glowing nanite sparks
+                for k in 0..26 {
+                    let ang = std::f32::consts::TAU * (k as f32) / 26.0;
+                    let ring = Vec3::new(ang.cos(), (k as f32 / 26.0 - 0.5) * 0.9, ang.sin()).normalize_or(Vec3::Y);
+                    let start = pos + ring * (2.8 + (k % 3) as f32 * 1.4);
+                    let out = Vec3::new(-ang.sin(), 0.75, ang.cos()).normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(assets.nano_mat.clone()),
+                        Transform::from_translation(start)
+                            .looking_to(out, Vec3::Y)
+                            .with_scale(Vec3::new(0.30, 0.30, 2.6)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: vel * 0.85 + ring * 10.0 + out * 14.0,
+                            gravity: 4.0,
+                            drag: 1.4,
+                            age: 0.0,
+                            max_age: 0.85,
+                            start_scale: 1.1,
+                            end_scale: 0.15,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: false,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+            }
+            VfxBurst::NewtypeFlash { pos, vel } => {
+                if let Some(ref mut a) = audio {
+                    a.push_flyby_crack(0.0, 0.75);
+                }
+                // Sharp cyan-gold electric instinct burst
+                for k in 0..18 {
+                    let ang = std::f32::consts::TAU * (k as f32) / 18.0;
+                    let dir = Vec3::new(
+                        ang.cos(),
+                        ((k % 5) as f32 - 2.0) * 0.35,
+                        ang.sin(),
+                    )
+                    .normalize_or(Vec3::Y);
+                    let mat = if k % 3 == 0 {
+                        assets.flare_mat.clone()
+                    } else {
+                        assets.cyan_flash_mat.clone()
+                    };
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(mat),
+                        Transform::from_translation(pos)
+                            .looking_to(dir, Vec3::Y)
+                            .with_scale(Vec3::new(0.24, 0.24, 4.2)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: vel * 0.75 + dir * 48.0,
+                            gravity: 0.0,
+                            drag: 3.0,
+                            age: 0.0,
+                            max_age: 0.38,
+                            start_scale: 1.0,
+                            end_scale: 0.1,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: false,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+            }
+            VfxBurst::HotSwapArrival {
+                eject_pos,
+                arrive_pos,
+                arrive_fwd,
+                vel,
+            } => {
+                if let Some(ref mut a) = audio {
+                    a.push_explosion(0.0, 0.95, 1.6);
+                    a.push_engine_start();
+                    a.push_medal();
+                }
+                // 1. Rocket ejection upward fire plume at the abandoned wreck!
+                for k in 0..16 {
+                    let ang = std::f32::consts::TAU * (k as f32) / 16.0;
+                    let dir = Vec3::new(ang.cos() * 0.38, 1.0, ang.sin() * 0.38).normalize_or(Vec3::Y);
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(assets.gold_swap_mat.clone()),
+                        Transform::from_translation(eject_pos + Vec3::Y * 3.0)
+                            .looking_to(dir, Vec3::X)
+                            .with_scale(Vec3::new(0.42, 0.42, 4.8)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: dir * (52.0 + (k % 4) as f32 * 14.0),
+                            gravity: -8.0,
+                            drag: 1.1,
+                            age: 0.0,
+                            max_age: 1.1,
+                            start_scale: 1.2,
+                            end_scale: 0.2,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: true,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+                // 2. Blazing golden-cyan energy arc linking ejection to the incoming reserve aircraft!
+                for step in 1..16 {
+                    let t = step as f32 / 16.0;
+                    let arc = eject_pos.lerp(arrive_pos, t) + Vec3::Y * (t * (1.0 - t) * 95.0);
+                    let mat = if step % 2 == 0 {
+                        assets.cyan_flash_mat.clone()
+                    } else {
+                        assets.gold_swap_mat.clone()
+                    };
+                    spawn_sprite(
+                        &mut commands,
+                        &assets,
+                        Vec::new(),
+                        &mat,
+                        arc,
+                        Vec3::Y * 6.0,
+                        0.0,
+                        1.5,
+                        0.75 + t * 0.45,
+                        2.8,
+                        9.5,
+                        t * 4.0,
+                        2.2,
+                    );
+                }
+                // 3. Dramatic twin-ring sonic reinforcement starburst around the arriving aircraft!
+                let fwd = arrive_fwd.normalize_or(Vec3::NEG_Z);
+                let side = fwd.cross(Vec3::Y).normalize_or(Vec3::X);
+                let local_up = side.cross(fwd).normalize_or(Vec3::Y);
+                for k in 0..32 {
+                    let ang = std::f32::consts::TAU * (k as f32) / 32.0;
+                    let ring_dir = (side * ang.cos() + local_up * ang.sin()).normalize_or(Vec3::X);
+                    let burst_dir = (ring_dir * 0.88 - fwd * 0.48).normalize_or(ring_dir);
+                    let mat = if k % 2 == 0 {
+                        assets.gold_swap_mat.clone()
+                    } else {
+                        assets.cyan_flash_mat.clone()
+                    };
+                    commands.spawn((
+                        Mesh3d(assets.spark_mesh.clone()),
+                        MeshMaterial3d(mat),
+                        Transform::from_translation(arrive_pos + ring_dir * 4.0)
+                            .looking_to(burst_dir, Vec3::Y)
+                            .with_scale(Vec3::new(0.45, 0.45, 7.5)),
+                        NotShadowCaster,
+                        Particle {
+                            velocity: vel * 0.75 + burst_dir * (65.0 + (k % 3) as f32 * 18.0),
+                            gravity: 0.0,
+                            drag: 2.1,
+                            age: 0.0,
+                            max_age: 0.95,
+                            start_scale: 1.35,
+                            end_scale: 0.12,
+                            billboard: false,
+                            align_velocity: true,
+                            roll: 0.0,
+                            roll_speed: 0.0,
+                            frames: Vec::new(),
+                            last_frame_idx: 0,
+                            trail_smoke: false,
+                            trail_acc: 0.0,
+                        },
+                    ));
+                }
+                // Lingering glowing shockwave core halo
+                spawn_sprite(
+                    &mut commands,
+                    &assets,
+                    Vec::new(),
+                    &assets.flare_mat,
+                    arrive_pos,
+                    vel * 0.55,
+                    0.0,
+                    2.0,
+                    0.55,
+                    5.0,
+                    26.0,
+                    0.0,
+                    1.2,
+                );
             }
         }
     }

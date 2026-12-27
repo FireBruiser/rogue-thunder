@@ -56,7 +56,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-26A-34 M2",
         slug: "p-26a_34_m2",
-        name_zh: "P-26A-34 M2",
+        name_zh: "P-26A-34 M2 玩具枪",
         wt_unit_id: "p-26a_34_m2",
         br: 1.0,
         wt_rank: 1,
@@ -92,7 +92,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-26A-33",
         slug: "p-26a_33",
-        name_zh: "P-26A-33",
+        name_zh: "P-26A-33 玩具枪",
         wt_unit_id: "p-26a_33",
         br: 1.0,
         wt_rank: 1,
@@ -127,7 +127,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-26B-35",
         slug: "p-26b_35",
-        name_zh: "P-26B-35",
+        name_zh: "P-26B-35 玩具枪",
         wt_unit_id: "p-26b_35",
         br: 1.0,
         wt_rank: 1,
@@ -162,7 +162,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-400",
         slug: "p-400",
-        name_zh: "P-400",
+        name_zh: "P-400 空中眼镜蛇",
         wt_unit_id: "p-400",
         br: 2.0,
         wt_rank: 2,
@@ -199,7 +199,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-38E",
         slug: "p-38e",
-        name_zh: "P-38E",
+        name_zh: "P-38E 闪电",
         wt_unit_id: "p-38e",
         br: 3.0,
         wt_rank: 2,
@@ -235,7 +235,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-38G-1",
         slug: "p-38g",
-        name_zh: "P-38G-1",
+        name_zh: "P-38G-1 闪电",
         wt_unit_id: "p-38g",
         br: 3.3,
         wt_rank: 2,
@@ -271,7 +271,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-39Q-5",
         slug: "p-39q_5",
-        name_zh: "P-39Q-5",
+        name_zh: "P-39Q-5 空中眼镜蛇",
         wt_unit_id: "p-39q_5",
         br: 2.7,
         wt_rank: 2,
@@ -307,7 +307,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-63A-5",
         slug: "p-63a-5",
-        name_zh: "P-63A-5",
+        name_zh: "P-63A-5 眼镜王蛇",
         wt_unit_id: "p-63a-5",
         br: 3.3,
         wt_rank: 3,
@@ -343,7 +343,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-63A-10",
         slug: "p-63a-10",
-        name_zh: "P-63A-10",
+        name_zh: "P-63A-10 眼镜王蛇",
         wt_unit_id: "p-63a-10",
         br: 4.0,
         wt_rank: 3,
@@ -379,7 +379,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-63C-5",
         slug: "p-63c-5",
-        name_zh: "P-63C-5",
+        name_zh: "P-63C-5 眼镜王蛇",
         wt_unit_id: "p-63c-5",
         br: 4.0,
         wt_rank: 3,
@@ -415,7 +415,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-38J-15",
         slug: "p-38j",
-        name_zh: "P-38J-15",
+        name_zh: "P-38J-15 闪电",
         wt_unit_id: "p-38j",
         br: 4.3,
         wt_rank: 3,
@@ -451,7 +451,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-38L-5-LO",
         slug: "p-38l",
-        name_zh: "P-38L-5-LO",
+        name_zh: "P-38L-5-LO 闪电",
         wt_unit_id: "p-38l",
         br: 4.7,
         wt_rank: 3,
@@ -487,7 +487,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-82E",
         slug: "f-82e",
-        name_zh: "F-82E",
+        name_zh: "F-82E 双野马",
         wt_unit_id: "f-82e",
         br: 5.3,
         wt_rank: 4,
@@ -522,7 +522,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-80A-5",
         slug: "f-80a",
-        name_zh: "F-80A-5",
+        name_zh: "F-80A-5 流星",
         wt_unit_id: "f-80a",
         br: 7.0,
         wt_rank: 5,
@@ -557,7 +557,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-80C-10",
         slug: "f-80",
-        name_zh: "F-80C-10",
+        name_zh: "F-80C-10 流星",
         wt_unit_id: "f-80",
         br: 8.0,
         wt_rank: 5,
@@ -592,7 +592,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-102A",
         slug: "f_102a_late",
-        name_zh: "F-102A",
+        name_zh: "F-102A 三角剑",
         wt_unit_id: "f_102a_late",
         br: 9.0,
         wt_rank: 6,
@@ -627,7 +627,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-101C",
         slug: "f_101c",
-        name_zh: "F-101C",
+        name_zh: "F-101C 巫毒",
         wt_unit_id: "f_101c",
         br: 9.3,
         wt_rank: 6,
@@ -662,7 +662,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-104A",
         slug: "f-104a",
-        name_zh: "F-104A",
+        name_zh: "F-104A 星式",
         wt_unit_id: "f-104a",
         br: 9.3,
         wt_rank: 6,
@@ -697,7 +697,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-104C",
         slug: "f-104c",
-        name_zh: "F-104C",
+        name_zh: "F-104C 星式",
         wt_unit_id: "f-104c",
         br: 9.7,
         wt_rank: 6,
@@ -732,7 +732,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-5E",
         slug: "f-5e",
-        name_zh: "F-5E",
+        name_zh: "F-5E 虎Ⅱ",
         wt_unit_id: "f-5e",
         br: 11.0,
         wt_rank: 7,
@@ -767,7 +767,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-16A",
         slug: "f_16a_block_10",
-        name_zh: "F-16A",
+        name_zh: "F-16A 战隼",
         wt_unit_id: "f_16a_block_10",
         br: 12.3,
         wt_rank: 8,
@@ -802,7 +802,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-16A ADF",
         slug: "f_16a_block_15_adf",
-        name_zh: "F-16A ADF",
+        name_zh: "F-16A 战隼 ADF",
         wt_unit_id: "f_16a_block_15_adf",
         br: 13.7,
         wt_rank: 8,
@@ -837,7 +837,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-16CM",
         slug: "f_16c_block_50",
-        name_zh: "F-16CM",
+        name_zh: "F-16CM 战隼",
         wt_unit_id: "f_16c_block_50",
         br: 14.0,
         wt_rank: 8,
@@ -872,7 +872,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-16CM PoBIT",
         slug: "f_16c_block_52_aesa",
-        name_zh: "F-16CM PoBIT",
+        name_zh: "F-16CM 战隼 PoBIT",
         wt_unit_id: "f_16c_block_52_aesa",
         br: 14.3,
         wt_rank: 9,
@@ -907,7 +907,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-36G",
         slug: "p-36g",
-        name_zh: "P-36G",
+        name_zh: "P-36G 鹰",
         wt_unit_id: "p-36g",
         br: 2.7,
         wt_rank: 2,
@@ -943,7 +943,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-40F-10",
         slug: "p-40f_10",
-        name_zh: "P-40F-10",
+        name_zh: "P-40F-10 战鹰",
         wt_unit_id: "p-40f_10",
         br: 2.7,
         wt_rank: 2,
@@ -978,7 +978,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-51",
         slug: "p-51_mk1a_usaaf",
-        name_zh: "P-51",
+        name_zh: "P-51 野马",
         wt_unit_id: "p-51_mk1a_usaaf",
         br: 3.7,
         wt_rank: 3,
@@ -1013,7 +1013,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-51D-5",
         slug: "p-51d-5",
-        name_zh: "P-51D-5",
+        name_zh: "P-51D-5 野马",
         wt_unit_id: "p-51d-5",
         br: 4.0,
         wt_rank: 3,
@@ -1048,7 +1048,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-47D-22-RE",
         slug: "p-47d_22_re",
-        name_zh: "P-47D-22-RE",
+        name_zh: "P-47D-22-RE 雷电",
         wt_unit_id: "p-47d_22_re",
         br: 3.7,
         wt_rank: 3,
@@ -1083,7 +1083,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-47D-25",
         slug: "p-47d",
-        name_zh: "P-47D-25",
+        name_zh: "P-47D-25 雷电",
         wt_unit_id: "p-47d",
         br: 4.3,
         wt_rank: 3,
@@ -1118,7 +1118,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-47N-15",
         slug: "p-47n-15",
-        name_zh: "P-47N-15",
+        name_zh: "P-47N-15 雷电",
         wt_unit_id: "p-47n-15",
         br: 4.7,
         wt_rank: 3,
@@ -1153,7 +1153,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-84B-26",
         slug: "f-84b",
-        name_zh: "F-84B-26",
+        name_zh: "F-84B-26 雷电喷气",
         wt_unit_id: "f-84b",
         br: 7.0,
         wt_rank: 5,
@@ -1188,7 +1188,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-84G-21-RE",
         slug: "f-84g",
-        name_zh: "F-84G-21-RE",
+        name_zh: "F-84G-21-RE 雷电喷气",
         wt_unit_id: "f-84g",
         br: 7.7,
         wt_rank: 5,
@@ -1223,7 +1223,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-86A-5",
         slug: "f-86a-5",
-        name_zh: "F-86A-5",
+        name_zh: "F-86A-5 军刀",
         wt_unit_id: "f-86a-5",
         br: 8.0,
         wt_rank: 5,
@@ -1258,7 +1258,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-86F-25",
         slug: "f-86f-25",
-        name_zh: "F-86F-25",
+        name_zh: "F-86F-25 军刀",
         wt_unit_id: "f-86f-25",
         br: 8.3,
         wt_rank: 5,
@@ -1293,7 +1293,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-86F-2",
         slug: "f-86f-2",
-        name_zh: "F-86F-2",
+        name_zh: "F-86F-2 军刀",
         wt_unit_id: "f-86f-2",
         br: 8.7,
         wt_rank: 6,
@@ -1328,7 +1328,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-100D",
         slug: "f-100d",
-        name_zh: "F-100D",
+        name_zh: "F-100D 超级军刀",
         wt_unit_id: "f-100d",
         br: 9.3,
         wt_rank: 6,
@@ -1363,7 +1363,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-4C Phantom II",
         slug: "f-4c",
-        name_zh: "F-4C",
+        name_zh: "F-4C 鬼怪Ⅱ",
         wt_unit_id: "f-4c",
         br: 10.0,
         wt_rank: 7,
@@ -1398,7 +1398,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-4E Phantom II",
         slug: "f-4e",
-        name_zh: "F-4E",
+        name_zh: "F-4E 鬼怪Ⅱ",
         wt_unit_id: "f-4e",
         br: 11.3,
         wt_rank: 7,
@@ -1433,7 +1433,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-15A",
         slug: "f_15a",
-        name_zh: "F-15A",
+        name_zh: "F-15A 鹰",
         wt_unit_id: "f_15a",
         br: 12.7,
         wt_rank: 8,
@@ -1468,7 +1468,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-15C MSIP II",
         slug: "f_15c_msip2",
-        name_zh: "F-15C MSIP II",
+        name_zh: "F-15C 鹰 MSIP II",
         wt_unit_id: "f_15c_msip2",
         br: 14.0,
         wt_rank: 8,
@@ -1538,7 +1538,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "BF2C-1",
         slug: "bf2c_1",
-        name_zh: "BF2C-1",
+        name_zh: "BF2C-1 鹰",
         wt_unit_id: "bf2c_1",
         br: 1.0,
         wt_rank: 1,
@@ -1573,7 +1573,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F3F-2",
         slug: "f3f-2",
-        name_zh: "F3F-2",
+        name_zh: "格鲁曼 F3F-2",
         wt_unit_id: "f3f-2",
         br: 1.3,
         wt_rank: 1,
@@ -1609,7 +1609,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F2A-1",
         slug: "f2a-1",
-        name_zh: "F2A-1",
+        name_zh: "F2A-1 水牛",
         wt_unit_id: "f2a-1",
         br: 2.0,
         wt_rank: 1,
@@ -1645,7 +1645,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4F-3",
         slug: "f4f-3",
-        name_zh: "F4F-3",
+        name_zh: "F4F-3 野猫",
         wt_unit_id: "f4f-3",
         br: 2.3,
         wt_rank: 2,
@@ -1680,7 +1680,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4F-4",
         slug: "f4f-4",
-        name_zh: "F4F-4",
+        name_zh: "F4F-4 野猫",
         wt_unit_id: "f4f-4",
         br: 3.0,
         wt_rank: 2,
@@ -1715,7 +1715,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F6F-5",
         slug: "f6f-3",
-        name_zh: "F6F-5",
+        name_zh: "F6F-5 地狱猫",
         wt_unit_id: "f6f-3",
         br: 3.3,
         wt_rank: 2,
@@ -1750,7 +1750,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4U-1A",
         slug: "f4u-1a",
-        name_zh: "F4U-1A",
+        name_zh: "F4U-1A 海盗",
         wt_unit_id: "f4u-1a",
         br: 2.7,
         wt_rank: 2,
@@ -1785,7 +1785,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4U-1A (USMC)",
         slug: "f4u-1a_usmc",
-        name_zh: "F4U-1A (海军陆战队)",
+        name_zh: "F4U-1A 海盗（陆战队）",
         wt_unit_id: "f4u-1a_usmc",
         br: 3.0,
         wt_rank: 2,
@@ -1820,7 +1820,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4U-1D",
         slug: "f4u-1d",
-        name_zh: "F4U-1D",
+        name_zh: "F4U-1D 海盗",
         wt_unit_id: "f4u-1d",
         br: 3.0,
         wt_rank: 2,
@@ -1855,7 +1855,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F8F-1",
         slug: "f8f1",
-        name_zh: "F8F-1",
+        name_zh: "F8F-1 熊猫",
         wt_unit_id: "f8f1",
         br: 4.7,
         wt_rank: 3,
@@ -1890,7 +1890,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F6F-5N",
         slug: "f6f-5n",
-        name_zh: "F6F-5N",
+        name_zh: "F6F-5N 地狱猫",
         wt_unit_id: "f6f-5n",
         br: 4.3,
         wt_rank: 3,
@@ -1926,7 +1926,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F4U-1C",
         slug: "f4u-1c",
-        name_zh: "F4U-1C",
+        name_zh: "F4U-1C 海盗",
         wt_unit_id: "f4u-1c",
         br: 4.7,
         wt_rank: 4,
@@ -1961,7 +1961,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F7F-1",
         slug: "f7f1",
-        name_zh: "F7F-1",
+        name_zh: "F7F-1 虎猫",
         wt_unit_id: "f7f1",
         br: 6.3,
         wt_rank: 4,
@@ -1997,7 +1997,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F2H-2",
         slug: "f2h-2",
-        name_zh: "F2H-2",
+        name_zh: "F2H-2 女妖",
         wt_unit_id: "f2h-2",
         br: 7.3,
         wt_rank: 5,
@@ -2032,7 +2032,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F9F-2",
         slug: "f9f-2",
-        name_zh: "F9F-2",
+        name_zh: "F9F-2 黑豹",
         wt_unit_id: "f9f-2",
         br: 8.0,
         wt_rank: 5,
@@ -2067,7 +2067,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F9F-5",
         slug: "f9f-5",
-        name_zh: "F9F-5",
+        name_zh: "F9F-5 黑豹",
         wt_unit_id: "f9f-5",
         br: 8.0,
         wt_rank: 5,
@@ -2102,7 +2102,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F9F-8",
         slug: "f9f-8",
-        name_zh: "F9F-8",
+        name_zh: "F9F-8 美洲狮",
         wt_unit_id: "f9f-8",
         br: 8.3,
         wt_rank: 5,
@@ -2137,7 +2137,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F3H-2",
         slug: "f3h-2",
-        name_zh: "F3H-2",
+        name_zh: "F3H-2 恶魔",
         wt_unit_id: "f3h-2",
         br: 9.0,
         wt_rank: 6,
@@ -2172,7 +2172,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F8U-2",
         slug: "f8u-2",
-        name_zh: "F8U-2",
+        name_zh: "F8U-2 十字军战士",
         wt_unit_id: "f8u-2",
         br: 10.3,
         wt_rank: 6,
@@ -2207,7 +2207,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-8E",
         slug: "f-8e",
-        name_zh: "F-8E",
+        name_zh: "F-8E 十字军战士",
         wt_unit_id: "f-8e",
         br: 10.7,
         wt_rank: 7,
@@ -2242,7 +2242,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-4J Phantom II",
         slug: "f-4j",
-        name_zh: "F-4J",
+        name_zh: "F-4J 鬼怪Ⅱ",
         wt_unit_id: "f-4j",
         br: 12.0,
         wt_rank: 7,
@@ -2277,7 +2277,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F/A-18A",
         slug: "fa_18a",
-        name_zh: "F/A-18A",
+        name_zh: "F/A-18A 大黄蜂",
         wt_unit_id: "fa_18a",
         br: 12.3,
         wt_rank: 8,
@@ -2312,7 +2312,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F/A-18C Late",
         slug: "fa_18c_late",
-        name_zh: "F/A-18C 后期型",
+        name_zh: "F/A-18C 大黄蜂后期型",
         wt_unit_id: "fa_18c_late",
         br: 14.0,
         wt_rank: 8,
@@ -2347,7 +2347,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-14A Early",
         slug: "f_14a_early",
-        name_zh: "F-14A 早期型",
+        name_zh: "F-14A 雄猫早期型",
         wt_unit_id: "f_14a_early",
         br: 12.7,
         wt_rank: 8,
@@ -2382,7 +2382,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-14B",
         slug: "f_14b",
-        name_zh: "F-14B",
+        name_zh: "F-14B 雄猫",
         wt_unit_id: "f_14b",
         br: 13.0,
         wt_rank: 8,
@@ -2417,7 +2417,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-14D (VF-11)",
         slug: "f_14d_vf_11",
-        name_zh: "F-14D (VF-11)",
+        name_zh: "F-14D 雄猫 (VF-11)",
         wt_unit_id: "f_14d_vf_11",
         br: 13.0,
         wt_rank: 8,
@@ -2452,7 +2452,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F/A-18E",
         slug: "fa_18e_block_2",
-        name_zh: "F/A-18E",
+        name_zh: "F/A-18E 超级大黄蜂",
         wt_unit_id: "fa_18e_block_2",
         br: 14.7,
         wt_rank: 9,
@@ -2487,7 +2487,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "OS2U-1",
         slug: "os2u_1",
-        name_zh: "OS2U-1",
+        name_zh: "OS2U-1 翠鸟",
         wt_unit_id: "os2u_1",
         br: 1.0,
         wt_rank: 1,
@@ -2522,7 +2522,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "OS2U-3",
         slug: "os2u_3",
-        name_zh: "OS2U-3",
+        name_zh: "OS2U-3 翠鸟",
         wt_unit_id: "os2u_3",
         br: 1.0,
         wt_rank: 1,
@@ -2557,7 +2557,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "SB2U-2",
         slug: "sb2u-2",
-        name_zh: "SB2U-2",
+        name_zh: "SB2U-2 拥护者",
         wt_unit_id: "sb2u-2",
         br: 1.0,
         wt_rank: 1,
@@ -2592,7 +2592,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "SB2U-3",
         slug: "sb2u-3",
-        name_zh: "SB2U-3",
+        name_zh: "SB2U-3 拥护者",
         wt_unit_id: "sb2u-3",
         br: 1.7,
         wt_rank: 1,
@@ -2627,7 +2627,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "TBF-1C",
         slug: "tbf-1c",
-        name_zh: "TBF-1C",
+        name_zh: "TBF-1C 复仇者",
         wt_unit_id: "tbf-1c",
         br: 1.7,
         wt_rank: 1,
@@ -2662,7 +2662,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "SBD-3",
         slug: "sbd-3",
-        name_zh: "SBD-3",
+        name_zh: "SBD-3 无畏",
         wt_unit_id: "sbd-3",
         br: 2.0,
         wt_rank: 1,
@@ -2697,7 +2697,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-36",
         slug: "p-51_a-36",
-        name_zh: "A-36",
+        name_zh: "A-36 阿帕奇",
         wt_unit_id: "p-51_a-36",
         br: 2.7,
         wt_rank: 2,
@@ -2732,7 +2732,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-20G-25",
         slug: "a-20g",
-        name_zh: "A-20G-25",
+        name_zh: "A-20G-25 浩劫",
         wt_unit_id: "a-20g",
         br: 2.7,
         wt_rank: 2,
@@ -2767,7 +2767,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "SB2C-1C",
         slug: "sb2c_1c",
-        name_zh: "SB2C-1C",
+        name_zh: "SB2C-1C 地狱俯冲者",
         wt_unit_id: "sb2c_1c",
         br: 3.0,
         wt_rank: 2,
@@ -2802,7 +2802,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "SB2C-4",
         slug: "sb2c_4",
-        name_zh: "SB2C-4",
+        name_zh: "SB2C-4 地狱俯冲者",
         wt_unit_id: "sb2c_4",
         br: 3.7,
         wt_rank: 2,
@@ -2837,7 +2837,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PBJ-1J",
         slug: "pbj_1j",
-        name_zh: "PBJ-1J",
+        name_zh: "PBJ-1J 米切尔",
         wt_unit_id: "pbj_1j",
         br: 3.7,
         wt_rank: 3,
@@ -2872,7 +2872,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PBJ-1H",
         slug: "pbj_1h",
-        name_zh: "PBJ-1H",
+        name_zh: "PBJ-1H 米切尔",
         wt_unit_id: "pbj_1h",
         br: 3.7,
         wt_rank: 3,
@@ -2908,7 +2908,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "P-61C-1",
         slug: "p-61c_1",
-        name_zh: "P-61C-1",
+        name_zh: "P-61C-1 黑寡妇",
         wt_unit_id: "p-61c_1",
         br: 4.0,
         wt_rank: 3,
@@ -2943,7 +2943,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-26B-10",
         slug: "a-26b_10",
-        name_zh: "A-26B-10",
+        name_zh: "A-26B-10 入侵者",
         wt_unit_id: "a-26b_10",
         br: 5.0,
         wt_rank: 4,
@@ -2978,7 +2978,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-26B-50",
         slug: "a-26b",
-        name_zh: "A-26B-50",
+        name_zh: "A-26B-50 入侵者",
         wt_unit_id: "a-26b",
         br: 5.3,
         wt_rank: 4,
@@ -3013,7 +3013,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "AD-2",
         slug: "douglas_ad_2",
-        name_zh: "AD-2",
+        name_zh: "AD-2 天袭者",
         wt_unit_id: "douglas_ad_2",
         br: 5.7,
         wt_rank: 4,
@@ -3048,7 +3048,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "AD-4",
         slug: "douglas_ad_4",
-        name_zh: "AD-4",
+        name_zh: "AD-4 天袭者",
         wt_unit_id: "douglas_ad_4",
         br: 6.0,
         wt_rank: 4,
@@ -3083,7 +3083,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "AM-1",
         slug: "am_1_mauler",
-        name_zh: "AM-1",
+        name_zh: "AM-1 大锤手",
         wt_unit_id: "am_1_mauler",
         br: 5.7,
         wt_rank: 4,
@@ -3118,7 +3118,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F3D-1",
         slug: "f3d_1",
-        name_zh: "F3D-1",
+        name_zh: "F3D-1 空中骑士",
         wt_unit_id: "f3d_1",
         br: 7.0,
         wt_rank: 5,
@@ -3153,7 +3153,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-84F",
         slug: "f-84f",
-        name_zh: "F-84F",
+        name_zh: "F-84F 雷霆",
         wt_unit_id: "f-84f",
         br: 8.3,
         wt_rank: 5,
@@ -3188,7 +3188,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-4B",
         slug: "a_4b",
-        name_zh: "A-4B",
+        name_zh: "A-4B 天鹰",
         wt_unit_id: "a_4b",
         br: 8.7,
         wt_rank: 6,
@@ -3223,7 +3223,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "FJ-4B",
         slug: "fj_4b",
-        name_zh: "FJ-4B",
+        name_zh: "FJ-4B 狂怒",
         wt_unit_id: "fj_4b",
         br: 8.7,
         wt_rank: 6,
@@ -3258,7 +3258,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "AV-8C",
         slug: "av_8c",
-        name_zh: "AV-8C",
+        name_zh: "AV-8C 鹞",
         wt_unit_id: "av_8c",
         br: 9.7,
         wt_rank: 6,
@@ -3293,7 +3293,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-10A Late",
         slug: "a_10a_late",
-        name_zh: "A-10A 后期型",
+        name_zh: "A-10A 雷电Ⅱ后期型",
         wt_unit_id: "a_10a_late",
         br: 10.7,
         wt_rank: 7,
@@ -3328,7 +3328,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-7D",
         slug: "a_7d",
-        name_zh: "A-7D",
+        name_zh: "A-7D 海盗Ⅱ",
         wt_unit_id: "a_7d",
         br: 10.3,
         wt_rank: 7,
@@ -3363,7 +3363,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-7E",
         slug: "a_7e",
-        name_zh: "A-7E",
+        name_zh: "A-7E 海盗Ⅱ",
         wt_unit_id: "a_7e",
         br: 10.3,
         wt_rank: 7,
@@ -3398,7 +3398,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "A-10C",
         slug: "a_10c",
-        name_zh: "A-10C",
+        name_zh: "A-10C 雷电Ⅱ",
         wt_unit_id: "a_10c",
         br: 11.7,
         wt_rank: 7,
@@ -3433,7 +3433,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "AV-8B Plus",
         slug: "av_8b_plus",
-        name_zh: "AV-8B+",
+        name_zh: "AV-8B+ 鹞Ⅱ",
         wt_unit_id: "av_8b_plus",
         br: 13.0,
         wt_rank: 8,
@@ -3468,7 +3468,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "TBD-1",
         slug: "tbd-1_1938",
-        name_zh: "TBD-1",
+        name_zh: "TBD-1 蹂躏者",
         wt_unit_id: "tbd-1_1938",
         br: 1.0,
         wt_rank: 1,
@@ -3503,7 +3503,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-18A",
         slug: "b_18a",
-        name_zh: "B-18A",
+        name_zh: "B-18A 波洛",
         wt_unit_id: "b_18a",
         br: 1.3,
         wt_rank: 1,
@@ -3538,7 +3538,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PBY-5 Catalina",
         slug: "pby-5",
-        name_zh: "PBY-5",
+        name_zh: "PBY-5 卡特琳娜",
         wt_unit_id: "pby-5",
         br: 1.3,
         wt_rank: 1,
@@ -3574,7 +3574,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PBY-5A Catalina",
         slug: "pby-5a",
-        name_zh: "PBY-5A",
+        name_zh: "PBY-5A 卡特琳娜",
         wt_unit_id: "pby-5a",
         br: 1.7,
         wt_rank: 1,
@@ -3610,7 +3610,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PBM-1 Mariner",
         slug: "pbm_1",
-        name_zh: "PBM-1",
+        name_zh: "PBM-1 水手",
         wt_unit_id: "pbm_1",
         br: 2.0,
         wt_rank: 1,
@@ -3645,7 +3645,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-34",
         slug: "b_34",
-        name_zh: "B-34",
+        name_zh: "B-34 文图拉",
         wt_unit_id: "b_34",
         br: 3.3,
         wt_rank: 2,
@@ -3681,7 +3681,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-25J-1",
         slug: "b_25j_1",
-        name_zh: "B-25J-1",
+        name_zh: "B-25J-1 米切尔",
         wt_unit_id: "b_25j_1",
         br: 3.7,
         wt_rank: 2,
@@ -3716,7 +3716,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-25J-20",
         slug: "b_25j_20",
-        name_zh: "B-25J-20",
+        name_zh: "B-25J-20 米切尔",
         wt_unit_id: "b_25j_20",
         br: 3.7,
         wt_rank: 2,
@@ -3751,7 +3751,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-26B",
         slug: "b_26b_c",
-        name_zh: "B-26B",
+        name_zh: "B-26B 掠夺者",
         wt_unit_id: "b_26b_c",
         br: 4.3,
         wt_rank: 3,
@@ -3786,7 +3786,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-17E",
         slug: "b-17e",
-        name_zh: "B-17E",
+        name_zh: "B-17E 飞行堡垒",
         wt_unit_id: "b-17e",
         br: 4.7,
         wt_rank: 3,
@@ -3821,7 +3821,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-17E/L",
         slug: "b-17e_late",
-        name_zh: "B-17E 后期型",
+        name_zh: "B-17E 飞行堡垒后期型",
         wt_unit_id: "b-17e_late",
         br: 5.0,
         wt_rank: 3,
@@ -3856,7 +3856,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "PB4Y-2",
         slug: "pb4y-2",
-        name_zh: "PB4Y-2",
+        name_zh: "PB4Y-2 私掠者",
         wt_unit_id: "pb4y-2",
         br: 4.7,
         wt_rank: 3,
@@ -3891,7 +3891,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-17G-60-VE",
         slug: "b-17g",
-        name_zh: "B-17G-60-VE",
+        name_zh: "B-17G-60-VE 飞行堡垒",
         wt_unit_id: "b-17g",
         br: 5.0,
         wt_rank: 4,
@@ -3926,7 +3926,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-24D-25-CO",
         slug: "b_24d",
-        name_zh: "B-24D-25-CO",
+        name_zh: "B-24D-25-CO 解放者",
         wt_unit_id: "b_24d",
         br: 5.7,
         wt_rank: 4,
@@ -3961,7 +3961,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-29A-BN",
         slug: "b-29",
-        name_zh: "B-29A-BN",
+        name_zh: "B-29A-BN 超级堡垒",
         wt_unit_id: "b-29",
         br: 7.0,
         wt_rank: 4,
@@ -3996,7 +3996,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-57A",
         slug: "b-57",
-        name_zh: "B-57A",
+        name_zh: "B-57A 堪培拉",
         wt_unit_id: "b-57",
         br: 8.3,
         wt_rank: 5,
@@ -4031,7 +4031,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-57B",
         slug: "b-57b",
-        name_zh: "B-57B",
+        name_zh: "B-57B 堪培拉",
         wt_unit_id: "b-57b",
         br: 8.3,
         wt_rank: 5,
@@ -4066,7 +4066,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "B-66B",
         slug: "b_66b",
-        name_zh: "B-66B",
+        name_zh: "B-66B 毁灭者",
         wt_unit_id: "b_66b",
         br: 9.0,
         wt_rank: 6,
@@ -4101,7 +4101,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-105D",
         slug: "f-105d",
-        name_zh: "F-105D",
+        name_zh: "F-105D 雷公",
         wt_unit_id: "f-105d",
         br: 10.0,
         wt_rank: 7,
@@ -4136,7 +4136,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-111A",
         slug: "f_111a",
-        name_zh: "F-111A",
+        name_zh: "F-111A 土豚",
         wt_unit_id: "f_111a",
         br: 10.7,
         wt_rank: 7,
@@ -4171,7 +4171,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-111F",
         slug: "f_111f",
-        name_zh: "F-111F",
+        name_zh: "F-111F 土豚",
         wt_unit_id: "f_111f",
         br: 11.7,
         wt_rank: 7,
@@ -4206,7 +4206,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-15E",
         slug: "f_15e",
-        name_zh: "F-15E",
+        name_zh: "F-15E 攻击鹰",
         wt_unit_id: "f_15e",
         br: 14.3,
         wt_rank: 8,
@@ -4241,7 +4241,7 @@ pub const USA_EXTRA_PLANES: &[UsaPlaneDef] = &[
     UsaPlaneDef {
         id: "F-15EX",
         slug: "f_15ex",
-        name_zh: "F-15EX",
+        name_zh: "F-15EX 鹰Ⅱ",
         wt_unit_id: "f_15ex",
         br: 15.0,
         wt_rank: 9,
@@ -4560,10 +4560,12 @@ pub fn usa_plane_infos() -> Vec<PlaneInfo> {
         .map(|p| PlaneInfo {
             id: p.id,
             label: p.id,
+            name_zh: p.name_zh,
             nation: "USA",
             battle_rating: p.br,
             rarity: PlaneRarity::from_br(p.br),
             description: p.description,
+            description_zh: crate::planes::armament_text(p.description),
         })
         .collect()
 }
